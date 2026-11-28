@@ -455,8 +455,11 @@ class Assistant(Agent):
         self._ultimo_texto_notebook_transcrito: str = ""
         self._estilo_voz: str = _carregar_estilo_voz()
         self._active_agent_session: AgentSession | None = None
+        self._troca_voz_lock = asyncio.Lock()
         perfil_voz = PERFIS_VOZ_JARVIS.get(self._estilo_voz, PERFIS_VOZ_JARVIS["descolado"])
-        live_model = os.environ.get("GEMINI_LIVE_MODEL", "gemini-3.8-live")
+        live_model = os.environ.get("GEMINI_LIVE_MODEL") or str(
+            perfil_voz.get("model", "gemini-3.8-live")
+        )
         realtime_kwargs: dict = dict(
             model=live_model,
             voice=str(perfil_voz.get("voice", "Puck")),
@@ -497,60 +500,87 @@ class Assistant(Agent):
             logger_memoria.warning("evento=sync_estilo_voz_hud status=erro motivo=%s", erro)
 
     async def aplicar_estilo_voz(self, estilo: str, falar_confirmacao: bool = True) -> str:
-        novo_estilo = _salvar_estilo_voz(estilo)
-        self._estilo_voz = novo_estilo
-        perfil_cfg = PERFIS_VOZ_JARVIS.get(novo_estilo, PERFIS_VOZ_JARVIS["descolado"])
-        nova_instrucao = obter_agent_instruction(novo_estilo)
-        nova_voz = str(perfil_cfg.get("voice", "Puck"))
-        nova_temp = float(perfil_cfg.get("temperature", 0.65))
+        async with self._troca_voz_lock:
+            novo_estilo = _salvar_estilo_voz(estilo)
+            self._estilo_voz = novo_estilo
+            perfil_cfg = PERFIS_VOZ_JARVIS.get(novo_estilo, PERFIS_VOZ_JARVIS["descolado"])
+            nova_instrucao = obter_agent_instruction(novo_estilo)
+            novo_modelo = os.environ.get("GEMINI_LIVE_MODEL") or str(
+                perfil_cfg.get("model", "gemini-3.8-live")
+            )
+            nova_voz = str(perfil_cfg.get("voice", "Puck"))
+            nova_temp = float(perfil_cfg.get("temperature", 0.65))
 
-        try:
-            sessoes_ativas = list(getattr(self.llm, "_sessions", []))
-            for rt_sess in sessoes_ativas:
-                rt_sess._session_resumption_handle = None
-                rt_sess._opts.instructions = nova_instrucao
-                rt_sess._opts.voice = nova_voz
-                rt_sess._opts.temperature = nova_temp
-                rt_sess._mark_restart_needed()
-            self._instructions = nova_instrucao
-        except Exception as erro:
-            logger_memoria.warning("evento=hotswap_voz_gemini status=erro motivo=%s", erro)
-
-        await self._publicar_estilo_voz_hud()
-        logger_memoria.info(
-            "evento=estilo_voz_alterado estilo=%s modelo=gemini-3.8-live temp=%s voz=%s",
-            novo_estilo,
-            nova_temp,
-            nova_voz,
-        )
-
-        if falar_confirmacao and self._active_agent_session is not None:
-            async def _confirmar_troca():
+            if self._active_agent_session is not None:
                 try:
-                    await asyncio.sleep(1.0)
-                    if novo_estilo == "descolado":
-                        await self._active_agent_session.generate_reply(
-                            user_input=(
-                                "Voz Descolada ativada pelo painel. "
-                                "Fale imediatamente em Português do Brasil em 1 frase curtíssima e animada: "
-                                "Opa, chefe! Voz descolada na área!"
-                            )
-                        )
+                    self._active_agent_session.interrupt()
+                except Exception:
+                    pass
+
+            sessoes_ativas = []
+            try:
+                sessoes_ativas = list(getattr(self.llm, "_sessions", []))
+                for rt_sess in sessoes_ativas:
+                    rt_sess._session_resumption_handle = None
+                    rt_sess._opts.model = novo_modelo
+                    rt_sess._opts.instructions = nova_instrucao
+                    rt_sess._opts.voice = nova_voz
+                    rt_sess._opts.temperature = nova_temp
+                    if "2.5" in novo_modelo:
+                        rt_sess._opts.thinking_config = genai_types.ThinkingConfig(thinking_budget=0)
                     else:
-                        await self._active_agent_session.generate_reply(
-                            user_input=(
+                        rt_sess._opts.thinking_config = lk_google_realtime.NOT_GIVEN
+                    rt_sess._mark_restart_needed()
+                self._instructions = nova_instrucao
+            except Exception as erro:
+                logger_memoria.warning("evento=hotswap_voz_gemini status=erro motivo=%s", erro)
+
+            await self._publicar_estilo_voz_hud()
+            logger_memoria.info(
+                "evento=estilo_voz_alterado estilo=%s modelo=%s temp=%s voz=%s",
+                novo_estilo,
+                novo_modelo,
+                nova_temp,
+                nova_voz,
+            )
+
+            if falar_confirmacao and self._active_agent_session is not None:
+                async def _confirmar_troca():
+                    try:
+                        await asyncio.sleep(0.6)
+                        for _ in range(20):
+                            if not sessoes_ativas or any(
+                                getattr(s, "_active_session", None) is not None for s in sessoes_ativas
+                            ):
+                                break
+                            await asyncio.sleep(0.15)
+                        await asyncio.sleep(0.25)
+                        if novo_estilo == "executivo":
+                            msg_conf = (
                                 "Modo Executivo Sério ativado pelo painel. "
                                 "Fale imediatamente em Português do Brasil em 1 frase curtíssima e calma: "
                                 "Modo executivo ativado, chefe."
                             )
-                        )
-                except Exception as erro_fala:
-                    logger_memoria.warning("evento=confirmacao_voz status=erro motivo=%s", erro_fala)
+                        elif novo_estilo == "classico":
+                            msg_conf = (
+                                "Voz Clássica do 1º Jarvis ativada pelo painel. "
+                                "Fale imediatamente em Português do Brasil em 1 frase curtíssima e parceira: "
+                                "Voz clássica do primeiro Jarvis na escuta, chefe!"
+                            )
+                        else:
+                            msg_conf = (
+                                "Voz Descolada Rápida ativada pelo painel. "
+                                "Fale imediatamente em Português do Brasil em 1 frase curtíssima e animada: "
+                                "Opa, chefe! Voz descolada rápida na área!"
+                            )
+                        await self._active_agent_session.generate_reply(user_input=msg_conf)
+                    except Exception as erro_fala:
+                        logger_memoria.warning("evento=confirmacao_voz status=erro motivo=%s", erro_fala)
 
-            asyncio.create_task(_confirmar_troca())
+                asyncio.create_task(_confirmar_troca())
 
-        rotulo = perfil_cfg.get("rotulo", novo_estilo)
-        return f"Estilo de voz alterado para: {rotulo}."
+            rotulo = perfil_cfg.get("rotulo", novo_estilo)
+            return f"Estilo de voz alterado para: {rotulo}."
 
     @function_tool(
         description=(

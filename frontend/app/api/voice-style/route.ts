@@ -4,7 +4,7 @@ import path from 'path';
 
 export const revalidate = 0;
 
-export type JarvisVoiceStyle = 'descolado' | 'executivo';
+export type JarvisVoiceStyle = 'descolado' | 'executivo' | 'classico';
 
 function getConfigPath(): string {
   return path.resolve(process.cwd(), '..', 'backend', 'jarvis_voz_config.json');
@@ -14,6 +14,9 @@ function normalizeStyle(raw: unknown): JarvisVoiceStyle {
   const s = String(raw || '').trim().toLowerCase();
   if (s === 'executivo' || s.includes('serio') || s.includes('sério')) {
     return 'executivo';
+  }
+  if (s === 'classico' || s.includes('clássic') || s.includes('2.5')) {
+    return 'classico';
   }
   return 'descolado';
 }
@@ -29,7 +32,7 @@ export async function GET() {
       });
     }
   } catch {
-    // fallback para o perfil descolado original
+    // fallback para o perfil descolado rápido
   }
   return NextResponse.json({ status: 'ok', style: 'descolado' });
 }

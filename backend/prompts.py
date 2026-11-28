@@ -9,7 +9,7 @@
 PERFIS_VOZ_JARVIS = {
     "descolado": {
         "id": "descolado",
-        "rotulo": "Descolada (Original)",
+        "rotulo": "Descolada (Rápida)",
         "model": "gemini-3.8-live",
         "voice": "Puck",
         "temperature": 0.65,
@@ -20,6 +20,13 @@ PERFIS_VOZ_JARVIS = {
         "model": "gemini-3.8-live",
         "voice": "Charon",
         "temperature": 0.30,
+    },
+    "classico": {
+        "id": "classico",
+        "rotulo": "Clássica (1º Jarvis)",
+        "model": "gemini-2.5-flash-native-audio-preview-12-2025",
+        "voice": "Charon",
+        "temperature": 0.60,
     },
 }
 
@@ -251,6 +258,8 @@ def normalizar_estilo_voz(estilo: str | None) -> str:
     valor = (estilo or "").strip().lower()
     if any(k in valor for k in ("executiv", "serio", "sério", "seria", "séria", "formal")):
         return "executivo"
+    if any(k in valor for k in ("classic", "clássic", "julho", "2.5", "primeiro")):
+        return "classico"
     return "descolado"
 
 

@@ -68,8 +68,8 @@ interface HudMenuProps {
   onOrganizeLayout?: () => void;
   orbStyle?: 'vanta' | 'quantum';
   onToggleOrbStyle?: () => void;
-  voiceStyle?: 'descolado' | 'executivo';
-  onChangeVoiceStyle?: (style: 'descolado' | 'executivo') => void;
+  voiceStyle?: 'descolado' | 'executivo' | 'classico';
+  onChangeVoiceStyle?: (style: 'descolado' | 'executivo' | 'classico') => void;
   themeHex?: string;
   onChangeThemeHex?: (hex: string) => void;
   docked?: boolean;
@@ -351,37 +351,55 @@ export function HudMenu({
                   Voz e Estilo do Jarvis
                 </span>
                 <span className="text-[9px] font-mono text-cyan-300/70">
-                  {voiceStyle === 'descolado' ? 'Original Ativa' : 'Executiva Ativa'}
+                  {voiceStyle === 'executivo'
+                    ? 'Executiva (3.8 Rápida)'
+                    : voiceStyle === 'classico'
+                      ? '1º Jarvis (Clássica 2.5)'
+                      : 'Descolada (3.8 Rápida)'}
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-3 gap-1.5">
                 <button
                   type="button"
                   onClick={() => onChangeVoiceStyle('descolado')}
-                  title="Voz e jeito descontraído do primeiro Jarvis (parceiro próximo, expressivo e humor fino)"
+                  title="Voz Descolada Rápida (motor ultrarrápido 3.8-live + timbre Puck)"
                   className={cn(
-                    'flex h-8 items-center justify-center gap-1.5 rounded-lg border px-2 text-[10px] font-mono font-semibold transition cursor-pointer',
+                    'flex h-8 items-center justify-center gap-1 rounded-lg border px-1.5 text-[10px] font-mono font-semibold transition cursor-pointer',
                     voiceStyle === 'descolado'
                       ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-100 shadow-[0_0_12px_rgba(16,185,129,0.28)]'
                       : 'border-slate-700/70 bg-slate-900/70 text-slate-300 hover:border-cyan-300/40 hover:text-cyan-100'
                   )}
                 >
                   <span>😎</span>
-                  <span className="truncate">Descolada (Original)</span>
+                  <span className="truncate">Descolada</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => onChangeVoiceStyle('executivo')}
-                  title="Voz séria, calma e reservada (mantida salva para reverter quando quiser)"
+                  title="Voz Executiva Séria (motor ultrarrápido 3.8-live + timbre Charon)"
                   className={cn(
-                    'flex h-8 items-center justify-center gap-1.5 rounded-lg border px-2 text-[10px] font-mono font-semibold transition cursor-pointer',
+                    'flex h-8 items-center justify-center gap-1 rounded-lg border px-1.5 text-[10px] font-mono font-semibold transition cursor-pointer',
                     voiceStyle === 'executivo'
                       ? 'border-cyan-300/70 bg-cyan-500/25 text-cyan-100 shadow-[0_0_12px_rgba(34,211,238,0.28)]'
                       : 'border-slate-700/70 bg-slate-900/70 text-slate-300 hover:border-cyan-300/40 hover:text-cyan-100'
                   )}
                 >
                   <span>🎩</span>
-                  <span className="truncate">Executiva (Séria)</span>
+                  <span className="truncate">Executiva</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeVoiceStyle('classico')}
+                  title="Timbre Clássico Exato do 1º Jarvis de Julho (Charon 2.5 Native Audio)"
+                  className={cn(
+                    'flex h-8 items-center justify-center gap-1 rounded-lg border px-1.5 text-[10px] font-mono font-semibold transition cursor-pointer',
+                    voiceStyle === 'classico'
+                      ? 'border-amber-400/70 bg-amber-500/20 text-amber-100 shadow-[0_0_12px_rgba(245,158,11,0.28)]'
+                      : 'border-slate-700/70 bg-slate-900/70 text-slate-300 hover:border-cyan-300/40 hover:text-cyan-100'
+                  )}
+                >
+                  <span>🎙️</span>
+                  <span className="truncate">1º Jarvis</span>
                 </button>
               </div>
             </div>

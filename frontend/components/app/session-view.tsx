@@ -316,14 +316,14 @@ export const SessionView = ({
   }, [hudPanels]);
   const [neuralConfigSignal, setNeuralConfigSignal] = useState(0);
   const [orbStyle, setOrbStyle] = useState<'vanta' | 'quantum'>('quantum');
-  const [voiceStyle, setVoiceStyle] = useState<'descolado' | 'executivo'>('descolado');
+  const [voiceStyle, setVoiceStyle] = useState<'descolado' | 'executivo' | 'classico'>('descolado');
   const [themeHex, setThemeHex] = useState<string>(DEFAULT_JARVIS_THEME_HEX);
 
   useEffect(() => {
     let active = true;
     try {
       const cached = localStorage.getItem('jarvis-voice-style-v1');
-      if (cached === 'descolado' || cached === 'executivo') {
+      if (cached === 'descolado' || cached === 'executivo' || cached === 'classico') {
         setVoiceStyle(cached);
       }
     } catch {}
@@ -331,7 +331,12 @@ export const SessionView = ({
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!active || !data?.style) return;
-        const nextStyle = data.style === 'executivo' ? 'executivo' : 'descolado';
+        const nextStyle: 'descolado' | 'executivo' | 'classico' =
+          data.style === 'executivo'
+            ? 'executivo'
+            : data.style === 'classico'
+              ? 'classico'
+              : 'descolado';
         setVoiceStyle(nextStyle);
         try {
           localStorage.setItem('jarvis-voice-style-v1', nextStyle);
@@ -344,7 +349,7 @@ export const SessionView = ({
   }, []);
 
   const handleChangeVoiceStyle = useCallback(
-    async (nextStyle: 'descolado' | 'executivo') => {
+    async (nextStyle: 'descolado' | 'executivo' | 'classico') => {
       setVoiceStyle(nextStyle);
       try {
         localStorage.setItem('jarvis-voice-style-v1', nextStyle);
@@ -448,7 +453,12 @@ export const SessionView = ({
       try {
         const packet = JSON.parse(new TextDecoder().decode(payload));
         if (packet?.type === 'jarvis_voice_style_sync') {
-          const synced = packet.style === 'executivo' ? 'executivo' : 'descolado';
+          const synced: 'descolado' | 'executivo' | 'classico' =
+            packet.style === 'executivo'
+              ? 'executivo'
+              : packet.style === 'classico'
+                ? 'classico'
+                : 'descolado';
           setVoiceStyle(synced);
           try {
             localStorage.setItem('jarvis-voice-style-v1', synced);
