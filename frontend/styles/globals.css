@@ -146,40 +146,40 @@ section.hud-orb-mode {
    ESTÉTICA HOLOGRÁFICA SCI-FI - GLASSMORPHISM PREMIUM (ESTILO JARVIS)
    ========================================================================== */
 
-/* Todos os painéis flutuantes do HUD recebem vidro holográfico translúcido */
+/* Todos os painéis flutuantes do HUD recebem vidro escuro neutro com brilho na cor ativa do Jarvis */
 [data-hud-panel] {
-  background: radial-gradient(135% 100% at 50% 0%, rgba(20, 26, 38, 0.55) 0%, rgba(7, 9, 15, 0.72) 100%) !important;
-  backdrop-filter: blur(28px) saturate(190%) !important;
-  -webkit-backdrop-filter: blur(28px) saturate(190%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.12) !important;
-  box-shadow: 0 20px 50px -10px rgba(0, 0, 0, 0.8),
-              0 0 0 1px rgba(0, 240, 255, 0.12),
-              inset 0 1px 1px 0 rgba(255, 255, 255, 0.22) !important;
+  background: radial-gradient(135% 100% at 50% 0%, rgba(20, 20, 24, 0.86) 0%, rgba(6, 6, 9, 0.94) 100%) !important;
+  backdrop-filter: blur(28px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(180%) !important;
+  border: 1px solid color-mix(in srgb, var(--color-cyan-500, #ff5500) 28%, rgba(255, 255, 255, 0.08)) !important;
+  box-shadow: 0 20px 50px -10px rgba(0, 0, 0, 0.88),
+              0 0 0 1px color-mix(in srgb, var(--color-cyan-500, #ff5500) 14%, transparent),
+              inset 0 1px 1px 0 rgba(255, 255, 255, 0.14) !important;
   transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.2s ease !important;
 }
 
 [data-hud-panel]:hover {
-  border-color: rgba(0, 240, 255, 0.38) !important;
-  box-shadow: 0 24px 60px -10px rgba(0, 0, 0, 0.9),
-              0 0 28px rgba(0, 240, 255, 0.16),
-              inset 0 1px 2px 0 rgba(255, 255, 255, 0.32) !important;
+  border-color: color-mix(in srgb, var(--color-cyan-500, #ff5500) 52%, transparent) !important;
+  box-shadow: 0 24px 60px -10px rgba(0, 0, 0, 0.92),
+              0 0 28px color-mix(in srgb, var(--color-cyan-500, #ff5500) 20%, transparent),
+              inset 0 1px 2px 0 rgba(255, 255, 255, 0.22) !important;
 }
 
-/* Scrollbars finas e elegantes estilo HUD */
-[data-hud-panel] ::-webkit-scrollbar {
+/* Scrollbars finas e elegantes em toda a interface do Jarvis (zero barra cinza grossa do Windows) */
+::-webkit-scrollbar {
   width: 5px;
   height: 5px;
 }
-[data-hud-panel] ::-webkit-scrollbar-track {
-  background: rgba(0, 0, 0, 0.2);
+::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.35);
   border-radius: 9999px;
 }
-[data-hud-panel] ::-webkit-scrollbar-thumb {
-  background: rgba(0, 240, 255, 0.25);
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--color-cyan-500, #ff5500) 38%, rgba(255, 255, 255, 0.12));
   border-radius: 9999px;
 }
-[data-hud-panel] ::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 240, 255, 0.45);
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--color-cyan-500, #ff5500) 65%, rgba(255, 255, 255, 0.2));
 }
 
 /* Ocultar Next.js dev indicator badge (círculo preto com "N" no canto inferior) */

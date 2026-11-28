@@ -58,8 +58,10 @@ export function applyJarvisThemeHex(hex: string): void {
     '700': `color-mix(in srgb, ${safe} 66%, #000000)`,
     '800': `color-mix(in srgb, ${safe} 48%, #000000)`,
     '900': `color-mix(in srgb, ${safe} 34%, #000000)`,
-    '950': `color-mix(in srgb, ${safe} 22%, #020617)`,
+    '950': `color-mix(in srgb, ${safe} 22%, #050507)`,
   };
+
+  rootStyle.setProperty('--jarvis-accent', safe);
 
   for (const shade of SHADE_KEYS) {
     rootStyle.setProperty(`--color-cyan-${shade}`, shades[shade]);

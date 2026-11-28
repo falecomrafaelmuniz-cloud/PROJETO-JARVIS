@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Check, ChevronDown, Sliders, Volume2, X } from 'lucide-react';
+import { Check, ChevronDown, Cpu, Sliders, Sparkles, Volume2 } from 'lucide-react';
+import { PanelHeaderControls, usePanelMinimized } from '@/components/app/panel-header-controls';
+import { useDraggableFloating } from '@/hooks/use-draggable-floating';
 import {
   FEMININE_VOICES,
   getVoicePreset,
@@ -39,63 +41,60 @@ export function VoiceSystemDropdown({
 
   return (
     <div className="space-y-2 select-none" data-no-drag="true">
-      {/* Cabeçalho estilo OSONE */}
+      {/* Cabeçalho integrado ao tema dinâmico do Jarvis */}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
-          <Volume2 className="h-3.5 w-3.5 text-[#ff6b00]" />
-          <span className="font-mono text-[10px] font-bold tracking-[0.14em] text-zinc-200 uppercase">
-            Voz do Sistema (Frequência Gemini Live)
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Volume2 className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+          <span className="font-mono text-[10px] font-bold tracking-[0.14em] text-cyan-200/90 uppercase truncate">
+            Voz do Sistema (Gemini Live)
           </span>
         </div>
         {onOpenFullModal && (
           <button
             type="button"
             onClick={onOpenFullModal}
-            title="Abrir tela completa de configurações de voz"
-            className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 font-mono text-[9px] text-zinc-300 hover:border-[#ff6b00]/50 hover:text-orange-200 transition cursor-pointer"
+            title="Abrir painel completo de vozes do Jarvis"
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-cyan-400/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[9px] font-semibold text-cyan-200 hover:border-cyan-400/60 hover:bg-cyan-500/20 transition cursor-pointer"
           >
             <Sliders className="h-2.5 w-2.5" />
-            <span>Expandir</span>
+            <span>Painel</span>
           </button>
         )}
       </div>
 
-      {/* Caixa principal clicável mostrando a voz atual (idêntica ao OSONE) */}
+      {/* Caixa clicável principal mostrando a voz ativa */}
       <button
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
         className={cn(
           'flex w-full items-center justify-between rounded-xl border px-3.5 py-2.5 text-left transition-all cursor-pointer',
           expanded
-            ? 'border-[#ff6b00]/60 bg-zinc-900/95 shadow-[0_0_20px_rgba(255,107,0,0.16)]'
-            : 'border-white/12 bg-zinc-900/80 hover:border-[#ff6b00]/45 hover:bg-zinc-900'
+            ? 'border-cyan-400/65 bg-cyan-500/15'
+            : 'border-white/10 bg-zinc-900/85 hover:border-cyan-400/45 hover:bg-zinc-900'
         )}
       >
         <div className="min-w-0">
-          <p className="font-sans text-xs font-bold text-[#ff6b00] leading-tight">
-            {current.name}
-          </p>
+          <p className="font-mono text-xs font-bold text-cyan-300 leading-tight">{current.name}</p>
           <p className="mt-0.5 text-[10px] text-zinc-400 leading-tight">{current.subtitle}</p>
         </div>
         <ChevronDown
           className={cn(
             'h-4 w-4 shrink-0 text-zinc-400 transition-transform duration-200',
-            expanded ? 'rotate-180 text-[#ff6b00]' : ''
+            expanded ? 'rotate-180 text-cyan-300' : ''
           )}
         />
       </button>
 
-      {/* Grade expansível de 2 colunas separada por MASCULINAS e FEMININAS */}
+      {/* Grade de 2 colunas: MASCULINAS e FEMININAS */}
       {expanded && (
         <div
           className={cn(
-            'overflow-y-auto rounded-xl border border-white/10 bg-zinc-950/95 p-2.5 space-y-3 pr-1.5',
+            'overflow-y-auto rounded-xl border border-white/10 bg-black/70 p-2.5 space-y-3 pr-1.5',
             maxHeightClass
           )}
         >
-          {/* Grupo Masculinas */}
           <div>
-            <p className="mb-1.5 px-1 font-mono text-[9px] font-bold tracking-[0.18em] text-zinc-400 uppercase">
+            <p className="mb-1.5 px-1 font-mono text-[9px] font-bold tracking-[0.18em] text-cyan-300/80 uppercase">
               Masculinas ({MASCULINE_VOICES.length})
             </p>
             <div className="grid grid-cols-2 gap-1.5">
@@ -109,20 +108,20 @@ export function VoiceSystemDropdown({
                     className={cn(
                       'group flex flex-col items-start justify-center rounded-xl border px-3 py-2 text-left transition-all cursor-pointer',
                       isSelected
-                        ? 'border-[#ff6b00]/70 bg-[#ff6b00]/15 shadow-[0_0_14px_rgba(255,107,0,0.2)]'
-                        : 'border-white/8 bg-zinc-900/70 hover:border-white/25 hover:bg-zinc-900'
+                        ? 'border-cyan-400/70 bg-cyan-500/20'
+                        : 'border-white/10 bg-zinc-900/75 hover:border-cyan-400/40 hover:bg-zinc-900'
                     )}
                   >
                     <div className="flex w-full items-center justify-between gap-1">
                       <span
                         className={cn(
-                          'text-xs font-bold truncate',
-                          isSelected ? 'text-[#ff6b00]' : 'text-zinc-100 group-hover:text-white'
+                          'font-mono text-xs font-bold truncate',
+                          isSelected ? 'text-cyan-200' : 'text-zinc-100 group-hover:text-white'
                         )}
                       >
                         {voice.name}
                       </span>
-                      {isSelected && <Check className="h-3 w-3 shrink-0 text-[#ff6b00]" />}
+                      {isSelected && <Check className="h-3 w-3 shrink-0 text-cyan-300" />}
                     </div>
                     <span className="mt-0.5 text-[9.5px] text-zinc-400 truncate w-full">
                       {voice.subtitle}
@@ -133,9 +132,8 @@ export function VoiceSystemDropdown({
             </div>
           </div>
 
-          {/* Grupo Femininas */}
           <div>
-            <p className="mb-1.5 px-1 font-mono text-[9px] font-bold tracking-[0.18em] text-zinc-400 uppercase">
+            <p className="mb-1.5 px-1 font-mono text-[9px] font-bold tracking-[0.18em] text-cyan-300/80 uppercase">
               Femininas ({FEMININE_VOICES.length})
             </p>
             <div className="grid grid-cols-2 gap-1.5">
@@ -149,20 +147,20 @@ export function VoiceSystemDropdown({
                     className={cn(
                       'group flex flex-col items-start justify-center rounded-xl border px-3 py-2 text-left transition-all cursor-pointer',
                       isSelected
-                        ? 'border-[#ff6b00]/70 bg-[#ff6b00]/15 shadow-[0_0_14px_rgba(255,107,0,0.2)]'
-                        : 'border-white/8 bg-zinc-900/70 hover:border-white/25 hover:bg-zinc-900'
+                        ? 'border-cyan-400/70 bg-cyan-500/20'
+                        : 'border-white/10 bg-zinc-900/75 hover:border-cyan-400/40 hover:bg-zinc-900'
                     )}
                   >
                     <div className="flex w-full items-center justify-between gap-1">
                       <span
                         className={cn(
-                          'text-xs font-bold truncate',
-                          isSelected ? 'text-[#ff6b00]' : 'text-zinc-100 group-hover:text-white'
+                          'font-mono text-xs font-bold truncate',
+                          isSelected ? 'text-cyan-200' : 'text-zinc-100 group-hover:text-white'
                         )}
                       >
                         {voice.name}
                       </span>
-                      {isSelected && <Check className="h-3 w-3 shrink-0 text-[#ff6b00]" />}
+                      {isSelected && <Check className="h-3 w-3 shrink-0 text-cyan-300" />}
                     </div>
                     <span className="mt-0.5 text-[9.5px] text-zinc-400 truncate w-full">
                       {voice.subtitle}
@@ -191,177 +189,230 @@ export function VoiceSettingsModal({
   config,
   onChangeConfig,
 }: VoiceSettingsModalProps) {
+  const [minimized, toggleMinimized] = usePanelMinimized('jarvis-panel-min-voice-v1', false);
+  const {
+    style: dragStyle,
+    isDragging,
+    wasDragged,
+    dragHandlers,
+  } = useDraggableFloating('jarvis-pos-voice-panel-v1');
+
   if (!isOpen) return null;
 
-  const models: { id: JarvisLiveModel; title: string; desc: string }[] = [
+  const models: { id: JarvisLiveModel; title: string; badge: string; desc: string }[] = [
     {
       id: 'gemini-3.8-live',
-      title: 'Gemini 3.8 Live (recomendado)',
-      desc: 'Modelo estável e ultrarrápido do Gemini para voz em tempo real (0,4s a 0,8s).',
+      title: 'Gemini 3.8 Live',
+      badge: 'RECOMENDADO',
+      desc: 'Motor oficial ultrarrápido de voz em tempo real (0,4s a 0,8s).',
     },
     {
       id: 'gemini-2.5-flash-native-audio-preview-12-2025',
-      title: 'Gemini 2.5 Native Audio (clássico 1º Jarvis)',
-      desc: 'Sintetizador original de julho com timbre clássico nativo do 1º Jarvis.',
+      title: 'Gemini 2.5 Native Audio',
+      badge: 'CLÁSSICO',
+      desc: 'Sintetizador original de julho com timbre nativo do 1º Jarvis.',
     },
   ];
 
-  const styles: { id: JarvisVoiceStyle; title: string; desc: string }[] = [
+  const styles: { id: JarvisVoiceStyle; title: string; icon: string; desc: string }[] = [
     {
       id: 'descolado',
       title: 'Descolado & Parceiro',
-      desc: 'Entonação viva, leve, moderna e com humor fino (temperature 0.65).',
+      icon: '😎',
+      desc: 'Entonação viva, leve, moderna e com humor fino (temp 0.65).',
     },
     {
       id: 'executivo',
       title: 'Executivo & Sério',
-      desc: 'Entonação calma, reservada, direta e formal (temperature 0.30).',
+      icon: '🎩',
+      desc: 'Entonação calma, reservada, direta e formal (temp 0.30).',
     },
   ];
 
   return (
-    <div
+    <aside
+      aria-label="Central de Voz do Jarvis"
+      data-hud-panel="voice"
       data-no-bg-toggle="true"
-      className="pointer-events-auto fixed inset-0 z-[1300] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
-      onClick={onClose}
+      style={dragStyle}
+      {...dragHandlers}
+      onClickCapture={(e) => {
+        if (wasDragged()) {
+          e.stopPropagation();
+          e.preventDefault();
+        }
+      }}
+      className={cn(
+        'pointer-events-auto fixed top-14 left-1/2 -translate-x-1/2 z-[1150] flex flex-col overflow-hidden rounded-2xl text-zinc-100 select-none',
+        'w-[min(760px,calc(100vw-1.5rem))] max-h-[82vh]',
+        isDragging ? 'ring-1 ring-cyan-300/80 cursor-grabbing' : 'cursor-grab'
+      )}
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="relative flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-orange-500/25 bg-[#0b0b0e] text-zinc-100 shadow-[0_0_60px_rgba(0,0,0,0.9)]"
-      >
-        {/* Cabeçalho estilo OSONE Configurações */}
-        <div className="flex items-center justify-between border-b border-white/10 px-6 py-4">
-          <div>
-            <h2 className="font-serif text-xl italic font-semibold text-white">Configurações</h2>
-            <p className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px] tracking-[0.22em] text-[#ff6b00] uppercase">
-              <span className="size-1.5 rounded-full bg-[#ff6b00]" />
-              JARVIS SYSTEM V3.0 · VOZ E FREQUÊNCIA GEMINI LIVE
+      {/* Linha luminosa superior padrão do HUD do Jarvis */}
+      <div className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-cyan-400/70 to-transparent" />
+
+      {/* Cabeçalho padrão dos painéis nativos do Jarvis */}
+      <div className="flex items-center justify-between gap-3 border-b border-white/10 bg-zinc-950/70 px-4 py-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-cyan-400/40 bg-cyan-500/15 text-cyan-300">
+            <Volume2 className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="font-mono text-xs font-bold tracking-[0.18em] text-cyan-200 uppercase truncate">
+                Central de Voz · Frequência Gemini Live
+              </h2>
+              <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[9px] font-semibold text-cyan-300">
+                <span className="size-1.5 rounded-full bg-cyan-400 animate-pulse" />
+                {config.voice.toUpperCase()}
+              </span>
+            </div>
+            <p className="mt-0.5 font-mono text-[10px] text-zinc-400 truncate">
+              30 vozes nativas em tempo real · clique em qualquer voz para ouvir na hora
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl border border-white/10 bg-white/5 p-2 text-zinc-400 hover:bg-white/10 hover:text-white transition cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
         </div>
 
-        {/* Corpo em 2 colunas igual à tela de Configurações */}
-        <div className="grid flex-1 grid-cols-1 gap-6 overflow-y-auto p-6 md:grid-cols-12">
-          {/* Coluna Esquerda: Modelo Ao Vivo + Personalidade */}
-          <div className="space-y-5 md:col-span-5">
-            <div className="space-y-2">
-              <div className="flex items-center gap-1.5">
-                <Volume2 className="h-3.5 w-3.5 text-[#ff6b00]" />
-                <span className="font-mono text-[10px] font-bold tracking-[0.16em] text-zinc-300 uppercase">
-                  Modelo da Voz Ao Vivo
-                </span>
-              </div>
-              <p className="text-[11px] leading-relaxed text-zinc-400">
-                Escolha o motor de síntese em tempo real. Ao clicar em qualquer opção ou voz ao
-                lado, o Jarvis aplica imediatamente e fala uma confirmação na nova voz.
-              </p>
-              <div className="space-y-2 pt-1">
-                {models.map((m) => {
-                  const active = config.model === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => onChangeConfig({ model: m.id })}
-                      className={cn(
-                        'flex w-full flex-col rounded-xl border p-3 text-left transition-all cursor-pointer',
-                        active
-                          ? 'border-[#ff6b00]/70 bg-[#ff6b00]/12 shadow-[0_0_18px_rgba(255,107,0,0.15)]'
-                          : 'border-white/10 bg-zinc-900/70 hover:border-white/25'
-                      )}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span
-                          className={cn(
-                            'text-xs font-bold',
-                            active ? 'text-[#ff6b00]' : 'text-zinc-100'
-                          )}
-                        >
-                          {m.title}
-                        </span>
-                        {active && <Check className="h-3.5 w-3.5 text-[#ff6b00]" />}
-                      </div>
-                      <span className="mt-1 text-[10.5px] leading-snug text-zinc-400">
-                        {m.desc}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="space-y-2 border-t border-white/10 pt-4">
-              <span className="font-mono text-[10px] font-bold tracking-[0.16em] text-zinc-300 uppercase">
-                Personalidade & Entonação
-              </span>
-              <div className="space-y-2 pt-1">
-                {styles.map((s) => {
-                  const active = config.style === s.id;
-                  return (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={() => onChangeConfig({ style: s.id })}
-                      className={cn(
-                        'flex w-full flex-col rounded-xl border p-3 text-left transition-all cursor-pointer',
-                        active
-                          ? 'border-[#ff6b00]/70 bg-[#ff6b00]/12 shadow-[0_0_18px_rgba(255,107,0,0.15)]'
-                          : 'border-white/10 bg-zinc-900/70 hover:border-white/25'
-                      )}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span
-                          className={cn(
-                            'text-xs font-bold',
-                            active ? 'text-[#ff6b00]' : 'text-zinc-100'
-                          )}
-                        >
-                          {s.title}
-                        </span>
-                        {active && <Check className="h-3.5 w-3.5 text-[#ff6b00]" />}
-                      </div>
-                      <span className="mt-1 text-[10.5px] leading-snug text-zinc-400">
-                        {s.desc}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {/* Coluna Direita: VOZ DO SISTEMA (FREQUÊNCIA GEMINI LIVE) com todas as 30 vozes */}
-          <div className="md:col-span-7">
-            <VoiceSystemDropdown
-              selectedVoice={config.voice}
-              onSelectVoice={(voice) => onChangeConfig({ voice })}
-              defaultExpanded={true}
-              maxHeightClass="max-h-[420px]"
-            />
-          </div>
-        </div>
-
-        {/* Rodapé estilo OSONE */}
-        <div className="flex items-center justify-between border-t border-white/10 bg-zinc-950/90 px-6 py-3.5">
-          <span className="font-mono text-[10px] tracking-[0.2em] text-zinc-500 uppercase">
-            QUANTUM ENCRYPTED TUNNEL ACTIVE · 30 VOZES GEMINI LIVE
-          </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl bg-gradient-to-r from-[#ff6b00] to-[#ff4500] px-5 py-2 font-mono text-xs font-bold tracking-wider text-white uppercase shadow-[0_0_20px_rgba(255,107,0,0.4)] hover:from-[#ff7a1a] hover:to-[#ff5500] transition cursor-pointer"
-          >
-            Consolidar Parâmetros
-          </button>
-        </div>
+        <PanelHeaderControls
+          minimized={minimized}
+          onToggleMinimize={toggleMinimized}
+          onClose={onClose}
+        />
       </div>
-    </div>
+
+      {/* Corpo do Painel */}
+      {!minimized && (
+        <>
+          <div
+            data-no-drag="true"
+            className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 md:grid-cols-12 cursor-default"
+          >
+            {/* Coluna Esquerda: Motor + Personalidade */}
+            <div className="space-y-4 md:col-span-5">
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5">
+                  <Cpu className="h-3.5 w-3.5 text-cyan-400" />
+                  <span className="font-mono text-[10px] font-bold tracking-[0.16em] text-cyan-200/90 uppercase">
+                    Motor de Síntese Ao Vivo
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {models.map((m) => {
+                    const active = config.model === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => onChangeConfig({ model: m.id })}
+                        className={cn(
+                          'flex w-full flex-col rounded-xl border p-3 text-left transition-all cursor-pointer',
+                          active
+                            ? 'border-cyan-400/70 bg-cyan-500/15'
+                            : 'border-white/10 bg-zinc-900/75 hover:border-cyan-400/35 hover:bg-zinc-900'
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={cn(
+                              'font-mono text-xs font-bold',
+                              active ? 'text-cyan-200' : 'text-zinc-100'
+                            )}
+                          >
+                            {m.title}
+                          </span>
+                          <span
+                            className={cn(
+                              'rounded px-1.5 py-0.5 font-mono text-[8.5px] font-bold tracking-wider',
+                              active
+                                ? 'bg-cyan-400/25 text-cyan-200 border border-cyan-400/40'
+                                : 'bg-white/5 text-zinc-400 border border-white/10'
+                            )}
+                          >
+                            {m.badge}
+                          </span>
+                        </div>
+                        <span className="mt-1 text-[10.5px] leading-snug text-zinc-400">
+                          {m.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2 border-t border-white/10 pt-3.5">
+                <div className="flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
+                  <span className="font-mono text-[10px] font-bold tracking-[0.16em] text-cyan-200/90 uppercase">
+                    Personalidade & Entonação
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {styles.map((s) => {
+                    const active = config.style === s.id;
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => onChangeConfig({ style: s.id })}
+                        className={cn(
+                          'flex w-full flex-col rounded-xl border p-3 text-left transition-all cursor-pointer',
+                          active
+                            ? 'border-cyan-400/70 bg-cyan-500/15'
+                            : 'border-white/10 bg-zinc-900/75 hover:border-cyan-400/35 hover:bg-zinc-900'
+                        )}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span
+                            className={cn(
+                              'font-mono text-xs font-bold flex items-center gap-1.5',
+                              active ? 'text-cyan-200' : 'text-zinc-100'
+                            )}
+                          >
+                            <span>{s.icon}</span>
+                            <span>{s.title}</span>
+                          </span>
+                          {active && <Check className="h-3.5 w-3.5 text-cyan-300" />}
+                        </div>
+                        <span className="mt-1 text-[10.5px] leading-snug text-zinc-400">
+                          {s.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Coluna Direita: As 30 Vozes (Masculinas + Femininas) */}
+            <div className="md:col-span-7">
+              <VoiceSystemDropdown
+                selectedVoice={config.voice}
+                onSelectVoice={(voice) => onChangeConfig({ voice })}
+                defaultExpanded={true}
+                maxHeightClass="max-h-[380px]"
+              />
+            </div>
+          </div>
+
+          {/* Rodapé padrão Jarvis */}
+          <div
+            data-no-drag="true"
+            className="flex items-center justify-between border-t border-white/10 bg-zinc-950/85 px-4 py-2.5 cursor-default"
+          >
+            <span className="font-mono text-[9.5px] tracking-[0.18em] text-zinc-500 uppercase truncate">
+              JARVIS NEURAL AUDIO · VOZ ATIVA: {config.voice.toUpperCase()}
+            </span>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-cyan-400/50 bg-cyan-500/20 px-4 py-1.5 font-mono text-[10.5px] font-bold tracking-wider text-cyan-100 uppercase hover:border-cyan-400/80 hover:bg-cyan-500/35 transition cursor-pointer"
+            >
+              Concluir
+            </button>
+          </div>
+        </>
+      )}
+    </aside>
   );
 }

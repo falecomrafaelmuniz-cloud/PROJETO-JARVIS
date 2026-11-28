@@ -13,8 +13,6 @@ import {
   Hand,
   LayoutGrid,
   Mail,
-  Maximize2,
-  Minimize2,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
@@ -22,13 +20,13 @@ import {
   TrendingUp,
   Zap,
 } from 'lucide-react';
-import { useDraggableFloating } from '@/hooks/use-draggable-floating';
 import { VoiceSystemDropdown } from '@/components/app/voice-selector';
-import type { JarvisVoiceConfig } from '@/lib/jarvis-voices';
+import { useDraggableFloating } from '@/hooks/use-draggable-floating';
 import {
   DEFAULT_JARVIS_THEME_HEX,
   JARVIS_THEME_PRESETS,
 } from '@/lib/jarvis-theme';
+import type { JarvisVoiceConfig } from '@/lib/jarvis-voices';
 import { cn } from '@/lib/shadcn/utils';
 
 export type HudPanelId =
@@ -78,7 +76,6 @@ interface HudMenuProps {
   docked?: boolean;
   orbMode?: boolean;
   onToggleOrbMode?: () => void;
-  // retrocompatibilidade
   compactMode?: boolean;
   onToggleCompactMode?: () => void;
 }
@@ -163,7 +160,7 @@ export function HudMenu({
           onClick={() => setOpen((prev) => !prev)}
           title="Abrir menu de painéis do Jarvis"
           className={cn(
-            'inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium tracking-wide transition',
+            'inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium tracking-wide transition cursor-pointer',
             open
               ? 'border-cyan-400/60 bg-cyan-500/30 text-cyan-200'
               : 'border-cyan-400/25 bg-cyan-500/10 text-cyan-300/90 hover:border-cyan-400/45 hover:bg-cyan-500/20'
@@ -182,7 +179,7 @@ export function HudMenu({
           />
         </button>
       ) : (
-        <div className="flex items-center gap-1 rounded-full border border-cyan-300/35 bg-slate-950/75 p-1 text-xs text-cyan-100 shadow-[0_0_25px_rgba(34,211,238,0.22)] backdrop-blur-md">
+        <div className="flex items-center gap-1 rounded-full border border-cyan-300/35 bg-[#070709]/90 p-1 text-xs text-cyan-100 shadow-[0_10px_30px_rgba(0,0,0,0.85)] backdrop-blur-md">
           <span
             data-drag-handle="true"
             title="Segure e arraste para mover o menu"
@@ -198,7 +195,7 @@ export function HudMenu({
             onClick={() => {
               if (!wasDragged()) setOpen((prev) => !prev);
             }}
-            className="inline-flex items-center gap-2 rounded-full px-2.5 py-1 font-medium tracking-wide transition hover:bg-cyan-400/15"
+            className="inline-flex items-center gap-2 rounded-full px-2.5 py-1 font-medium tracking-wide transition hover:bg-cyan-400/15 cursor-pointer"
           >
             <LayoutGrid className="h-3.5 w-3.5 text-cyan-300" />
             <span>Painéis</span>
@@ -218,18 +215,22 @@ export function HudMenu({
       {open && (
         <div
           data-no-drag="true"
+          style={{
+            ...(docked ? {} : { marginLeft: '50%' }),
+            boxShadow:
+              '0 24px 60px rgba(0,0,0,0.92), 0 0 32px color-mix(in srgb, var(--color-cyan-500, #ff5500) 20%, transparent)',
+          }}
           className={cn(
-            'w-[350px] sm:w-[380px] rounded-xl border border-cyan-400/30 bg-slate-950/95 p-3.5 text-slate-100 shadow-[0_0_40px_rgba(34,211,238,0.25)] backdrop-blur-2xl select-none',
+            'w-[365px] sm:w-[400px] max-h-[82vh] overflow-y-auto rounded-2xl border border-cyan-400/35 bg-[#07070a]/96 p-3.5 text-zinc-100 backdrop-blur-2xl select-none',
             docked
               ? 'absolute bottom-full left-1/2 z-[1100] mb-3 -translate-x-1/2'
               : 'mt-2 -translate-x-1/2'
           )}
-          style={docked ? undefined : { marginLeft: '50%' }}
         >
-          {/* Cabeçalho Limpo sem instruções redundantes */}
+          {/* Cabeçalho */}
           <div className="mb-2.5 flex items-center justify-between border-b border-cyan-400/20 pb-2">
             <div className="flex items-center gap-2">
-              <span className="size-2 rounded-full bg-cyan-400 shadow-[0_0_8px_#00f0ff] animate-pulse" />
+              <span className="size-2 rounded-full bg-cyan-400 shadow-[0_0_8px_currentColor] animate-pulse" />
               <p className="text-[11px] font-mono font-bold tracking-[0.2em] text-cyan-200 uppercase">
                 PAINÉIS DO JARVIS
               </p>
@@ -239,22 +240,26 @@ export function HudMenu({
             </span>
           </div>
 
-          {/* Barra de Ações Rápidas: 100% Padronizada, Centralizada e Simétrica */}
+          {/* Barra de Ações Rápidas */}
           <div className="grid grid-cols-4 gap-1.5 mb-3">
             {(onToggleOrbMode || onToggleCompactMode) && (
               <button
                 type="button"
                 onClick={onToggleOrbMode || onToggleCompactMode}
-                title={orbMode || compactMode ? "Expandir para modo completo" : "Ativar Modo Orb (apenas o Orb flutuante 5x5 cm)"}
+                title={
+                  orbMode || compactMode
+                    ? 'Expandir para modo completo'
+                    : 'Ativar Modo Orb (apenas o Orb flutuante 5x5 cm)'
+                }
                 className={cn(
-                  "flex h-8 w-full items-center justify-center gap-1 rounded-lg border text-[10px] font-mono font-medium transition cursor-pointer px-1.5 text-center",
-                  (orbMode || compactMode)
-                    ? "border-amber-400/60 bg-amber-500/20 text-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.3)]"
-                    : "border-cyan-400/30 bg-cyan-500/10 text-cyan-200 hover:border-cyan-400/60 hover:bg-cyan-500/20"
+                  'flex h-8 w-full items-center justify-center gap-1 rounded-lg border text-[10px] font-mono font-medium transition cursor-pointer px-1 text-center',
+                  orbMode || compactMode
+                    ? 'border-cyan-400/65 bg-cyan-500/25 text-cyan-100'
+                    : 'border-cyan-400/30 bg-cyan-500/10 text-cyan-200 hover:border-cyan-400/60 hover:bg-cyan-500/20'
                 )}
               >
                 <Sparkles className="h-3 w-3 shrink-0" />
-                <span className="truncate">{(orbMode || compactMode) ? "Expandir" : "Modo Orb"}</span>
+                <span className="truncate">{orbMode || compactMode ? 'Expandir' : 'Modo Orb'}</span>
               </button>
             )}
 
@@ -262,7 +267,7 @@ export function HudMenu({
               type="button"
               onClick={onResetLayout}
               title="Restaurar layout padrão de 3 janelas (Sistema, Relógio e Atividades)"
-              className="flex h-8 w-full items-center justify-center gap-1 rounded-lg border border-cyan-400/30 bg-cyan-500/10 px-1.5 text-[10px] font-mono font-medium text-cyan-200 transition hover:border-cyan-400/60 hover:bg-cyan-500/20 cursor-pointer text-center"
+              className="flex h-8 w-full items-center justify-center gap-1 rounded-lg border border-cyan-400/30 bg-cyan-500/10 px-1 text-[10px] font-mono font-medium text-cyan-200 transition hover:border-cyan-400/60 hover:bg-cyan-500/20 cursor-pointer text-center"
             >
               <RotateCcw className="h-3 w-3 shrink-0" />
               <span className="truncate">Padrão</span>
@@ -273,7 +278,7 @@ export function HudMenu({
                 type="button"
                 onClick={onOrganizeLayout}
                 title="Distribuir painéis abertos de forma organizada e sem sobreposição"
-                className="flex h-8 w-full items-center justify-center gap-1 rounded-lg border border-cyan-400/30 bg-cyan-500/10 px-1.5 text-[10px] font-mono font-medium text-cyan-200 transition hover:border-cyan-400/60 hover:bg-cyan-500/20 cursor-pointer text-center"
+                className="flex h-8 w-full items-center justify-center gap-1 rounded-lg border border-cyan-400/30 bg-cyan-500/10 px-1 text-[10px] font-mono font-medium text-cyan-200 transition hover:border-cyan-400/60 hover:bg-cyan-500/20 cursor-pointer text-center"
               >
                 <LayoutGrid className="h-3 w-3 shrink-0" />
                 <span className="truncate">Organizar</span>
@@ -284,8 +289,8 @@ export function HudMenu({
               <button
                 type="button"
                 onClick={onToggleOrbStyle}
-                title="Alternar estilo do Orb: Quântico ou Clássico"
-                className="flex h-8 w-full items-center justify-center gap-1 rounded-lg border border-cyan-400/30 bg-cyan-500/15 px-1.5 text-[10px] font-mono font-medium text-cyan-100 transition hover:border-cyan-400/60 hover:bg-cyan-500/25 cursor-pointer text-center"
+                title="Estilo do Orb Quântico"
+                className="flex h-8 w-full items-center justify-center gap-1 rounded-lg border border-cyan-400/30 bg-cyan-500/15 px-1 text-[10px] font-mono font-medium text-cyan-100 transition hover:border-cyan-400/60 hover:bg-cyan-500/25 cursor-pointer text-center"
               >
                 <Sparkles className="h-3 w-3 shrink-0 text-cyan-300" />
                 <span className="truncate">{orbStyle === 'quantum' ? 'Quântico' : 'Clássico'}</span>
@@ -293,6 +298,7 @@ export function HudMenu({
             )}
           </div>
 
+          {/* Lista de Painéis em Preto Carbono Neutro (zero azulado) */}
           <div className="grid grid-cols-2 gap-1.5">
             {MENU_ITEMS.map(({ id, label, icon: Icon }) => {
               const active = panels[id];
@@ -302,17 +308,17 @@ export function HudMenu({
                     type="button"
                     onClick={() => onTogglePanel(id)}
                     className={cn(
-                      'flex flex-1 items-center justify-between rounded-lg border px-2.5 py-2 text-left text-[11px] font-medium transition',
+                      'flex flex-1 items-center justify-between rounded-lg border px-2.5 py-2 text-left text-[11px] font-medium transition cursor-pointer',
                       active
-                        ? 'border-cyan-300/55 bg-cyan-400/20 text-cyan-100 shadow-[0_0_14px_rgba(34,211,238,0.22)]'
-                        : 'border-slate-700/70 bg-slate-900/70 text-slate-300 hover:border-cyan-300/35 hover:text-cyan-100'
+                        ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-100'
+                        : 'border-white/10 bg-zinc-900/80 text-zinc-300 hover:border-cyan-400/40 hover:bg-zinc-900 hover:text-cyan-100'
                     )}
                   >
                     <span className="flex items-center gap-1.5 truncate">
                       <Icon
                         className={cn(
                           'h-3.5 w-3.5 shrink-0',
-                          active ? 'text-cyan-300' : 'text-slate-400'
+                          active ? 'text-cyan-300' : 'text-zinc-400'
                         )}
                       />
                       <span className="truncate">{label}</span>
@@ -321,8 +327,8 @@ export function HudMenu({
                       className={cn(
                         'ml-1.5 h-2 w-2 shrink-0 rounded-full',
                         active
-                          ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'
-                          : 'bg-slate-600'
+                          ? 'bg-cyan-400 shadow-[0_0_8px_currentColor]'
+                          : 'bg-zinc-700'
                       )}
                     />
                   </button>
@@ -338,7 +344,7 @@ export function HudMenu({
                       }}
                       title="Configurar cores e densidade da Rede Neural"
                       aria-label="Configurar Rede Neural"
-                      className="inline-flex h-full items-center justify-center rounded-lg border border-cyan-300/25 bg-slate-900/80 px-2 text-cyan-300/80 transition hover:border-cyan-300/55 hover:bg-cyan-400/15 hover:text-cyan-100"
+                      className="inline-flex h-full items-center justify-center rounded-lg border border-white/10 bg-zinc-900/80 px-2 text-cyan-300/80 transition hover:border-cyan-400/50 hover:bg-cyan-500/15 hover:text-cyan-100 cursor-pointer"
                     >
                       <SlidersHorizontal className="h-3.5 w-3.5" />
                     </button>
@@ -348,12 +354,13 @@ export function HudMenu({
             })}
           </div>
 
+          {/* Seletor de Voz do Sistema na paleta nativa do Jarvis */}
           {voiceConfig && onChangeVoiceConfig && (
-            <div className="mt-3 border-t border-cyan-300/15 pt-2.5 space-y-2">
+            <div className="mt-3 border-t border-cyan-400/15 pt-2.5 space-y-2">
               <VoiceSystemDropdown
                 selectedVoice={voiceConfig.voice}
                 onSelectVoice={(voice) => onChangeVoiceConfig({ voice })}
-                maxHeightClass="max-h-[210px]"
+                maxHeightClass="max-h-[200px]"
                 onOpenFullModal={() => {
                   setOpen(false);
                   onOpenVoiceModal?.();
@@ -367,8 +374,8 @@ export function HudMenu({
                   className={cn(
                     'flex h-7 items-center justify-center gap-1 rounded-lg border px-2 text-[10px] font-mono font-semibold transition cursor-pointer',
                     voiceConfig.style === 'descolado'
-                      ? 'border-[#ff6b00]/70 bg-[#ff6b00]/15 text-orange-100'
-                      : 'border-slate-700/70 bg-slate-900/70 text-slate-400 hover:text-slate-200'
+                      ? 'border-cyan-400/65 bg-cyan-500/20 text-cyan-100'
+                      : 'border-white/10 bg-zinc-900/80 text-zinc-400 hover:border-cyan-400/35 hover:text-zinc-200'
                   )}
                 >
                   <span>😎</span>
@@ -381,8 +388,8 @@ export function HudMenu({
                   className={cn(
                     'flex h-7 items-center justify-center gap-1 rounded-lg border px-2 text-[10px] font-mono font-semibold transition cursor-pointer',
                     voiceConfig.style === 'executivo'
-                      ? 'border-cyan-300/70 bg-cyan-500/20 text-cyan-100'
-                      : 'border-slate-700/70 bg-slate-900/70 text-slate-400 hover:text-slate-200'
+                      ? 'border-cyan-400/65 bg-cyan-500/20 text-cyan-100'
+                      : 'border-white/10 bg-zinc-900/80 text-zinc-400 hover:border-cyan-400/35 hover:text-zinc-200'
                   )}
                 >
                   <span>🎩</span>
@@ -392,8 +399,9 @@ export function HudMenu({
             </div>
           )}
 
+          {/* Cor do Jarvis */}
           {onChangeThemeHex && (
-            <div className="mt-3 border-t border-cyan-300/15 pt-2.5">
+            <div className="mt-3 border-t border-cyan-400/15 pt-2.5">
               <div className="mb-2 flex items-center justify-between">
                 <span className="text-[10px] font-semibold tracking-[0.16em] text-cyan-200/85 uppercase">
                   Cor do Jarvis (Orb + Painéis)
@@ -401,7 +409,7 @@ export function HudMenu({
                 <button
                   type="button"
                   onClick={() => onChangeThemeHex(DEFAULT_JARVIS_THEME_HEX)}
-                  className="text-[10px] font-medium text-cyan-300/80 hover:text-cyan-100"
+                  className="text-[10px] font-medium text-cyan-300/80 hover:text-cyan-100 cursor-pointer"
                 >
                   Padrão
                 </button>
@@ -418,7 +426,7 @@ export function HudMenu({
                       aria-label={`Cor ${preset.label}`}
                       style={{ backgroundColor: preset.hex }}
                       className={cn(
-                        'size-6 rounded-full border transition-transform hover:scale-110',
+                        'size-6 rounded-full border transition-transform hover:scale-110 cursor-pointer',
                         isSelected
                           ? 'scale-110 border-white ring-2 ring-white/60'
                           : 'border-white/25'
@@ -428,7 +436,7 @@ export function HudMenu({
                 })}
                 <label
                   title="Escolher qualquer cor personalizada"
-                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border border-cyan-300/35 bg-slate-900/90 px-2 text-[10px] font-semibold text-cyan-100 hover:border-cyan-300/70"
+                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border border-cyan-400/35 bg-zinc-900/90 px-2 text-[10px] font-semibold text-cyan-100 hover:border-cyan-400/70"
                 >
                   <span>Outra</span>
                   <input
