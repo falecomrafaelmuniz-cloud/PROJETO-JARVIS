@@ -203,25 +203,70 @@ from prompts import (
 
 _CAMINHO_CONFIG_VOZ = os.path.join(_backend_dir, "jarvis_voz_config.json")
 
+_MAPA_VOZES_GEMINI: dict[str, str] = {
+    v.lower(): v
+    for v in (
+        "Achird", "Algenib", "Algieba", "Alnilam", "Charon", "Enceladus",
+        "Fenrir", "Iapetus", "Orus", "Puck", "Rasalgethi", "Sadachbia",
+        "Sadaltager", "Schedar", "Umbriel", "Zubenelgenubi",
+        "Achernar", "Aoede", "Autonoe", "Callirrhoe", "Despina", "Erinome",
+        "Gacrux", "Kore", "Laomedeia", "Leda", "Pulcherrima", "Sulafat",
+        "Vindemiatrix", "Zephyr",
+    )
+}
 
-def _carregar_estilo_voz() -> str:
+
+def _normalizar_nome_voz(voz: str | None, estilo: str = "descolado") -> str:
+    candidato = (voz or "").strip().lower()
+    if candidato in _MAPA_VOZES_GEMINI:
+        return _MAPA_VOZES_GEMINI[candidato]
+    return "Charon" if estilo == "executivo" else "Puck"
+
+
+def _normalizar_modelo_voz(modelo: str | None, estilo_raw: str | None = None) -> str:
+    m = (modelo or "").strip()
+    if m == "gemini-2.5-flash-native-audio-preview-12-2025":
+        return m
+    if (estilo_raw or "").strip().lower() == "classico":
+        return "gemini-2.5-flash-native-audio-preview-12-2025"
+    return "gemini-3.8-live"
+
+
+def _carregar_config_voz() -> dict[str, str]:
     try:
         if os.path.exists(_CAMINHO_CONFIG_VOZ):
             with open(_CAMINHO_CONFIG_VOZ, "r", encoding="utf-8") as fp:
                 dados = json.load(fp)
-            return normalizar_estilo_voz(str(dados.get("style") or "descolado"))
+            estilo_raw = str(dados.get("style") or "descolado")
+            estilo = "executivo" if normalizar_estilo_voz(estilo_raw) == "executivo" else "descolado"
+            modelo = _normalizar_modelo_voz(dados.get("model"), estilo_raw)
+            voz_padrao = "Charon" if (estilo == "executivo" or estilo_raw == "classico") else "Puck"
+            voz = _normalizar_nome_voz(dados.get("voice") or voz_padrao, estilo)
+            return {"voice": voz, "style": estilo, "model": modelo}
     except Exception:
         pass
-    return "descolado"
+    return {"voice": "Puck", "style": "descolado", "model": "gemini-3.8-live"}
 
 
-def _salvar_estilo_voz(estilo: str) -> str:
-    chave = normalizar_estilo_voz(estilo)
+def _salvar_config_voz(
+    voice: str | None = None,
+    style: str | None = None,
+    model: str | None = None,
+) -> dict[str, str]:
+    atual = _carregar_config_voz()
+    estilo_final = (
+        ("executivo" if normalizar_estilo_voz(style) == "executivo" else "descolado")
+        if style is not None
+        else atual["style"]
+    )
+    modelo_final = _normalizar_modelo_voz(model, style) if model is not None else atual["model"]
+    voz_final = _normalizar_nome_voz(voice, estilo_final) if voice is not None else atual["voice"]
+    novo = {"voice": voz_final, "style": estilo_final, "model": modelo_final}
     try:
         with open(_CAMINHO_CONFIG_VOZ, "w", encoding="utf-8") as fp:
             json.dump(
                 {
-                    "style": chave,
+                    **novo,
                     "updated_at": datetime.now(ZoneInfo("America/Sao_Paulo")).isoformat(),
                 },
                 fp,
@@ -230,9 +275,9 @@ def _salvar_estilo_voz(estilo: str) -> str:
             )
     except Exception as erro:
         logging.getLogger("jarvis.memoria").warning(
-            "evento=salvar_estilo_voz status=erro motivo=%s", erro
+            "evento=salvar_config_voz status=erro motivo=%s", erro
         )
-    return chave
+    return novo
 
 load_dotenv()
 
@@ -453,17 +498,22 @@ class Assistant(Agent):
         self._active_notebook_id: str = "geral"
         self._workspace_panel_open: bool = False
         self._ultimo_texto_notebook_transcrito: str = ""
-        self._estilo_voz: str = _carregar_estilo_voz()
+        cfg_voz_inicial = _carregar_config_voz()
+        self._estilo_voz: str = cfg_voz_inicial["style"]
+        self._nome_voz: str = cfg_voz_inicial["voice"]
+        self._modelo_voz: str = cfg_voz_inicial["model"]
         self._active_agent_session: AgentSession | None = None
         self._troca_voz_lock = asyncio.Lock()
-        perfil_voz = PERFIS_VOZ_JARVIS.get(self._estilo_voz, PERFIS_VOZ_JARVIS["descolado"])
-        live_model = os.environ.get("GEMINI_LIVE_MODEL") or str(
-            perfil_voz.get("model", "gemini-3.8-live")
+        live_model = os.environ.get("GEMINI_LIVE_MODEL") or self._modelo_voz
+        temp_inicial = (
+            0.30
+            if self._estilo_voz == "executivo"
+            else (0.60 if "2.5" in live_model else 0.65)
         )
         realtime_kwargs: dict = dict(
             model=live_model,
-            voice=str(perfil_voz.get("voice", "Puck")),
-            temperature=float(perfil_voz.get("temperature", 0.65)),
+            voice=self._nome_voz,
+            temperature=temp_inicial,
             tool_response_scheduling=genai_types.FunctionResponseScheduling.INTERRUPT,
             realtime_input_config=genai_types.RealtimeInputConfig(
                 automatic_activity_detection=genai_types.AutomaticActivityDetection(
@@ -491,7 +541,12 @@ class Assistant(Agent):
             return
         try:
             payload = json.dumps(
-                {"type": "jarvis_voice_style_sync", "style": self._estilo_voz}
+                {
+                    "type": "jarvis_voice_config_sync",
+                    "voice": self._nome_voz,
+                    "style": self._estilo_voz,
+                    "model": self._modelo_voz,
+                }
             ).encode("utf-8")
             await self.board_room.local_participant.publish_data(
                 payload, reliable=True, topic="jarvis.hud"
@@ -499,17 +554,27 @@ class Assistant(Agent):
         except Exception as erro:
             logger_memoria.warning("evento=sync_estilo_voz_hud status=erro motivo=%s", erro)
 
-    async def aplicar_estilo_voz(self, estilo: str, falar_confirmacao: bool = True) -> str:
+    async def aplicar_config_voz(
+        self,
+        voice: str | None = None,
+        style: str | None = None,
+        model: str | None = None,
+        falar_confirmacao: bool = True,
+    ) -> str:
         async with self._troca_voz_lock:
-            novo_estilo = _salvar_estilo_voz(estilo)
-            self._estilo_voz = novo_estilo
-            perfil_cfg = PERFIS_VOZ_JARVIS.get(novo_estilo, PERFIS_VOZ_JARVIS["descolado"])
-            nova_instrucao = obter_agent_instruction(novo_estilo)
-            novo_modelo = os.environ.get("GEMINI_LIVE_MODEL") or str(
-                perfil_cfg.get("model", "gemini-3.8-live")
+            salvo = _salvar_config_voz(voice=voice, style=style, model=model)
+            self._nome_voz = salvo["voice"]
+            self._estilo_voz = salvo["style"]
+            self._modelo_voz = salvo["model"]
+
+            nova_instrucao = obter_agent_instruction(self._estilo_voz)
+            novo_modelo = os.environ.get("GEMINI_LIVE_MODEL") or self._modelo_voz
+            nova_voz = self._nome_voz
+            nova_temp = (
+                0.30
+                if self._estilo_voz == "executivo"
+                else (0.60 if "2.5" in novo_modelo else 0.65)
             )
-            nova_voz = str(perfil_cfg.get("voice", "Puck"))
-            nova_temp = float(perfil_cfg.get("temperature", 0.65))
 
             if self._active_agent_session is not None:
                 try:
@@ -537,11 +602,11 @@ class Assistant(Agent):
 
             await self._publicar_estilo_voz_hud()
             logger_memoria.info(
-                "evento=estilo_voz_alterado estilo=%s modelo=%s temp=%s voz=%s",
-                novo_estilo,
+                "evento=config_voz_alterada voz=%s estilo=%s modelo=%s temp=%s",
+                nova_voz,
+                self._estilo_voz,
                 novo_modelo,
                 nova_temp,
-                nova_voz,
             )
 
             if falar_confirmacao and self._active_agent_session is not None:
@@ -555,23 +620,17 @@ class Assistant(Agent):
                                 break
                             await asyncio.sleep(0.15)
                         await asyncio.sleep(0.25)
-                        if novo_estilo == "executivo":
+                        if self._estilo_voz == "executivo":
                             msg_conf = (
-                                "Modo Executivo Sério ativado pelo painel. "
-                                "Fale imediatamente em Português do Brasil em 1 frase curtíssima e calma: "
-                                "Modo executivo ativado, chefe."
-                            )
-                        elif novo_estilo == "classico":
-                            msg_conf = (
-                                "Voz Clássica do 1º Jarvis ativada pelo painel. "
-                                "Fale imediatamente em Português do Brasil em 1 frase curtíssima e parceira: "
-                                "Voz clássica do primeiro Jarvis na escuta, chefe!"
+                                f"Voz {nova_voz} em modo executivo ativada pelo painel. "
+                                f"Fale imediatamente em Português do Brasil em 1 frase curtíssima e calma: "
+                                f"Voz {nova_voz} ativada, chefe. Às ordens."
                             )
                         else:
                             msg_conf = (
-                                "Voz Descolada Rápida ativada pelo painel. "
-                                "Fale imediatamente em Português do Brasil em 1 frase curtíssima e animada: "
-                                "Opa, chefe! Voz descolada rápida na área!"
+                                f"Voz {nova_voz} ativada pelo painel. "
+                                f"Fale imediatamente em Português do Brasil em 1 frase curtíssima, leve e parceira: "
+                                f"Voz {nova_voz} na escuta, chefe!"
                             )
                         await self._active_agent_session.generate_reply(user_input=msg_conf)
                     except Exception as erro_fala:
@@ -579,8 +638,7 @@ class Assistant(Agent):
 
                 asyncio.create_task(_confirmar_troca())
 
-            rotulo = perfil_cfg.get("rotulo", novo_estilo)
-            return f"Estilo de voz alterado para: {rotulo}."
+            return f"Voz do sistema alterada para {nova_voz} ({self._estilo_voz})."
 
     @function_tool(
         description=(
@@ -10190,9 +10248,15 @@ def _handle_room_data(
             payload = json.loads(data_packet.data)
         except Exception:
             return
-        if payload.get("type") == "jarvis_set_voice_style":
-            estilo_req = str(payload.get("style") or "descolado")
-            asyncio.create_task(agent.aplicar_estilo_voz(estilo_req, falar_confirmacao=True))
+        if payload.get("type") in ("jarvis_set_voice_config", "jarvis_set_voice_style"):
+            asyncio.create_task(
+                agent.aplicar_config_voz(
+                    voice=payload.get("voice"),
+                    style=payload.get("style"),
+                    model=payload.get("model"),
+                    falar_confirmacao=True,
+                )
+            )
         return
     if data_packet.topic == "jarvis.email":
         try:

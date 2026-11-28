@@ -39,6 +39,8 @@ import { QuantumParticleOrb } from '@/components/app/quantum-particle-orb';
 import { VideoStudioPanel } from '@/components/app/video-studio-panel';
 import { JarvisSidebar } from '@/components/app/jarvis-sidebar';
 import { DataSourcesPanel } from '@/components/app/data-sources-panel';
+import { VoiceSettingsModal } from '@/components/app/voice-selector';
+import type { JarvisVoiceConfig } from '@/lib/jarvis-voices';
 import { useDraggableFloating } from '@/hooks/use-draggable-floating';
 import {
   calculateLayoutPositions,
@@ -316,30 +318,40 @@ export const SessionView = ({
   }, [hudPanels]);
   const [neuralConfigSignal, setNeuralConfigSignal] = useState(0);
   const [orbStyle, setOrbStyle] = useState<'vanta' | 'quantum'>('quantum');
-  const [voiceStyle, setVoiceStyle] = useState<'descolado' | 'executivo' | 'classico'>('descolado');
+  const [voiceModalOpen, setVoiceModalOpen] = useState(false);
+  const [voiceConfig, setVoiceConfig] = useState<JarvisVoiceConfig>({
+    voice: 'Puck',
+    style: 'descolado',
+    model: 'gemini-3.8-live',
+  });
   const [themeHex, setThemeHex] = useState<string>(DEFAULT_JARVIS_THEME_HEX);
 
   useEffect(() => {
     let active = true;
     try {
-      const cached = localStorage.getItem('jarvis-voice-style-v1');
-      if (cached === 'descolado' || cached === 'executivo' || cached === 'classico') {
-        setVoiceStyle(cached);
+      const cached = localStorage.getItem('jarvis-voice-config-v2');
+      if (cached) {
+        const parsed = JSON.parse(cached) as Partial<JarvisVoiceConfig>;
+        if (parsed.voice && parsed.style && parsed.model) {
+          setVoiceConfig(parsed as JarvisVoiceConfig);
+        }
       }
     } catch {}
     fetch('/api/voice-style', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (!active || !data?.style) return;
-        const nextStyle: 'descolado' | 'executivo' | 'classico' =
-          data.style === 'executivo'
-            ? 'executivo'
-            : data.style === 'classico'
-              ? 'classico'
-              : 'descolado';
-        setVoiceStyle(nextStyle);
+        if (!active || !data?.voice) return;
+        const nextCfg: JarvisVoiceConfig = {
+          voice: String(data.voice),
+          style: data.style === 'executivo' ? 'executivo' : 'descolado',
+          model:
+            data.model === 'gemini-2.5-flash-native-audio-preview-12-2025'
+              ? 'gemini-2.5-flash-native-audio-preview-12-2025'
+              : 'gemini-3.8-live',
+        };
+        setVoiceConfig(nextCfg);
         try {
-          localStorage.setItem('jarvis-voice-style-v1', nextStyle);
+          localStorage.setItem('jarvis-voice-config-v2', JSON.stringify(nextCfg));
         } catch {}
       })
       .catch(() => {});
@@ -348,23 +360,30 @@ export const SessionView = ({
     };
   }, []);
 
-  const handleChangeVoiceStyle = useCallback(
-    async (nextStyle: 'descolado' | 'executivo' | 'classico') => {
-      setVoiceStyle(nextStyle);
-      try {
-        localStorage.setItem('jarvis-voice-style-v1', nextStyle);
-      } catch {}
+  const handleChangeVoiceConfig = useCallback(
+    async (partial: Partial<JarvisVoiceConfig>) => {
+      let merged!: JarvisVoiceConfig;
+      setVoiceConfig((prev) => {
+        merged = { ...prev, ...partial };
+        try {
+          localStorage.setItem('jarvis-voice-config-v2', JSON.stringify(merged));
+        } catch {}
+        return merged;
+      });
       try {
         await fetch('/api/voice-style', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ style: nextStyle }),
+          body: JSON.stringify(partial),
         });
       } catch {}
       try {
         if (room?.localParticipant) {
           const payload = new TextEncoder().encode(
-            JSON.stringify({ type: 'jarvis_set_voice_style', style: nextStyle })
+            JSON.stringify({
+              type: 'jarvis_set_voice_config',
+              ...partial,
+            })
           );
           await room.localParticipant.publishData(payload, {
             reliable: true,
@@ -452,17 +471,23 @@ export const SessionView = ({
       if (topic !== 'jarvis.hud' && topic !== 'jarvis.workspace') return;
       try {
         const packet = JSON.parse(new TextDecoder().decode(payload));
-        if (packet?.type === 'jarvis_voice_style_sync') {
-          const synced: 'descolado' | 'executivo' | 'classico' =
-            packet.style === 'executivo'
-              ? 'executivo'
-              : packet.style === 'classico'
-                ? 'classico'
-                : 'descolado';
-          setVoiceStyle(synced);
-          try {
-            localStorage.setItem('jarvis-voice-style-v1', synced);
-          } catch {}
+        if (packet?.type === 'jarvis_voice_config_sync' || packet?.type === 'jarvis_voice_style_sync') {
+          setVoiceConfig((prev) => {
+            const nextCfg: JarvisVoiceConfig = {
+              voice: packet.voice ? String(packet.voice) : prev.voice,
+              style: packet.style === 'executivo' ? 'executivo' : packet.style ? 'descolado' : prev.style,
+              model:
+                packet.model === 'gemini-2.5-flash-native-audio-preview-12-2025'
+                  ? 'gemini-2.5-flash-native-audio-preview-12-2025'
+                  : packet.model
+                    ? 'gemini-3.8-live'
+                    : prev.model,
+            };
+            try {
+              localStorage.setItem('jarvis-voice-config-v2', JSON.stringify(nextCfg));
+            } catch {}
+            return nextCfg;
+          });
           return;
         }
         if (packet?.type === 'jarvis_hud_orb_mode' || packet?.type === 'jarvis_hud_compact_mode') {
@@ -833,7 +858,8 @@ export const SessionView = ({
           setHudPanels((p) => ({ ...p, activity: !p.activity }));
           break;
         case 'settings':
-          handleOpenNeuralConfig();
+          setSidebarOpen(false);
+          setVoiceModalOpen(true);
           break;
         case 'get-started':
           handleResetHudLayout();
@@ -1111,6 +1137,14 @@ export const SessionView = ({
         onClose={() => setDataSourcesOpen(false)}
       />
 
+      {/* Modal Completo de Configurações de Voz (Estilo OSONE) */}
+      <VoiceSettingsModal
+        isOpen={!isOrbMode && voiceModalOpen}
+        onClose={() => setVoiceModalOpen(false)}
+        config={voiceConfig}
+        onChangeConfig={handleChangeVoiceConfig}
+      />
+
       <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
         <div className={cn("absolute inset-0 flex items-center justify-center", !isOrbMode && "overflow-hidden")}>
           <AnimatePresence mode="wait">
@@ -1253,8 +1287,9 @@ export const SessionView = ({
                   onOrganizeLayout={handleOrganizeHudLayout}
                   orbStyle={orbStyle}
                   onToggleOrbStyle={toggleOrbStyle}
-                  voiceStyle={voiceStyle}
-                  onChangeVoiceStyle={handleChangeVoiceStyle}
+                  voiceConfig={voiceConfig}
+                  onChangeVoiceConfig={handleChangeVoiceConfig}
+                  onOpenVoiceModal={() => setVoiceModalOpen(true)}
                   themeHex={themeHex}
                   onChangeThemeHex={handleChangeThemeHex}
                   orbMode={isOrbMode}
