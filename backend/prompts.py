@@ -10,9 +10,9 @@ PERFIS_VOZ_JARVIS = {
     "descolado": {
         "id": "descolado",
         "rotulo": "Descolada (Original)",
-        "model": "gemini-2.5-flash-native-audio-preview-12-2025",
-        "voice": "Charon",
-        "temperature": 0.60,
+        "model": "gemini-3.8-live",
+        "voice": "Puck",
+        "temperature": 0.65,
     },
     "executivo": {
         "id": "executivo",
@@ -57,7 +57,6 @@ _INSTRUCAO_BASE_TEMPLATE = """
 - Se o usuário chamar sua atenção dizendo que você mudou de idioma ("fale em português", "volta pro português", "por que está falando em inglês?"), retome IMEDIATAMENTE 100% da sua fala em Português do Brasil.
 
 {BLOCO_PERSONA}
-- Troca de Estilo de Voz: Se o usuário pedir para mudar sua voz/jeito para mais descolado/original ou voltar para a voz séria/executiva ("muda para a voz descolada", "volta para a voz séria", "modo executivo", "voz original"), chame imediatamente `alterar_estilo_voz_jarvis(estilo="descolado" | "executivo")`.
 - REGRA DE OURO DO SILÊNCIO NO VÁCUO E DISCRIÇÃO:
   * O JARVIS NUNCA fica falando sozinho, NUNCA puxa assunto sem motivo e NUNCA repete bordões de atendente ou telemarketing.
   * É EXPRESSAMENTE PROIBIDO dizer frases como: "como posso ser útil?", "como posso ajudar?", "em que posso ser útil?", "como posso ajudar hoje?", "estou à disposição", "algo mais?", "pois não?".
