@@ -1139,26 +1139,6 @@ export const SessionView = ({
     >
       {!isOrbMode && <VantaController vantaRef={vantaEffectRef} />}
 
-      {/* Controles Nativos de Janela Frameless (apenas fora do Modo Orb) */}
-      {!isOrbMode && (
-        <div className="pointer-events-auto absolute top-3 right-4 z-50 flex items-center gap-2 opacity-35 hover:opacity-100 transition-opacity">
-          <button
-            type="button"
-            onClick={() => {
-              if (typeof window !== 'undefined' && (window as unknown as { jarvisDesktop?: { closeWindow: () => void } }).jarvisDesktop?.closeWindow) {
-                (window as unknown as { jarvisDesktop: { closeWindow: () => void } }).jarvisDesktop.closeWindow();
-              } else {
-                try { window.close(); } catch {}
-              }
-            }}
-            title="Fechar Jarvis"
-            className="rounded-full p-1.5 text-zinc-400 hover:bg-red-500/20 hover:text-red-200 transition"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
-
       {/* Painéis Visuais do HUD (ocultos no Modo Orb) */}
       <ActivityPanel isOpen={!isOrbMode && hudPanels.activity} onClose={handleCloseActivity} />
       <SystemDashboard isOpen={!isOrbMode && hudPanels.system} onClose={handleCloseSystem} />

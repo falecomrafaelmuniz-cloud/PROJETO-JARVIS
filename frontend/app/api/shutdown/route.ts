@@ -6,11 +6,13 @@ export const revalidate = 0;
 export async function POST() {
   try {
     const psCommand = [
-      'Start-Sleep -Milliseconds 700;',
-      "Get-CimInstance Win32_Process -Filter \"Name = 'python.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'agent\\.py' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue };",
-      "Get-Process -Name 'livekit-server' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue;",
-      "Get-CimInstance Win32_Process -Filter \"Name = 'cmd.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'JARVIS 1/2|JARVIS 2/2' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue };",
-      "Get-CimInstance Win32_Process -Filter \"Name = 'node.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'next' -or $_.CommandLine -match 'pnpm' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue };",
+      'Start-Sleep -Milliseconds 450;',
+      "Get-Process -Name 'electron' -ErrorAction SilentlyContinue | ForEach-Object { & taskkill /F /T /PID $_.Id 2>$null | Out-Null };",
+      "Get-CimInstance Win32_Process -Filter \"Name = 'python.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'agent\\.py' } | ForEach-Object { & taskkill /F /T /PID $_.ProcessId 2>$null | Out-Null };",
+      "Get-Process -Name 'livekit-server' -ErrorAction SilentlyContinue | ForEach-Object { & taskkill /F /T /PID $_.Id 2>$null | Out-Null };",
+      "Get-CimInstance Win32_Process -Filter \"Name = 'cmd.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'JARVIS 1/2|JARVIS 2/2|pnpm dev|next dev' } | ForEach-Object { & taskkill /F /T /PID $_.ProcessId 2>$null | Out-Null };",
+      "Get-CimInstance Win32_Process -Filter \"Name = 'node.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'next|pnpm|start-server\\.js' } | ForEach-Object { & taskkill /F /T /PID $_.ProcessId 2>$null | Out-Null };",
+      "$p3000 = Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue; if ($p3000) { $p3000 | ForEach-Object { & taskkill /F /T /PID $_.OwningProcess 2>$null | Out-Null } };",
     ].join(' ');
 
     const child = spawn(
