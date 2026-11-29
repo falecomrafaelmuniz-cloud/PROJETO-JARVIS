@@ -2428,11 +2428,41 @@ class Assistant(Agent):
             f"como {arquivo_drive['nome']}."
         )
 
-    @function_tool(description="Busca anotações, fatos pessoais, quantidade total ou lista completa de memórias armazenadas na memória de longo prazo. Chame sempre que o usuário perguntar sobre algo gravado, quantas memórias existem ou pedir para listar as memórias.")
+    @function_tool(description="Retorna a quantidade exata e a lista completa de todas as memórias de longo prazo salvas. Chame SEMPRE que o usuário perguntar quantas memórias existem, quantas memórias você tem ou pedir para listar todas as memórias.")
+    async def contar_ou_listar_memorias(self):
+        try:
+            import sync_memoria_chroma
+            raiz_mem = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            caminho_txt = os.path.join(raiz_mem, "Memorias_do_Jarvis.txt")
+            if os.path.exists(caminho_txt):
+                with open(caminho_txt, "r", encoding="utf-8") as f_txt:
+                    blocos = sync_memoria_chroma._parse_blocks(f_txt.read())
+                itens = [
+                    p.strip()
+                    for b in blocos
+                    for p in re.split(r"\n\s*\n+", b["body"])
+                    if p.strip()
+                ]
+                total = len(itens)
+                lista_fmt = "\n".join(
+                    f"#{idx:03d}: {txt}" for idx, txt in enumerate(itens, start=1)
+                )
+                return (
+                    f"Total exato de memórias de longo prazo salvas: {total}.\n"
+                    f"Lista completa:\n{lista_fmt}"
+                )
+            total_chroma = await asyncio.to_thread(colecao_memoria.count)
+            return f"Total de memórias salvas no banco vetorial: {total_chroma}."
+        except Exception as e:
+            logger_memoria.error("evento=contar_memorias status=erro tipo=%s", type(e).__name__)
+            return "Não foi possível contar as memórias agora."
+
+    @function_tool(description="Busca anotações ou fatos pessoais específicos na memória de longo prazo (ex: carro, pai, profissão). Para saber QUANTAS memórias existem ou listar todas, use contar_ou_listar_memorias.")
     async def buscar_na_memoria(self, assunto_ou_pergunta: str):
         logger_memoria.info("evento=buscar status=iniciado")
         try:
-            pergunta_lower = (assunto_ou_pergunta or "").lower()
+            pergunta_lower = (assunto_ou_pergunta or "").strip().lower()
+            palavras = pergunta_lower.split()
             pediu_contagem_ou_lista = any(
                 p in pergunta_lower
                 for p in (
@@ -2446,31 +2476,15 @@ class Assistant(Agent):
                     "número de mem",
                     "numero de mem",
                 )
+            ) or (
+                len(palavras) <= 2
+                and any(
+                    w in pergunta_lower
+                    for w in ("memória", "memoria", "lembrança", "lembranca")
+                )
             )
             if pediu_contagem_ou_lista:
-                try:
-                    import sync_memoria_chroma
-                    raiz_mem = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-                    caminho_txt = os.path.join(raiz_mem, "Memorias_do_Jarvis.txt")
-                    if os.path.exists(caminho_txt):
-                        with open(caminho_txt, "r", encoding="utf-8") as f_txt:
-                            blocos = sync_memoria_chroma._parse_blocks(f_txt.read())
-                        itens = []
-                        for b in blocos:
-                            for p in re.split(r"\n\s*\n+", b["body"]):
-                                p_limpo = p.strip()
-                                if p_limpo:
-                                    itens.append(p_limpo)
-                        total = len(itens)
-                        lista_fmt = "\n".join(
-                            f"#{idx:03d}: {txt}" for idx, txt in enumerate(itens, start=1)
-                        )
-                        return (
-                            f"Total exato de memórias de longo prazo salvas: {total}.\n"
-                            f"Lista completa:\n{lista_fmt}"
-                        )
-                except Exception:
-                    pass
+                return await self.contar_ou_listar_memorias()
 
             quantidade_memorias = await asyncio.to_thread(colecao_memoria.count)
             if quantidade_memorias == 0:
@@ -11018,12 +11032,12 @@ async def entrypoint(ctx: agents.JobContext):
         logger_memoria.info("evento=track_published source=%s muted=%s part=%s", publication.source, publication.muted, participant.identity)
 
     @ctx.room.on("track_muted")
-    def _on_track_muted(publication: rtc.TrackPublication, participant: rtc.Participant):
-        logger_memoria.warning("evento=track_muted source=%s part=%s", publication.source, participant.identity)
+    def _on_track_muted(participant: rtc.Participant, publication: rtc.TrackPublication):
+        logger_memoria.warning("evento=track_muted source=%s part=%s", getattr(publication, "source", ""), getattr(participant, "identity", ""))
 
     @ctx.room.on("track_unmuted")
-    def _on_track_unmuted(publication: rtc.TrackPublication, participant: rtc.Participant):
-        logger_memoria.info("evento=track_unmuted source=%s part=%s", publication.source, participant.identity)
+    def _on_track_unmuted(participant: rtc.Participant, publication: rtc.TrackPublication):
+        logger_memoria.info("evento=track_unmuted source=%s part=%s", getattr(publication, "source", ""), getattr(participant, "identity", ""))
 
     session.on("user_input_transcribed", _on_user_transcribed)
     session.on("conversation_item_added", _on_item_added)
