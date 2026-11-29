@@ -10896,26 +10896,9 @@ async def entrypoint(ctx: agents.JobContext):
                     True,
                 )
             num = re.sub(r"\D+", "", parametro)
-            if num:
-                msg_q = url_quote(conteudo or "")
-                return await self.abrir_site(f"https://wa.me/{num}?text={msg_q}", nome_site="WhatsApp")
-            abriu_desktop = await asyncio.to_thread(
-                lambda: subprocess.run(
-                    [
-                        "powershell",
-                        "-NoProfile",
-                        "-Command",
-                        "$p = Get-AppxPackage '*WhatsApp*' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($p) { Start-Process 'explorer.exe' -ArgumentList \"shell:AppsFolder\\$($p.PackageFamilyName)!App\"; Write-Output 'DESKTOP' }",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=8.0,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                ).stdout
-            )
-            if "DESKTOP" in (abriu_desktop or ""):
-                return "WhatsApp Desktop aberto na tela."
-            return await self.abrir_site("https://web.whatsapp.com", nome_site="WhatsApp")
+            msg_q = url_quote(conteudo or "")
+            url = f"https://web.whatsapp.com/send?phone={num}&text={msg_q}" if num else "https://web.whatsapp.com"
+            return await self.abrir_site(url, nome_site="WhatsApp")
         return f"Ação '{acao}' não reconhecida."
 
     async def processar_selecao_pelo_painel(self, modo: str = "resumir") -> None:

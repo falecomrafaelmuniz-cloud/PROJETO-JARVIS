@@ -544,7 +544,6 @@ $hDesk = [WaWin]::OpenDesktopW("Default", 0, $false, 0x01FF)
 if ($hDesk -ne [IntPtr]::Zero) { [void][WaWin]::SetThreadDesktop($hDesk) }
 
 function Find-WhatsAppWindow {
-    $script:desktopHwnd = [IntPtr]::Zero
     $script:browserHwnd = [IntPtr]::Zero
     $cb = [WaWin+EnumWindowsProc]{
         param($h, $l)
@@ -559,9 +558,8 @@ function Find-WhatsAppWindow {
                     [void][WaWin]::GetWindowThreadProcessId($h, [ref]$p)
                     $pn = (Get-Process -Id $p -ErrorAction SilentlyContinue).ProcessName
                     if ($pn -match 'chrome|msedge|brave|firefox') {
-                        if ($script:browserHwnd -eq [IntPtr]::Zero) { $script:browserHwnd = $h }
-                    } elseif ($pn -match 'WhatsApp|ApplicationFrameHost') {
-                        if ($script:desktopHwnd -eq [IntPtr]::Zero) { $script:desktopHwnd = $h }
+                        $script:browserHwnd = $h
+                        return $false
                     }
                 }
             }
@@ -569,10 +567,6 @@ function Find-WhatsAppWindow {
         return $true
     }
     [void][WaWin]::EnumWindows($cb, [IntPtr]::Zero)
-    if ($script:desktopHwnd -ne [IntPtr]::Zero) {
-        $script:isBrowser = $false
-        return $script:desktopHwnd
-    }
     if ($script:browserHwnd -ne [IntPtr]::Zero) {
         $script:isBrowser = $true
         return $script:browserHwnd
@@ -618,16 +612,6 @@ function Focus-WhatsAppWindow($hwnd) {
 }
 
 function Start-WhatsAppApp {
-    $pkg = Get-AppxPackage '*WhatsApp*' -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($pkg) {
-        $appId = "$($pkg.PackageFamilyName)!App"
-        Start-Process 'explorer.exe' -ArgumentList "shell:AppsFolder\\$appId"
-        return $true
-    }
-    if (Get-Process -Name 'WhatsApp*' -ErrorAction SilentlyContinue) {
-        Start-Process 'whatsapp:'
-        return $true
-    }
     Start-Process 'https://web.whatsapp.com'
     return $false
 }
@@ -640,17 +624,11 @@ function Start-WhatsAppApp {
     if len(digitos) >= 8:
         if len(digitos) in (10, 11) and not digitos.startswith("55"):
             digitos = "55" + digitos
-        wa_desktop_url = f"whatsapp://send?phone={digitos}&text={urllib.parse.quote(msg)}"
         wa_web_url = f"https://web.whatsapp.com/send?phone={digitos}&text={urllib.parse.quote(msg)}"
         ps_num = wa_win_helpers + f"""
-$hasDesktop = (Get-Process -Name 'WhatsApp*' -ErrorAction SilentlyContinue) -or (Get-AppxPackage '*WhatsApp*' -ErrorAction SilentlyContinue)
-if ($hasDesktop) {{
-    Start-Process '{wa_desktop_url}'
-}} else {{
-    Start-Process '{wa_web_url}'
-}}
+Start-Process '{wa_web_url}'
 $hwnd = [IntPtr]::Zero
-for ($w = 0; $w -lt 30; $w++) {{
+for ($w = 0; $w -lt 35; $w++) {{
     Start-Sleep -Milliseconds 300
     $hwnd = Find-WhatsAppWindow
     if ($hwnd -ne [IntPtr]::Zero) {{ break }}
@@ -659,7 +637,7 @@ if ($hwnd -eq [IntPtr]::Zero) {{
     Write-Output 'NO_WHATSAPP_WINDOW'
     exit 0
 }}
-Start-Sleep -Milliseconds 1400
+Start-Sleep -Milliseconds 4200
 if (-not (Focus-WhatsAppWindow $hwnd)) {{
     Write-Output 'FOCUS_FAILED'
     exit 0
@@ -717,7 +695,7 @@ if ($hwnd -eq [IntPtr]::Zero) {{
     exit 0
 }}
 if ($justLaunched) {{
-    Start-Sleep -Milliseconds 2000
+    Start-Sleep -Milliseconds 3500
 }}
 $focused = Focus-WhatsAppWindow $hwnd
 WaLog "FOCUSED=$focused fg=$([WaWin]::GetForegroundWindow())"
