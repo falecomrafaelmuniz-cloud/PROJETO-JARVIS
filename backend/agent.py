@@ -4980,7 +4980,8 @@ class Assistant(Agent):
     @function_tool(
         description=(
             "Digita, redige ou cola um texto diretamente onde o cursor do usuário estiver ativo/piscando na tela "
-            "(WhatsApp Web ou Desktop, Bloco de Notas, Word, e-mail, terminal, navegador, Notion, Slack, Teams, Discord, etc.). "
+            "(Bloco de Notas, Word, e-mail, terminal, navegador, Notion, Slack, Teams, Discord, etc.). "
+            "IMPORTANTE: NUNCA use para enviar WhatsApp nem peça para abrir conversa no WhatsApp — para WhatsApp use SEMPRE enviar_whatsapp. "
             "Use sempre que o usuário pedir: 'digita aqui', 'escreva aqui', 'redija uma mensagem aqui', "
             "'escreve para mim no cursor', 'preenche com tal texto', 'cola esse texto onde estou digitando', "
             "'responda a essa mensagem no chat', 'escreva uma resposta educada dizendo que...'. "

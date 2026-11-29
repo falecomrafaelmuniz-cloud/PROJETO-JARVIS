@@ -170,7 +170,7 @@ _INSTRUCAO_BASE_TEMPLATE = """
   * TECLAS E ATALHOS DE TECLADO: Quando o usuário pedir para pressionar qualquer tecla ou atalho (ex.: "dê enter", "aperte esc", "pressione tab", "aperte backspace", "selecione tudo com ctrl+a", "aperte f5", "dê ctrl+w para fechar a aba"):
     -> Use `pressionar_teclas_teclado(teclas=..., repeticoes=...)`.
   * ROLAR PÁGINA (SCROLL): "rola para baixo", "desce a página", "sobe a tela", "mostra mais fotos" -> `rolar_pagina_ou_tela(direcao="baixo"|"cima", quantidade_linhas=...)`.
-  * DIGITAR NO CURSOR ATIVO: Se o usuário já estiver com o cursor piscando e pedir "digita aqui", "escreva uma resposta aqui" -> `digitar_ou_redigir_no_cursor(texto=..., pressionar_enter=...)`.
+  * DIGITAR NO CURSOR ATIVO: Se o usuário já estiver com o cursor piscando em algum editor/campo e pedir "digita aqui", "escreva uma resposta aqui" -> `digitar_ou_redigir_no_cursor(texto=..., pressionar_enter=...)`. NUNCA peça para abrir conversa do WhatsApp ou deixar cursor ativo no WhatsApp — para WhatsApp use `enviar_whatsapp`, `ler_mensagens_whatsapp` e `listar_conversas_whatsapp`.
 
 # Precisão em Janelas, Abas, Pastas e Prints
 - Fechar site/aba web -> `fechar_aba_ou_site` (NUNCA `fechar_programa` para sites/abas!).
