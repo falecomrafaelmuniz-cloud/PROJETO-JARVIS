@@ -248,12 +248,12 @@ export function DataSourcesPanel({ isOpen, onClose, onOpenVoiceCommand }: DataSo
           </div>
         </div>
 
-        <div className="flex items-center gap-2 rounded-xl border border-purple-500/30 bg-purple-950/20 px-2.5 py-2">
-          <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-purple-500/20 text-purple-400">
+        <div className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-950/20 px-2.5 py-2">
+          <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/20 text-amber-400">
             <AlertTriangle className="h-4 w-4" />
           </div>
           <div className="min-w-0">
-            <p className="text-[9px] font-mono tracking-wider text-purple-300 uppercase font-semibold leading-tight truncate">
+            <p className="text-[9px] font-mono tracking-wider text-amber-300 uppercase font-semibold leading-tight truncate">
               Alertas
             </p>
             <p className="text-xs font-bold text-slate-100">{attentionCount} pendentes</p>
@@ -541,7 +541,7 @@ export function DataSourcesPanel({ isOpen, onClose, onOpenVoiceCommand }: DataSo
                       className={cn(
                         'text-[10px] font-mono px-2 py-0.5 rounded border shrink-0',
                         srv.status === 'ativo'
-                          ? 'border-emerald-500/30 bg-emerald-950/30 text-emerald-300'
+                          ? 'border-cyan-500/30 bg-cyan-950/30 text-cyan-300'
                           : 'border-slate-700 bg-slate-800/40 text-slate-400'
                       )}
                     >
