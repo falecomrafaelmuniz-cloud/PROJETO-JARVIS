@@ -108,7 +108,7 @@ function cleanupProcesses() {
     const psCleanup = [
       "Get-CimInstance Win32_Process -Filter \"Name = 'python.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'agent\\.py' } | ForEach-Object { & taskkill /F /T /PID $_.ProcessId 2>$null | Out-Null };",
       "Get-Process -Name 'livekit-server' -ErrorAction SilentlyContinue | ForEach-Object { & taskkill /F /T /PID $_.Id 2>$null | Out-Null };",
-      "Get-CimInstance Win32_Process -Filter \"Name = 'node.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'next|pnpm|start-server\\.js' } | ForEach-Object { & taskkill /F /T /PID $_.ProcessId 2>$null | Out-Null };",
+      "Get-CimInstance Win32_Process -Filter \"Name = 'node.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'next|pnpm|start-server\\.js|whatsapp_bridge' } | ForEach-Object { & taskkill /F /T /PID $_.ProcessId 2>$null | Out-Null };",
     ].join(' ');
     spawn(
       'powershell.exe',

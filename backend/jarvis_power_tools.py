@@ -497,263 +497,204 @@ def _buscar_telefone_na_memoria_local(nome_contato: str) -> str:
     return ""
 
 
+_WA_BRIDGE_URL = "http://127.0.0.1:3011"
+
+
+def _wa_bridge_status() -> dict[str, Any] | None:
+    try:
+        r = httpx.get(f"{_WA_BRIDGE_URL}/status", timeout=1.5)
+        if r.status_code == 200:
+            return r.json()
+    except Exception:
+        pass
+    return None
+
+
+def _ensure_whatsapp_bridge() -> tuple[bool, dict[str, Any]]:
+    st = _wa_bridge_status()
+    if st is not None:
+        return True, st
+
+    bridge_dir = os.path.join(_BACKEND_DIR, "whatsapp_bridge")
+    server_js = os.path.join(bridge_dir, "server.mjs")
+    if not os.path.isfile(server_js):
+        return False, {"error": "Ponte WhatsApp (backend/whatsapp_bridge/server.mjs) não encontrada."}
+
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    node_modules = os.path.join(bridge_dir, "node_modules")
+    if not os.path.isdir(node_modules):
+        try:
+            subprocess.run(
+                ["npm", "install", "--omit=dev", "--no-audit", "--no-fund"],
+                cwd=bridge_dir,
+                capture_output=True,
+                timeout=90.0,
+                creationflags=flags,
+            )
+        except Exception as err:
+            return False, {"error": f"Falha ao instalar dependências do WhatsApp Bridge: {err}"}
+
+    try:
+        detached = getattr(subprocess, "DETACHED_PROCESS", 0)
+        subprocess.Popen(
+            ["node", server_js],
+            cwd=bridge_dir,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            creationflags=flags | detached,
+        )
+    except Exception as err:
+        return False, {"error": f"Não foi possível iniciar o servidor WhatsApp Bridge: {err}"}
+
+    import time
+    for _ in range(16):
+        time.sleep(0.4)
+        st = _wa_bridge_status()
+        if st is not None:
+            return True, st
+    return False, {"error": "WhatsApp Bridge demorou para responder na porta 3011."}
+
+
+def _abrir_qr_whatsapp() -> None:
+    import webbrowser
+    try:
+        webbrowser.open(f"{_WA_BRIDGE_URL}/qr")
+    except Exception:
+        pass
+
+
+def conectar_whatsapp_bridge() -> str:
+    """Inicia a ponte direta do WhatsApp em segundo plano e abre o QR Code se ainda não estiver pareado."""
+    ok, st = _ensure_whatsapp_bridge()
+    if not ok:
+        return f"Erro ao iniciar ponte do WhatsApp: {st.get('error', 'desconhecido')}"
+    if st.get("connected"):
+        nome = st.get("name") or st.get("phone") or "sua conta"
+        return f"WhatsApp já está conectado em segundo plano ({nome}). Não precisa de nenhuma janela aberta."
+    _abrir_qr_whatsapp()
+    return (
+        "Abri a página do QR Code do WhatsApp (http://127.0.0.1:3011/qr). "
+        "Escaneie uma única vez no celular em Aparelhos conectados; depois disso o Jarvis controla tudo em segundo plano."
+    )
+
+
 def enviar_whatsapp_automatico(
     destinatario: str,
     mensagem: str,
     enviar_agora: bool = True,
 ) -> str:
     """
-    Envia uma mensagem no WhatsApp em 1 comando automático:
-    - Se `destinatario` for número (ou encontrado na memória), abre direto via link e envia com Enter.
-    - Se `destinatario` for apenas o nome do contato (ex: 'Paulo'), foca o WhatsApp,
-      pesquisa o contato na barra de busca, abre a conversa, digita a mensagem e envia com Enter.
+    Envia uma mensagem no WhatsApp em segundo plano via ponte Baileys (sem depender de tela/foco/janela).
     """
     dest = (destinatario or "").strip()
     msg = (mensagem or "").strip()
     if not dest or not msg:
         return "Aviso: informe o destinatário e a mensagem para enviar no WhatsApp."
 
-    wa_win_helpers = """
-$ErrorActionPreference = 'SilentlyContinue'
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type @"
-using System;
-using System.Text;
-using System.Collections.Generic;
-using System.Runtime.InteropServices;
-public class WaWin {
-    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr OpenDesktopW(string lpszDesktop, uint dwFlags, bool fInherit, uint dwDesiredAccess);
-    [DllImport("user32.dll")] public static extern bool SetThreadDesktop(IntPtr hDesktop);
-    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
-    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
-    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
-    [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
-    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-    [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
-    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
-    [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
-    [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
-    [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
-}
-"@
-$hDesk = [WaWin]::OpenDesktopW("Default", 0, $false, 0x01FF)
-if ($hDesk -ne [IntPtr]::Zero) { [void][WaWin]::SetThreadDesktop($hDesk) }
-
-function Find-WhatsAppWindow {
-    $script:browserHwnd = [IntPtr]::Zero
-    $cb = [WaWin+EnumWindowsProc]{
-        param($h, $l)
-        if ([WaWin]::IsWindowVisible($h)) {
-            $len = [WaWin]::GetWindowTextLength($h)
-            if ($len -gt 0) {
-                $sb = New-Object System.Text.StringBuilder($len + 1)
-                [void][WaWin]::GetWindowText($h, $sb, $sb.Capacity)
-                $t = $sb.ToString().ToLowerInvariant()
-                if ($t -like '*whatsapp*') {
-                    $p = [uint32]0
-                    [void][WaWin]::GetWindowThreadProcessId($h, [ref]$p)
-                    $pn = (Get-Process -Id $p -ErrorAction SilentlyContinue).ProcessName
-                    if ($pn -match 'chrome|msedge|brave|firefox') {
-                        $script:browserHwnd = $h
-                        return $false
-                    }
-                }
-            }
-        }
-        return $true
-    }
-    [void][WaWin]::EnumWindows($cb, [IntPtr]::Zero)
-    if ($script:browserHwnd -ne [IntPtr]::Zero) {
-        $script:isBrowser = $true
-        return $script:browserHwnd
-    }
-    return [IntPtr]::Zero
-}
-
-function Focus-WhatsAppWindow($hwnd) {
-    for ($i = 0; $i -lt 4; $i++) {
-        if ([WaWin]::IsIconic($hwnd)) {
-            [void][WaWin]::ShowWindow($hwnd, 9)
-        } else {
-            [void][WaWin]::ShowWindow($hwnd, 5)
-        }
-        $fg = [WaWin]::GetForegroundWindow()
-        $fgTid = [uint32]0
-        if ($fg -ne [IntPtr]::Zero) {
-            $tmpPid = [uint32]0
-            $fgTid = [WaWin]::GetWindowThreadProcessId($fg, [ref]$tmpPid)
-        }
-        $curTid = [WaWin]::GetCurrentThreadId()
-        if ($fgTid -ne 0 -and $fgTid -ne $curTid) {
-            [void][WaWin]::AttachThreadInput($curTid, $fgTid, $true)
-        }
-        [WaWin]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
-        [WaWin]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
-        [void][WaWin]::BringWindowToTop($hwnd)
-        [void][WaWin]::SetForegroundWindow($hwnd)
-        if ($fgTid -ne 0 -and $fgTid -ne $curTid) {
-            [void][WaWin]::AttachThreadInput($curTid, $fgTid, $false)
-        }
-        Start-Sleep -Milliseconds 250
-        $fgNow = [WaWin]::GetForegroundWindow()
-        if ($fgNow -eq $hwnd) { return $true }
-        if (-not $script:isBrowser -and $fgNow -ne [IntPtr]::Zero) {
-            $pNow = [uint32]0
-            [void][WaWin]::GetWindowThreadProcessId($fgNow, [ref]$pNow)
-            $pnNow = (Get-Process -Id $pNow -ErrorAction SilentlyContinue).ProcessName
-            if ($pnNow -match 'WhatsApp|ApplicationFrameHost') { return $true }
-        }
-    }
-    return $false
-}
-
-function Start-WhatsAppApp {
-    Start-Process 'https://web.whatsapp.com'
-    return $false
-}
-"""
-
     digitos = re.sub(r"\D+", "", dest)
     if len(digitos) < 8:
         digitos = _buscar_telefone_na_memoria_local(dest)
+    alvo = digitos if len(digitos) >= 8 else dest
 
-    if len(digitos) >= 8:
-        if len(digitos) in (10, 11) and not digitos.startswith("55"):
-            digitos = "55" + digitos
-        wa_web_url = f"https://web.whatsapp.com/send?phone={digitos}&text={urllib.parse.quote(msg)}"
-        ps_num = wa_win_helpers + f"""
-Start-Process '{wa_web_url}'
-$hwnd = [IntPtr]::Zero
-for ($w = 0; $w -lt 35; $w++) {{
-    Start-Sleep -Milliseconds 300
-    $hwnd = Find-WhatsAppWindow
-    if ($hwnd -ne [IntPtr]::Zero) {{ break }}
-}}
-if ($hwnd -eq [IntPtr]::Zero) {{
-    Write-Output 'NO_WHATSAPP_WINDOW'
-    exit 0
-}}
-Start-Sleep -Milliseconds 4200
-if (-not (Focus-WhatsAppWindow $hwnd)) {{
-    Write-Output 'FOCUS_FAILED'
-    exit 0
-}}
-Start-Sleep -Milliseconds 300
-if ({'1' if enviar_agora else '0'} -eq 1) {{
-    [System.Windows.Forms.SendKeys]::SendWait('{{ENTER}}')
-}}
-Write-Output 'SENT_OK'
-"""
-        try:
-            proc = subprocess.run(
-                ["powershell", "-NoProfile", "-STA", "-Command", ps_num],
-                capture_output=True,
-                text=True,
-                timeout=22.0,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            out = (proc.stdout or "").strip()
-            if "NO_WHATSAPP_WINDOW" in out:
-                return "Abri o WhatsApp, mas a janela não apareceu a tempo; verifique se o login está ativo e tente novamente."
-            if "FOCUS_FAILED" in out:
-                return f"Abri a conversa de {dest} ({digitos}) no WhatsApp, mas não consegui focar a janela para apertar Enter."
-            if "SENT_OK" in out:
-                return f"WhatsApp enviado automaticamente para {dest} ({digitos}): '{msg}'."
-            return f"Tentei enviar no WhatsApp para {dest} ({digitos}), mas não houve confirmação ({out})."
-        except Exception as erro:
-            return f"Erro ao enviar WhatsApp para número '{dest}': {erro}"
+    ok, st = _ensure_whatsapp_bridge()
+    if not ok:
+        return f"Erro na ponte do WhatsApp: {st.get('error', 'indisponível')}"
 
-    # Fluxo por NOME do contato (ex: "Paulo") usando WhatsApp Desktop ou WhatsApp Web
-    import base64
-    dest_b64_s = base64.b64encode(dest.encode("utf-8")).decode("ascii")
-    msg_b64_s = base64.b64encode(msg.encode("utf-8")).decode("ascii")
-    enter_flag = "1" if enviar_agora else "0"
-
-    ps_nome = wa_win_helpers + f"""
-$logFile = Join-Path $env:TEMP 'jarvis_whatsapp_debug.log'
-function WaLog($m) {{ Add-Content -Path $logFile -Value ("$(Get-Date -Format 'HH:mm:ss.fff') " + $m) -Encoding UTF8 }}
-WaLog "START dest_len={len(dest)} msg_len={len(msg)}"
-$hwnd = Find-WhatsAppWindow
-$justLaunched = $false
-if ($hwnd -eq [IntPtr]::Zero) {{
-    $justLaunched = $true
-    $launchedDesktop = Start-WhatsAppApp
-    WaLog "LAUNCHED desktop=$launchedDesktop"
-    for ($w = 0; $w -lt 34; $w++) {{
-        Start-Sleep -Milliseconds 300
-        $hwnd = Find-WhatsAppWindow
-        if ($hwnd -ne [IntPtr]::Zero) {{ break }}
-    }}
-}}
-WaLog "HWND=$hwnd isBrowser=$($script:isBrowser)"
-if ($hwnd -eq [IntPtr]::Zero) {{
-    Write-Output 'NO_WHATSAPP_WINDOW'
-    exit 0
-}}
-if ($justLaunched) {{
-    Start-Sleep -Milliseconds 3500
-}}
-$focused = Focus-WhatsAppWindow $hwnd
-WaLog "FOCUSED=$focused fg=$([WaWin]::GetForegroundWindow())"
-if (-not $focused) {{
-    Write-Output 'FOCUS_FAILED'
-    exit 0
-}}
-Start-Sleep -Milliseconds 300
-
-$destText = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{dest_b64_s}'))
-$msgText = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{msg_b64_s}'))
-
-# WhatsApp Desktop usa Ctrl+F; WhatsApp Web no navegador usa Ctrl+Alt+/
-if ($script:isBrowser) {{
-    [System.Windows.Forms.SendKeys]::SendWait('^%/')
-}} else {{
-    [System.Windows.Forms.SendKeys]::SendWait('^f')
-}}
-Start-Sleep -Milliseconds 350
-[System.Windows.Forms.SendKeys]::SendWait('^a{{BACKSPACE}}')
-Start-Sleep -Milliseconds 150
-[System.Windows.Forms.Clipboard]::SetText($destText)
-[System.Windows.Forms.SendKeys]::SendWait('^v')
-Start-Sleep -Milliseconds 1300
-if (-not $script:isBrowser) {{
-    [System.Windows.Forms.SendKeys]::SendWait('{{DOWN}}')
-    Start-Sleep -Milliseconds 180
-}}
-[System.Windows.Forms.SendKeys]::SendWait('{{ENTER}}')
-Start-Sleep -Milliseconds 700
-
-[System.Windows.Forms.Clipboard]::SetText($msgText)
-[System.Windows.Forms.SendKeys]::SendWait('^v')
-Start-Sleep -Milliseconds 250
-if ({enter_flag} -eq 1) {{
-    [System.Windows.Forms.SendKeys]::SendWait('{{ENTER}}')
-}}
-Write-Output 'SENT_OK'
-"""
-    try:
-        proc = subprocess.run(
-            ["powershell", "-NoProfile", "-STA", "-Command", ps_nome],
-            capture_output=True,
-            text=True,
-            timeout=25.0,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    if not st.get("connected"):
+        _abrir_qr_whatsapp()
+        return (
+            "O WhatsApp do Jarvis ainda não foi pareado. Abri o QR Code na tela "
+            "(http://127.0.0.1:3011/qr) para você escanear uma única vez pelo celular."
         )
-        out = (proc.stdout or "").strip()
-        if "NO_WHATSAPP_WINDOW" in out:
-            return "Abri o WhatsApp, mas a janela não ficou visível a tempo; verifique se está logado e tente novamente."
-        if "FOCUS_FAILED" in out:
-            return f"Encontrei o WhatsApp, mas o Windows bloqueou o foco da janela para digitar a mensagem para '{dest}'."
-        if "SENT_OK" in out:
-            acao_txt = "enviada" if enviar_agora else "digitada na conversa"
-            return f"Mensagem no WhatsApp {acao_txt} para '{dest}': '{msg}'."
-        return f"Tentei enviar no WhatsApp para '{dest}', mas não houve confirmação da janela ({out})."
+
+    try:
+        resp = httpx.post(
+            f"{_WA_BRIDGE_URL}/send",
+            json={"to": alvo, "message": msg},
+            timeout=12.0,
+        )
+        data = resp.json()
+        if resp.status_code == 200 and data.get("ok"):
+            nome_final = data.get("name") or dest
+            return f"WhatsApp enviado em segundo plano para '{nome_final}': '{msg}'."
+        err = data.get("error") or resp.text
+        if err == "CONTACT_NOT_FOUND":
+            return (
+                f"Não encontrei o contato '{dest}' nas conversas sincronizadas do WhatsApp. "
+                "Informe o número com DDD uma vez ou peça para listar as conversas."
+            )
+        if err == "NOT_CONNECTED":
+            _abrir_qr_whatsapp()
+            return "WhatsApp desconectado; abri o QR Code na tela para reconectar."
+        return f"Não foi possível enviar no WhatsApp para '{dest}': {err}"
     except Exception as erro:
         return f"Erro ao enviar WhatsApp para '{dest}': {erro}"
+
+
+def ler_mensagens_whatsapp(contato: str = "", limite: int = 10) -> str:
+    """Lê as últimas mensagens do WhatsApp (geral ou filtradas por contato) em segundo plano."""
+    ok, st = _ensure_whatsapp_bridge()
+    if not ok:
+        return f"Erro na ponte do WhatsApp: {st.get('error', 'indisponível')}"
+    if not st.get("connected"):
+        _abrir_qr_whatsapp()
+        return "O WhatsApp do Jarvis ainda não foi pareado. Abri o QR Code na tela para você conectar uma única vez."
+
+    try:
+        params = {"limit": max(1, min(int(limite), 30))}
+        if contato.strip():
+            params["to"] = contato.strip()
+        resp = httpx.get(f"{_WA_BRIDGE_URL}/messages", params=params, timeout=8.0)
+        data = resp.json()
+        msgs = data.get("messages") or []
+        if not msgs:
+            return f"Nenhuma mensagem recente encontrada{' para ' + contato if contato.strip() else ''}."
+        linhas = []
+        for m in msgs:
+            hora = ""
+            try:
+                ts = int(m.get("timestamp") or 0)
+                if ts > 0:
+                    hora = datetime.fromtimestamp(ts, tz=ZoneInfo("America/Sao_Paulo")).strftime("%H:%M")
+            except Exception:
+                pass
+            quem = "Você" if m.get("fromMe") else (m.get("senderName") or m.get("jid") or "Contato")
+            linhas.append(f"[{hora}] {quem}: {m.get('text', '')}".strip())
+        return "\n".join(linhas)
+    except Exception as erro:
+        return f"Erro ao ler mensagens do WhatsApp: {erro}"
+
+
+def listar_conversas_whatsapp(limite: int = 15) -> str:
+    """Lista as conversas recentes do WhatsApp em segundo plano."""
+    ok, st = _ensure_whatsapp_bridge()
+    if not ok:
+        return f"Erro na ponte do WhatsApp: {st.get('error', 'indisponível')}"
+    if not st.get("connected"):
+        _abrir_qr_whatsapp()
+        return "O WhatsApp do Jarvis ainda não foi pareado. Abri o QR Code na tela para você conectar uma única vez."
+
+    try:
+        resp = httpx.get(
+            f"{_WA_BRIDGE_URL}/chats",
+            params={"limit": max(1, min(int(limite), 30))},
+            timeout=8.0,
+        )
+        data = resp.json()
+        chats = data.get("chats") or []
+        if not chats:
+            return "Nenhuma conversa sincronizada ainda no WhatsApp."
+        linhas = []
+        for ch in chats:
+            nome = ch.get("name") or ch.get("id") or "Contato"
+            unread = int(ch.get("unreadCount") or 0)
+            badge = f" ({unread} não lidas)" if unread > 0 else ""
+            ult = (ch.get("lastMessage") or "").replace("\n", " ")[:60]
+            linhas.append(f"- {nome}{badge}: {ult}" if ult else f"- {nome}{badge}")
+        return "\n".join(linhas)
+    except Exception as erro:
+        return f"Erro ao listar conversas do WhatsApp: {erro}"
 
 
 # ---------------------------------------------------------------------------

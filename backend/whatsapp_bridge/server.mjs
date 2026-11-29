@@ -1,0 +1,472 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import pino from 'pino';
+import QRCode from 'qrcode';
+import makeWASocket, {
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  useMultiFileAuthState,
+  jidNormalizedUser,
+} from '@whiskeysockets/baileys';
+
+const PORT = Number(process.env.JARVIS_WA_PORT || 3011);
+const AUTH_DIR = path.join(process.env.LOCALAPPDATA || os.homedir(), 'Jarvis', 'whatsapp_auth');
+const CACHE_FILE = path.join(AUTH_DIR, 'store_cache.json');
+
+fs.mkdirSync(AUTH_DIR, { recursive: true });
+
+const logger = pino({ level: 'silent' });
+
+const state = {
+  sock: null,
+  connected: false,
+  qrString: '',
+  qrDataUrl: '',
+  selfJid: '',
+  selfName: '',
+  contacts: new Map(), // jid -> { id, name, notify }
+  chats: new Map(), // jid -> { id, name, unreadCount, timestamp, lastMessage }
+  messages: [], // { id, jid, fromMe, senderName, text, timestamp }
+  reconnecting: false,
+};
+
+function normText(v) {
+  return String(v || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function loadCache() {
+  try {
+    if (!fs.existsSync(CACHE_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
+    for (const c of raw.contacts || []) {
+      if (c?.id) state.contacts.set(c.id, c);
+    }
+    for (const ch of raw.chats || []) {
+      if (ch?.id) state.chats.set(ch.id, ch);
+    }
+    if (Array.isArray(raw.messages)) {
+      state.messages = raw.messages.slice(-400);
+    }
+  } catch {}
+}
+
+let saveTimer = null;
+function scheduleSaveCache() {
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    try {
+      const payload = {
+        contacts: Array.from(state.contacts.values()).slice(0, 2000),
+        chats: Array.from(state.chats.values()).slice(0, 500),
+        messages: state.messages.slice(-400),
+      };
+      fs.writeFileSync(CACHE_FILE, JSON.stringify(payload), 'utf8');
+    } catch {}
+  }, 800);
+}
+
+function extractMessageText(msg) {
+  const m = msg?.message;
+  if (!m) return '';
+  return (
+    m.conversation ||
+    m.extendedTextMessage?.text ||
+    m.imageMessage?.caption ||
+    m.videoMessage?.caption ||
+    m.documentMessage?.caption ||
+    (m.audioMessage ? '[Áudio]' : '') ||
+    (m.imageMessage ? '[Imagem]' : '') ||
+    (m.videoMessage ? '[Vídeo]' : '') ||
+    (m.documentMessage ? '[Documento]' : '') ||
+    ''
+  );
+}
+
+function displayNameForJid(jid) {
+  const clean = jidNormalizedUser(jid);
+  const c = state.contacts.get(clean) || state.contacts.get(jid);
+  const ch = state.chats.get(clean) || state.chats.get(jid);
+  return c?.name || c?.notify || ch?.name || clean.split('@')[0];
+}
+
+function recordMessages(msgs) {
+  let changed = false;
+  for (const msg of msgs || []) {
+    const jid = msg?.key?.remoteJid;
+    if (!jid || jid === 'status@broadcast') continue;
+    const text = extractMessageText(msg);
+    const ts = Number(msg.messageTimestamp || Math.floor(Date.now() / 1000));
+    const cleanJid = jidNormalizedUser(jid);
+    const senderName = msg.pushName || displayNameForJid(cleanJid);
+
+    if (msg.pushName && !msg.key?.fromMe && !cleanJid.endsWith('@g.us')) {
+      const prev = state.contacts.get(cleanJid) || { id: cleanJid };
+      if (!prev.notify) {
+        state.contacts.set(cleanJid, { ...prev, notify: msg.pushName });
+      }
+    }
+
+    const existingChat = state.chats.get(cleanJid) || {
+      id: cleanJid,
+      name: displayNameForJid(cleanJid),
+      unreadCount: 0,
+      timestamp: 0,
+      lastMessage: '',
+    };
+    state.chats.set(cleanJid, {
+      ...existingChat,
+      name: existingChat.name || senderName,
+      timestamp: Math.max(existingChat.timestamp || 0, ts),
+      lastMessage: text || existingChat.lastMessage,
+    });
+
+    if (text) {
+      const id = msg.key?.id || `${ts}-${Math.random()}`;
+      if (!state.messages.some((x) => x.id === id)) {
+        state.messages.push({
+          id,
+          jid: cleanJid,
+          fromMe: Boolean(msg.key?.fromMe),
+          senderName: msg.key?.fromMe ? state.selfName || 'Você' : senderName,
+          text,
+          timestamp: ts,
+        });
+        if (state.messages.length > 500) {
+          state.messages = state.messages.slice(-400);
+        }
+      }
+    }
+    changed = true;
+  }
+  if (changed) scheduleSaveCache();
+}
+
+async function startSocket() {
+  if (state.reconnecting) return;
+  state.reconnecting = true;
+  try {
+    const { state: authState, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+    let version;
+    try {
+      const v = await fetchLatestBaileysVersion();
+      version = v.version;
+    } catch {
+      version = [2, 3000, 1015901307];
+    }
+
+    const sock = makeWASocket({
+      version,
+      auth: authState,
+      logger,
+      printQRInTerminal: false,
+      browser: ['Jarvis', 'Desktop', '3.0.0'],
+      syncFullHistory: false,
+    });
+    state.sock = sock;
+
+    sock.ev.on('creds.update', saveCreds);
+
+    sock.ev.on('connection.update', async (update) => {
+      const { connection, lastDisconnect, qr } = update;
+      if (qr) {
+        state.qrString = qr;
+        state.connected = false;
+        try {
+          state.qrDataUrl = await QRCode.toDataURL(qr, { width: 320, margin: 2 });
+        } catch {}
+      }
+      if (connection === 'open') {
+        state.connected = true;
+        state.qrString = '';
+        state.qrDataUrl = '';
+        state.selfJid = sock.user?.id ? jidNormalizedUser(sock.user.id) : '';
+        state.selfName = sock.user?.name || '';
+        if (state.selfJid) {
+          state.contacts.set(state.selfJid, {
+            id: state.selfJid,
+            name: state.selfName || 'Você',
+            notify: state.selfName || 'Você',
+          });
+          scheduleSaveCache();
+        }
+      } else if (connection === 'close') {
+        state.connected = false;
+        const code = lastDisconnect?.error?.output?.statusCode;
+        const loggedOut = code === DisconnectReason.loggedOut;
+        if (loggedOut) {
+          for (const f of fs.readdirSync(AUTH_DIR)) {
+            if (f !== 'store_cache.json') {
+              fs.rmSync(path.join(AUTH_DIR, f), { recursive: true, force: true });
+            }
+          }
+        }
+        setTimeout(() => {
+          state.reconnecting = false;
+          startSocket();
+        }, loggedOut ? 1000 : 2500);
+        return;
+      }
+    });
+
+    sock.ev.on('messaging-history.set', ({ chats, contacts, messages }) => {
+      for (const c of contacts || []) {
+        if (!c?.id) continue;
+        const clean = jidNormalizedUser(c.id);
+        const prev = state.contacts.get(clean) || {};
+        state.contacts.set(clean, { ...prev, ...c, id: clean });
+      }
+      for (const ch of chats || []) {
+        if (!ch?.id || ch.id === 'status@broadcast') continue;
+        const clean = jidNormalizedUser(ch.id);
+        const prev = state.chats.get(clean) || {};
+        state.chats.set(clean, {
+          ...prev,
+          id: clean,
+          name: ch.name || prev.name || displayNameForJid(clean),
+          unreadCount: ch.unreadCount ?? prev.unreadCount ?? 0,
+          timestamp: Number(ch.conversationTimestamp || prev.timestamp || 0),
+          lastMessage: prev.lastMessage || '',
+        });
+      }
+      recordMessages(messages);
+      scheduleSaveCache();
+    });
+
+    sock.ev.on('contacts.upsert', (contacts) => {
+      for (const c of contacts || []) {
+        if (!c?.id) continue;
+        const clean = jidNormalizedUser(c.id);
+        const prev = state.contacts.get(clean) || {};
+        state.contacts.set(clean, { ...prev, ...c, id: clean });
+      }
+      scheduleSaveCache();
+    });
+
+    sock.ev.on('chats.upsert', (chats) => {
+      for (const ch of chats || []) {
+        if (!ch?.id || ch.id === 'status@broadcast') continue;
+        const clean = jidNormalizedUser(ch.id);
+        const prev = state.chats.get(clean) || {};
+        state.chats.set(clean, {
+          ...prev,
+          id: clean,
+          name: ch.name || prev.name || displayNameForJid(clean),
+          unreadCount: ch.unreadCount ?? prev.unreadCount ?? 0,
+          timestamp: Number(ch.conversationTimestamp || prev.timestamp || 0),
+          lastMessage: prev.lastMessage || '',
+        });
+      }
+      scheduleSaveCache();
+    });
+
+    sock.ev.on('messages.upsert', ({ messages }) => {
+      recordMessages(messages);
+    });
+  } finally {
+    state.reconnecting = false;
+  }
+}
+
+async function resolveTargetJid(query) {
+  const raw = String(query || '').trim();
+  const qNorm = normText(raw);
+  if (!qNorm) return null;
+
+  if (['voce', 'eu', 'mim', 'me', 'self', 'meu numero'].includes(qNorm) && state.selfJid) {
+    return { jid: state.selfJid, name: state.selfName || 'Você' };
+  }
+
+  const digits = raw.replace(/\D+/g, '');
+  if (digits.length >= 8) {
+    const normalized = (digits.length === 10 || digits.length === 11) && !digits.startsWith('55')
+      ? '55' + digits
+      : digits;
+    if (state.sock) {
+      try {
+        const res = await state.sock.onWhatsApp(normalized);
+        if (res?.[0]?.exists && res[0].jid) {
+          return { jid: res[0].jid, name: displayNameForJid(res[0].jid) };
+        }
+      } catch {}
+    }
+    return { jid: `${normalized}@s.whatsapp.net`, name: normalized };
+  }
+
+  if (state.selfJid && state.selfName && normText(state.selfName).includes(qNorm)) {
+    return { jid: state.selfJid, name: state.selfName };
+  }
+
+  const candidates = [];
+  const seen = new Set();
+  for (const c of state.contacts.values()) {
+    const label = c.name || c.notify || '';
+    if (!label || seen.has(c.id)) continue;
+    seen.add(c.id);
+    candidates.push({ jid: c.id, name: label, ts: state.chats.get(c.id)?.timestamp || 0 });
+  }
+  for (const ch of state.chats.values()) {
+    if (!ch.name || seen.has(ch.id)) continue;
+    seen.add(ch.id);
+    candidates.push({ jid: ch.id, name: ch.name, ts: ch.timestamp || 0 });
+  }
+
+  const exact = candidates.filter((c) => normText(c.name) === qNorm);
+  if (exact.length) return exact.sort((a, b) => b.ts - a.ts)[0];
+
+  const starts = candidates.filter((c) => normText(c.name).startsWith(qNorm));
+  if (starts.length) return starts.sort((a, b) => b.ts - a.ts)[0];
+
+  const partial = candidates.filter((c) => normText(c.name).includes(qNorm));
+  if (partial.length) return partial.sort((a, b) => b.ts - a.ts)[0];
+
+  return null;
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      try {
+        resolve(body ? JSON.parse(body) : {});
+      } catch {
+        resolve({});
+      }
+    });
+  });
+}
+
+function sendJson(res, status, data) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(data));
+}
+
+loadCache();
+startSocket();
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url || '/', `http://127.0.0.1:${PORT}`);
+
+  if (req.method === 'GET' && url.pathname === '/status') {
+    return sendJson(res, 200, {
+      connected: state.connected,
+      phone: state.selfJid ? state.selfJid.split('@')[0] : '',
+      name: state.selfName,
+      hasQr: Boolean(state.qrDataUrl),
+      qrDataUrl: state.qrDataUrl,
+      contactsCount: state.contacts.size,
+      chatsCount: state.chats.size,
+    });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/qr') {
+    const html = `<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>Conectar WhatsApp ao Jarvis</title>
+  <meta http-equiv="refresh" content="3" />
+  <style>
+    body { margin:0; font-family: system-ui, sans-serif; background:#09090b; color:#f4f4f5; display:flex; align-items:center; justify-content:center; min-height:100vh; }
+    .card { background:#18181b; border:1px solid #f9731655; border-radius:18px; padding:28px; text-align:center; max-width:380px; box-shadow:0 20px 50px #0009; }
+    h1 { font-size:20px; margin:0 0 10px; color:#fb923c; }
+    p { font-size:14px; color:#a1a1aa; line-height:1.5; }
+    img { background:#fff; padding:12px; border-radius:12px; margin:16px 0; width:260px; height:260px; }
+    .ok { color:#4ade80; font-weight:600; font-size:16px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>WhatsApp do Jarvis</h1>
+    ${state.connected
+      ? `<p class="ok">Conectado como ${state.selfName || state.selfJid.split('@')[0]}!</p><p>Pode fechar esta aba. O Jarvis agora controla o WhatsApp 100% em segundo plano.</p>`
+      : state.qrDataUrl
+        ? `<p>Abra o WhatsApp no celular → <b>Aparelhos conectados</b> → <b>Conectar aparelho</b> e escaneie abaixo:</p><img src="${state.qrDataUrl}" alt="QR Code WhatsApp" /><p>Atualiza automaticamente...</p>`
+        : `<p>Gerando QR Code de conexão... aguarde alguns segundos.</p>`}
+  </div>
+</body>
+</html>`;
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(html);
+  }
+
+  if (req.method === 'POST' && url.pathname === '/send') {
+    if (!state.connected || !state.sock) {
+      return sendJson(res, 503, { ok: false, error: 'NOT_CONNECTED', qrUrl: `http://127.0.0.1:${PORT}/qr` });
+    }
+    const body = await readJsonBody(req);
+    const to = String(body.to || '').trim();
+    const message = String(body.message || '').trim();
+    if (!to || !message) {
+      return sendJson(res, 400, { ok: false, error: 'MISSING_PARAMS' });
+    }
+    const target = await resolveTargetJid(to);
+    if (!target) {
+      return sendJson(res, 404, { ok: false, error: 'CONTACT_NOT_FOUND' });
+    }
+    try {
+      const sent = await state.sock.sendMessage(target.jid, { text: message });
+      recordMessages([{
+        key: { id: sent?.key?.id, remoteJid: target.jid, fromMe: true },
+        message: { conversation: message },
+        messageTimestamp: Math.floor(Date.now() / 1000),
+      }]);
+      return sendJson(res, 200, {
+        ok: true,
+        jid: target.jid,
+        name: target.name,
+        messageId: sent?.key?.id || '',
+      });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  }
+
+  if (req.method === 'GET' && url.pathname === '/chats') {
+    const limit = Math.min(Number(url.searchParams.get('limit') || 15), 50);
+    const list = Array.from(state.chats.values())
+      .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+      .slice(0, limit);
+    return sendJson(res, 200, { ok: true, connected: state.connected, chats: list });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/messages') {
+    const limit = Math.min(Number(url.searchParams.get('limit') || 15), 50);
+    const to = (url.searchParams.get('to') || '').trim();
+    let list = state.messages;
+    if (to) {
+      const target = await resolveTargetJid(to);
+      if (target) {
+        list = list.filter((m) => m.jid === target.jid);
+      } else {
+        const qn = normText(to);
+        list = list.filter((m) => normText(m.senderName).includes(qn));
+      }
+    }
+    return sendJson(res, 200, {
+      ok: true,
+      connected: state.connected,
+      messages: list.slice(-limit),
+    });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/logout') {
+    try {
+      await state.sock?.logout();
+    } catch {}
+    return sendJson(res, 200, { ok: true });
+  }
+
+  return sendJson(res, 404, { ok: false, error: 'NOT_FOUND' });
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`Jarvis WhatsApp Bridge listening on http://127.0.0.1:${PORT}`);
+});
