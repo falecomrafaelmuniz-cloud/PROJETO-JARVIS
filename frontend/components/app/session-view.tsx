@@ -806,22 +806,17 @@ export const SessionView = ({
     const activePanels = (Object.keys(hudPanels) as HudPanelId[]).filter(
       (k) => hudPanels[k]
     );
-    if (activePanels.length <= 1) {
-      setTimeout(() => {
-        window.dispatchEvent(new CustomEvent('jarvis:hud-reset-layout'));
-      }, 0);
-    } else {
-      setTimeout(() => {
-        const positions =
-          organizeHudPanelsDom(activePanels) ??
-          calculateLayoutPositions(activePanels, 'auto', window.innerWidth, window.innerHeight);
-        window.dispatchEvent(
-          new CustomEvent('jarvis:hud-set-transforms', {
-            detail: { positions },
-          })
-        );
-      }, 0);
-    }
+    if (activePanels.length === 0) return;
+    setTimeout(() => {
+      const positions =
+        organizeHudPanelsDom(activePanels) ??
+        calculateLayoutPositions(activePanels, 'auto', window.innerWidth, window.innerHeight);
+      window.dispatchEvent(
+        new CustomEvent('jarvis:hud-set-transforms', {
+          detail: { positions },
+        })
+      );
+    }, 0);
   }, [hudPanels]);
 
   const handleSidebarAction = useCallback(

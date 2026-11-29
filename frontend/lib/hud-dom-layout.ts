@@ -15,32 +15,19 @@ interface MeasuredPanel {
   nativeCy: number;
 }
 
-const MARGIN = 10;
+const MARGIN = 12;
 const GAP = 12;
-const MIN_SCALE = 0.35;
-// Faixa superior ocupada pelo menu "Painéis" e inferior pela barra de controles (microfone etc.)
-const CENTER_TOP_RESERVED = 58;
-const CENTER_BOTTOM_RESERVED = 100;
+const MIN_SCALE = 0.2;
+// Faixa superior e inferior reservadas para controles (barra de microfone etc.)
+const CENTER_TOP_RESERVED = 48;
+const CENTER_BOTTOM_RESERVED = 96;
 
-// Colunas da esquerda para a direita
-const COLUMNS: { ids: HudPanelId[]; side: boolean }[] = [
-  { ids: ['system', 'trader'], side: true },
-  { ids: ['email', 'antigravity'], side: false },
-  { ids: ['clock', 'files'], side: false },
-  { ids: ['reminders', 'favorites'], side: false },
-  { ids: ['activity', 'automations'], side: true },
-];
-
-function getAbsoluteOffset(el: HTMLElement) {
-  let left = 0;
-  let top = 0;
-  let node: HTMLElement | null = el;
-  while (node) {
-    left += node.offsetLeft;
-    top += node.offsetTop;
-    node = node.offsetParent as HTMLElement | null;
-  }
-  return { left, top };
+function getOpenSidebarRight(): number {
+  if (typeof document === 'undefined') return 0;
+  const sidebar = document.querySelector<HTMLElement>('[data-jarvis-sidebar="open"]');
+  if (!sidebar) return 0;
+  const rect = sidebar.getBoundingClientRect();
+  return rect.width > 0 ? Math.max(0, rect.right) : 0;
 }
 
 function measurePanel(id: HudPanelId): MeasuredPanel | null {
@@ -50,8 +37,21 @@ function measurePanel(id: HudPanelId): MeasuredPanel | null {
   const w = el.offsetWidth;
   const h = el.offsetHeight;
   if (!w || !h) return null;
-  const { left, top } = getAbsoluteOffset(el);
-  return { id, w, h, nativeCx: left + w / 2, nativeCy: top + h / 2 };
+
+  // Calcula o centro nativo exato (sem o translate3d de useDraggableFloating),
+  // funcionando mesmo quando há classes como -translate-x-1/2 ou transições ativas.
+  const rect = el.getBoundingClientRect();
+  const computedTransform = window.getComputedStyle(el).transform;
+  let tx = 0;
+  let ty = 0;
+  if (computedTransform && computedTransform !== 'none') {
+    const matrix = new DOMMatrix(computedTransform);
+    tx = matrix.e;
+    ty = matrix.f;
+  }
+  const nativeCx = rect.left + rect.width / 2 - tx;
+  const nativeCy = rect.top + rect.height / 2 - ty;
+  return { id, w, h, nativeCx, nativeCy };
 }
 
 function toTransform(p: MeasuredPanel, left: number, top: number, scale: number): PanelTransform {
@@ -64,81 +64,117 @@ function toTransform(p: MeasuredPanel, left: number, top: number, scale: number)
   };
 }
 
-/** Organiza todos os painéis abertos em colunas, sem nenhuma sobreposição. */
+interface PackedRow {
+  panels: MeasuredPanel[];
+  width: number;
+  height: number;
+}
+
+function packPanelsIntoRows(
+  panels: MeasuredPanel[],
+  scale: number,
+  availW: number,
+  availH: number
+): PackedRow[] | null {
+  for (const p of panels) {
+    if (p.w * scale > availW || p.h * scale > availH) {
+      return null;
+    }
+  }
+
+  const rows: PackedRow[] = [];
+  let current: PackedRow = { panels: [], width: 0, height: 0 };
+
+  for (const p of panels) {
+    const pw = p.w * scale;
+    const ph = p.h * scale;
+    const nextW = current.panels.length === 0 ? pw : current.width + GAP + pw;
+
+    if (current.panels.length > 0 && nextW > availW) {
+      rows.push(current);
+      current = { panels: [p], width: pw, height: ph };
+    } else {
+      current.panels.push(p);
+      current.width = nextW;
+      current.height = Math.max(current.height, ph);
+    }
+  }
+
+  if (current.panels.length > 0) {
+    rows.push(current);
+  }
+
+  const totalH = rows.reduce((acc, r) => acc + r.height, 0) + Math.max(0, rows.length - 1) * GAP;
+  return totalH <= availH ? rows : null;
+}
+
+/** Organiza todos os painéis abertos em grade responsiva, garantindo zero sobreposição. */
 export function organizeHudPanelsDom(openPanels: HudPanelId[]): Record<string, PanelTransform> | null {
   if (typeof window === 'undefined') return null;
   const vw = window.innerWidth;
   const vh = window.innerHeight;
 
-  const columns = COLUMNS.map((col) => ({
-    side: col.side,
-    panels: col.ids
-      .filter((id) => openPanels.includes(id))
-      .map(measurePanel)
-      .filter((p): p is MeasuredPanel => p !== null),
-  })).filter((col) => col.panels.length > 0);
+  const measured = openPanels
+    .map(measurePanel)
+    .filter((p): p is MeasuredPanel => p !== null);
 
-  if (columns.length === 0) return null;
+  if (measured.length === 0) return null;
 
-  // 1) Escala por coluna para caber na altura
-  const colData = columns.map((col) => {
-    const top = col.side ? MARGIN : CENTER_TOP_RESERVED;
-    const bottom = col.side ? MARGIN : CENTER_BOTTOM_RESERVED;
-    const availH = vh - top - bottom;
-    const sumH = col.panels.reduce((acc, p) => acc + p.h, 0);
-    const gaps = (col.panels.length - 1) * GAP;
-    const scale = Math.min(1, (availH - gaps) / sumH);
-    const maxW = Math.max(...col.panels.map((p) => p.w));
-    return { ...col, top, bottom, availH, scale, width: maxW * scale };
-  });
+  const leftStart = Math.max(MARGIN, getOpenSidebarRight() + MARGIN);
+  const availW = Math.max(240, vw - leftStart - MARGIN);
+  const availH = Math.max(240, vh - CENTER_TOP_RESERVED - CENTER_BOTTOM_RESERVED);
 
-  // 2) Fator global para caber na largura
-  const totalW = colData.reduce((acc, c) => acc + c.width, 0);
-  const availW = vw - 2 * MARGIN - (colData.length - 1) * GAP;
-  const widthFactor = Math.min(1, availW / totalW);
-  colData.forEach((c) => {
-    c.scale = Math.max(MIN_SCALE, c.scale * widthFactor);
-    c.width = Math.max(...c.panels.map((p) => p.w)) * c.scale;
-  });
+  // Ordena por altura decrescente para formar linhas mais compactas e equilibradas
+  const sorted = [...measured].sort((a, b) => b.h - a.h || b.w - a.w);
 
-  // 3) Distribui as colunas horizontalmente (laterais coladas nas bordas)
-  const usedW = colData.reduce((acc, c) => acc + c.width, 0);
-  const freeW = vw - 2 * MARGIN - usedW;
-  const colGap = colData.length > 1 ? Math.max(GAP, freeW / (colData.length - 1)) : 0;
+  // Busca binária pela maior escala em [MIN_SCALE, 1.0] que acomoda todos sem sobreposição
+  let bestScale = MIN_SCALE;
+  let bestRows = packPanelsIntoRows(sorted, MIN_SCALE, availW, availH);
+
+  let lo = MIN_SCALE;
+  let hi = 1.0;
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2;
+    const attempt = packPanelsIntoRows(sorted, mid, availW, availH);
+    if (attempt) {
+      bestScale = mid;
+      bestRows = attempt;
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+
+  // Fallback extremo caso até MIN_SCALE não caiba (ex.: tela minúscula com muitos painéis)
+  if (!bestRows) {
+    let fallbackScale = MIN_SCALE;
+    while (fallbackScale > 0.1 && !bestRows) {
+      fallbackScale -= 0.02;
+      bestRows = packPanelsIntoRows(sorted, fallbackScale, availW, availH);
+    }
+    if (bestRows) {
+      bestScale = fallbackScale;
+    } else {
+      bestRows = [{ panels: sorted, width: availW, height: availH }];
+    }
+  }
+
+  const totalContentH =
+    bestRows.reduce((acc, r) => acc + r.height, 0) + Math.max(0, bestRows.length - 1) * GAP;
+  let cursorY = CENTER_TOP_RESERVED + Math.max(0, (availH - totalContentH) / 2);
 
   const result: Record<string, PanelTransform> = {};
-  let cursorX = colData.length === 1 ? (vw - colData[0].width) / 2 : MARGIN;
-
-  colData.forEach((col) => {
-    const s = col.scale;
-    const heights = col.panels.map((p) => p.h * s);
-    const sumH = heights.reduce((a, b) => a + b, 0);
-
-    let cursorY: number;
-    let rowGap: number;
-    if (col.panels.length === 1) {
-      // Painel único: centralizado verticalmente na área livre
-      cursorY = col.top + Math.max(0, (col.availH - sumH) / 2);
-      rowGap = 0;
-    } else if (col.side) {
-      // Colunas laterais: um no topo e outro na base
-      cursorY = col.top;
-      rowGap = Math.max(GAP, (col.availH - sumH) / (col.panels.length - 1));
-    } else {
-      // Coluna central: empilhados de cima para baixo
-      cursorY = col.top;
-      rowGap = GAP;
+  for (const row of bestRows) {
+    let cursorX = leftStart + Math.max(0, (availW - row.width) / 2);
+    for (const p of row.panels) {
+      const pw = p.w * bestScale;
+      const ph = p.h * bestScale;
+      const top = cursorY + (row.height - ph) / 2;
+      result[HUD_PANEL_STORAGE_KEYS[p.id]] = toTransform(p, cursorX, top, bestScale);
+      cursorX += pw + GAP;
     }
-
-    col.panels.forEach((p, idx) => {
-      const pw = p.w * s;
-      const left = cursorX + (col.width - pw) / 2;
-      result[HUD_PANEL_STORAGE_KEYS[p.id]] = toTransform(p, left, cursorY, s);
-      cursorY += heights[idx] + rowGap;
-    });
-
-    cursorX += col.width + colGap;
-  });
+    cursorY += row.height + GAP;
+  }
 
   return result;
 }

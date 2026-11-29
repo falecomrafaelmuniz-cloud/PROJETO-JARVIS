@@ -146,6 +146,7 @@ export function JarvisSidebar({
 
       {/* Sidebar Lateral Única em Preto Carbono Neutro */}
       <aside
+        data-jarvis-sidebar={isOpen ? 'open' : 'closed'}
         className={cn(
           'fixed top-0 left-0 bottom-0 z-[1030] flex flex-col font-sans',
           'w-[290px] sm:w-[305px] border-r border-zinc-800 bg-[#09090b]/95 shadow-[0_0_45px_rgba(0,0,0,0.92)] backdrop-blur-2xl',

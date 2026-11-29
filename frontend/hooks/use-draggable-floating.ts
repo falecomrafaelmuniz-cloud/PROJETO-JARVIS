@@ -10,7 +10,7 @@ interface TransformState {
 
 type EdgeHover = 'none' | 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 
-const MIN_SCALE = 0.35;
+const MIN_SCALE = 0.2;
 const MAX_SCALE = 2.25;
 const PIXELS_PER_UNIT_SCALE = 140;
 

@@ -432,6 +432,7 @@ export function VideoStudioPanel({ isOpen, onClose }: VideoStudioPanelProps) {
   return (
     <aside
       aria-label="Estúdio de Vídeos Jarvis"
+      data-hud-panel="videos"
       style={{
         ...(expanded ? { transform: 'none' } : dragStyle),
         width: `${panelSize.width}px`,

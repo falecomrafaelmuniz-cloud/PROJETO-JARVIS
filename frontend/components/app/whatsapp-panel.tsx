@@ -339,6 +339,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
   return (
     <div
       style={dragStyle}
+      data-hud-panel="whatsapp"
       data-no-drag="true"
       className={cn(
         'pointer-events-auto fixed top-14 left-1/2 z-40 w-[94vw] max-w-[820px] -translate-x-1/2 rounded-2xl border border-emerald-500/35 bg-zinc-950/92 text-zinc-100 shadow-[0_20px_60px_rgba(0,0,0,0.85)] backdrop-blur-xl transition-shadow',

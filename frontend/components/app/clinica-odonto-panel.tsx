@@ -990,6 +990,7 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
   return (
     <div
       style={dragStyle}
+      data-hud-panel="clinica"
       data-no-drag="true"
       className={cn(
         'pointer-events-auto fixed top-10 left-1/2 z-40 w-[96vw] max-w-[1000px] -translate-x-1/2 rounded-2xl border border-cyan-500/35 bg-zinc-950/95 text-zinc-100 shadow-[0_24px_70px_rgba(0,0,0,0.9)] backdrop-blur-xl transition-shadow',
