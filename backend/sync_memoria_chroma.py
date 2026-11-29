@@ -154,8 +154,8 @@ def _get_drive_client(root: str):
     backend_dir = os.path.join(root, "backend")
     if backend_dir not in sys.path:
         sys.path.insert(0, backend_dir)
-    from google_workspace import GoogleWorkspaceClient
-    return GoogleWorkspaceClient()
+    from google_workspace import GoogleWorkspace
+    return GoogleWorkspace()
 
 
 def sync_pull(root: str) -> dict:

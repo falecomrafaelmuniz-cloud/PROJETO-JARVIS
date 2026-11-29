@@ -2413,6 +2413,13 @@ class Assistant(Agent):
             )
             with open(caminho_local_txt, "a", encoding="utf-8") as f_local:
                 f_local.write(bloco_local)
+            try:
+                import sync_memoria_chroma
+                raiz_mem = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                with open(caminho_local_txt, "r", encoding="utf-8") as f_read:
+                    sync_memoria_chroma._save_sync_state(raiz_mem, sync_memoria_chroma._sha256(f_read.read()))
+            except Exception:
+                pass
         except Exception as erro_txt:
             logger_memoria.warning("evento=salvar_local_txt status=erro motivo=%s", erro_txt)
 
@@ -2421,10 +2428,50 @@ class Assistant(Agent):
             f"como {arquivo_drive['nome']}."
         )
 
-    @function_tool(description="Busca anotações ou fatos pessoais do usuário armazenados na memória de longo prazo. Chame apenas se o usuário perguntar explicitamente sobre algo gravado, anotado ou lembrado no passado.")
+    @function_tool(description="Busca anotações, fatos pessoais, quantidade total ou lista completa de memórias armazenadas na memória de longo prazo. Chame sempre que o usuário perguntar sobre algo gravado, quantas memórias existem ou pedir para listar as memórias.")
     async def buscar_na_memoria(self, assunto_ou_pergunta: str):
         logger_memoria.info("evento=buscar status=iniciado")
         try:
+            pergunta_lower = (assunto_ou_pergunta or "").lower()
+            pediu_contagem_ou_lista = any(
+                p in pergunta_lower
+                for p in (
+                    "quanta",
+                    "quantos",
+                    "total",
+                    "todas",
+                    "listar",
+                    "liste",
+                    "contar",
+                    "número de mem",
+                    "numero de mem",
+                )
+            )
+            if pediu_contagem_ou_lista:
+                try:
+                    import sync_memoria_chroma
+                    raiz_mem = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                    caminho_txt = os.path.join(raiz_mem, "Memorias_do_Jarvis.txt")
+                    if os.path.exists(caminho_txt):
+                        with open(caminho_txt, "r", encoding="utf-8") as f_txt:
+                            blocos = sync_memoria_chroma._parse_blocks(f_txt.read())
+                        itens = []
+                        for b in blocos:
+                            for p in re.split(r"\n\s*\n+", b["body"]):
+                                p_limpo = p.strip()
+                                if p_limpo:
+                                    itens.append(p_limpo)
+                        total = len(itens)
+                        lista_fmt = "\n".join(
+                            f"#{idx:03d}: {txt}" for idx, txt in enumerate(itens, start=1)
+                        )
+                        return (
+                            f"Total exato de memórias de longo prazo salvas: {total}.\n"
+                            f"Lista completa:\n{lista_fmt}"
+                        )
+                except Exception:
+                    pass
+
             quantidade_memorias = await asyncio.to_thread(colecao_memoria.count)
             if quantidade_memorias == 0:
                 logger_memoria.info("evento=buscar status=sem_resultados resultados=0")
