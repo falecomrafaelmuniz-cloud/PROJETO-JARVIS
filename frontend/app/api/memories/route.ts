@@ -108,12 +108,13 @@ function parseRawBlocks(raw: string): RawMemoryBlock[] {
 
 function flattenForUi(rawBlocks: RawMemoryBlock[]): JarvisMemoryItem[] {
   const items: JarvisMemoryItem[] = [];
+  let seq = 1;
 
   for (const block of rawBlocks) {
     if (block.paragraphs.length === 1) {
       items.push({
         id: block.id,
-        numero: block.numero,
+        numero: String(seq++).padStart(3, '0'),
         dataUtc: block.dataUtc,
         texto: block.paragraphs[0],
       });
@@ -121,7 +122,7 @@ function flattenForUi(rawBlocks: RawMemoryBlock[]): JarvisMemoryItem[] {
       block.paragraphs.forEach((p, idx) => {
         items.push({
           id: `${block.id}::${idx}`,
-          numero: `${block.numero}.${idx + 1}`,
+          numero: String(seq++).padStart(3, '0'),
           dataUtc: block.dataUtc,
           texto: p,
         });
