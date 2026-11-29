@@ -564,6 +564,8 @@ using System.Text;
 using System.Runtime.InteropServices;
 public class WaWin {{
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr OpenDesktopW(string lpszDesktop, uint dwFlags, bool fInherit, uint dwDesiredAccess);
+    [DllImport("user32.dll")] public static extern bool SetThreadDesktop(IntPtr hDesktop);
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
@@ -573,6 +575,8 @@ public class WaWin {{
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
 }}
 "@
+$hDesk = [WaWin]::OpenDesktopW("Default", 0, $false, 0x01FF)
+if ($hDesk -ne [IntPtr]::Zero) {{ [void][WaWin]::SetThreadDesktop($hDesk) }}
 
 function Find-WhatsAppWindow {{
     $script:foundHwnd = [IntPtr]::Zero
