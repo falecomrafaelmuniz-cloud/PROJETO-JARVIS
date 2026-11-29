@@ -18,6 +18,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Star,
+  Stethoscope,
   TrendingUp,
   Zap,
 } from 'lucide-react';
@@ -44,7 +45,8 @@ export type HudPanelId =
   | 'videos'
   | 'antigravity'
   | 'powerhub'
-  | 'whatsapp';
+  | 'whatsapp'
+  | 'clinica';
 
 export type HudPanelsState = Record<HudPanelId, boolean>;
 
@@ -63,6 +65,7 @@ export const DEFAULT_HUD_PANELS: HudPanelsState = {
   antigravity: false,
   powerhub: false,
   whatsapp: false,
+  clinica: false,
 };
 
 interface HudMenuProps {
@@ -106,6 +109,7 @@ const MENU_ITEMS: MenuItemDef[] = [
   { id: 'videos', label: 'Vídeos', icon: Film },
   { id: 'powerhub', label: 'Power Hub', icon: Zap },
   { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
+  { id: 'clinica', label: 'Clínica Odonto', icon: Stethoscope },
 ];
 
 export function HudMenu({

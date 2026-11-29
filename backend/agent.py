@@ -193,6 +193,7 @@ from google_workspace import GoogleWorkspaceError, google_workspace
 from jarvis_automacoes import gerenciador_automacoes
 from jarvis_browser import JarvisBrowserError, jarvis_chrome
 import jarvis_power_tools as power_tools
+import clinica_odonto
 from prompts import (
     AGENT_INSTRUCTION,
     PERFIS_VOZ_JARVIS,
@@ -699,6 +700,107 @@ class Assistant(Agent):
     )
     async def conectar_whatsapp(self) -> str:
         return await asyncio.to_thread(power_tools.conectar_whatsapp_bridge)
+
+    @function_tool(
+        description=(
+            "Cadastra um paciente na Clínica Odontológica usando o CPF como ID principal (valida CPF e consulta nome oficial se configurado)."
+        )
+    )
+    async def clinica_cadastrar_paciente(
+        self,
+        cpf: str,
+        nome: str = "",
+        telefone: str = "",
+        data_nascimento: str = "",
+        convenio: str = "Particular",
+    ) -> str:
+        if not nome.strip():
+            chk = await asyncio.to_thread(clinica_odonto.consultar_cpf, cpf)
+            if not chk.get("valido"):
+                return chk.get("mensagem") or "CPF inválido."
+            if chk.get("ja_cadastrado"):
+                return chk.get("mensagem") or "Paciente já cadastrado."
+            if chk.get("nome"):
+                nome = chk["nome"]
+                data_nascimento = data_nascimento or chk.get("data_nascimento", "")
+            else:
+                return f"CPF {chk.get('cpf_formatado')} é válido, mas preciso que você informe o nome completo do paciente para concluir o cadastro."
+        res = await asyncio.to_thread(
+            clinica_odonto.cadastrar_paciente,
+            cpf,
+            nome,
+            telefone,
+            "",
+            data_nascimento,
+            "",
+            convenio,
+        )
+        if not res.get("ok"):
+            return res.get("erro") or "Erro ao cadastrar paciente."
+        pac = res["paciente"]
+        acao = "cadastrado" if res.get("novo") else "atualizado"
+        return f"Paciente #{pac['codigo']} ({pac['nome']}, CPF {pac['cpf_formatado']}) {acao} com sucesso."
+
+    @function_tool(
+        description="Busca paciente na Clínica Odontológica por Nome, CPF, Código # ou Telefone."
+    )
+    async def clinica_buscar_paciente(self, termo: str) -> str:
+        res = await asyncio.to_thread(clinica_odonto.buscar_pacientes, termo, "todos")
+        pacs = res.get("pacientes") or []
+        if not pacs:
+            return f"Nenhum paciente encontrado para '{termo}'."
+        linhas = [
+            f"#{p['codigo']} - {p['nome']} (CPF: {p['cpf_formatado']}, Tel: {p.get('telefone') or 'sem tel'})"
+            for p in pacs[:8]
+        ]
+        return "\n".join(linhas)
+
+    @function_tool(
+        description=(
+            "Registra uma evolução ou anotação na folha contínua do prontuário de um paciente da clínica, "
+            "identificando data/hora e quem escreveu (Dentista ou Secretária)."
+        )
+    )
+    async def clinica_registrar_prontuario(
+        self,
+        cpf_ou_nome: str,
+        texto: str,
+        autor_perfil: str = "Dentista",
+        autor_nome: str = "Dr. Rafael Muniz",
+        procedimento: str = "",
+    ) -> str:
+        res = await asyncio.to_thread(
+            clinica_odonto.adicionar_registro_prontuario,
+            cpf_ou_nome,
+            texto,
+            autor_nome,
+            autor_perfil,
+            "evolucao",
+            "",
+            procedimento,
+        )
+        if not res.get("ok"):
+            return res.get("erro") or "Erro ao registrar no prontuário."
+        pac = res["paciente"]
+        ent = res["entrada"]
+        return f"Registrado no prontuário de {pac['nome']} (#{pac['codigo']}) em {ent['data_hora_br']} por {ent['autor_perfil']} ({ent['autor_nome']})."
+
+    @function_tool(
+        description="Lê os últimos registros da folha contínua do prontuário de um paciente da clínica."
+    )
+    async def clinica_ler_prontuario(self, cpf_ou_nome: str) -> str:
+        res = await asyncio.to_thread(clinica_odonto.obter_paciente, cpf_ou_nome)
+        if not res.get("ok"):
+            return res.get("erro") or "Paciente não encontrado."
+        pac = res["paciente"]
+        ents = res.get("prontuario") or []
+        if not ents:
+            return f"Paciente {pac['nome']} (#{pac['codigo']}) ainda não possui registros no prontuário."
+        linhas = [
+            f"[{e['data_hora_br']}] {e['autor_perfil']} ({e['autor_nome']}): {e['texto']}"
+            for e in ents[:8]
+        ]
+        return f"Prontuário de {pac['nome']} (#{pac['codigo']}):\n" + "\n".join(linhas)
 
     @function_tool(
         description=(

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { MessageCircle } from 'lucide-react';
+import { MessageCircle, Stethoscope } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   useRemoteParticipants,
@@ -42,6 +42,7 @@ import { JarvisSidebar } from '@/components/app/jarvis-sidebar';
 import { DataSourcesPanel } from '@/components/app/data-sources-panel';
 import { PowerHubPanel } from '@/components/app/power-hub-panel';
 import { WhatsAppPanel } from '@/components/app/whatsapp-panel';
+import { ClinicaOdontoPanel } from '@/components/app/clinica-odonto-panel';
 import { VoiceSettingsModal } from '@/components/app/voice-selector';
 import type { JarvisVoiceConfig } from '@/lib/jarvis-voices';
 import { useDraggableFloating } from '@/hooks/use-draggable-floating';
@@ -844,6 +845,7 @@ export const SessionView = ({
             antigravity: false,
             powerhub: false,
             whatsapp: false,
+            clinica: false,
           });
           setDataSourcesOpen(false);
           break;
@@ -1195,6 +1197,10 @@ export const SessionView = ({
         isOpen={!isOrbMode && hudPanels.whatsapp}
         onClose={() => toggleHudPanel('whatsapp')}
       />
+      <ClinicaOdontoPanel
+        isOpen={!isOrbMode && hudPanels.clinica}
+        onClose={() => toggleHudPanel('clinica')}
+      />
 
       {/* Menu Lateral de Navegação (HUD Completo) */}
       <JarvisSidebar
@@ -1368,6 +1374,22 @@ export const SessionView = ({
                   >
                     <MessageCircle className="size-3.5" />
                     <span className="hidden sm:inline">WhatsApp</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-no-drag="true"
+                    title="Abrir/Fechar Painel da Clínica Odontológica"
+                    aria-label="Clínica Odontológica"
+                    onClick={() => toggleHudPanel('clinica')}
+                    className={cn(
+                      'inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition cursor-pointer',
+                      hudPanels.clinica
+                        ? 'border-cyan-400/70 bg-cyan-500/25 text-cyan-200 shadow-[0_0_16px_rgba(34,211,238,0.28)]'
+                        : 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300/90 hover:border-cyan-400/60 hover:bg-cyan-500/20'
+                    )}
+                  >
+                    <Stethoscope className="size-3.5" />
+                    <span className="hidden sm:inline">Clínica</span>
                   </button>
                   <HudMenu
                     docked

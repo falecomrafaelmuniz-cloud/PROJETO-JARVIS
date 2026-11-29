@@ -36,3 +36,5 @@ backend/jarvis_rotinas.json
 backend/workspace_arquivos/*
 !backend/workspace_arquivos/.gitkeep
 backend/video_studio_output/
+backend/clinica_odonto_db.json
+backend/clinica_arquivos/
