@@ -22,7 +22,18 @@ import httpx
 
 _BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 _DB_PATH = os.path.join(_BACKEND_DIR, "clinica_odonto_db.json")
+_ARQUIVOS_DIR = os.path.join(_BACKEND_DIR, "clinica_arquivos")
 _TZ_SP = ZoneInfo("America/Sao_Paulo")
+
+_PASTAS_ARQUIVOS = [
+    "Avaliação Clínica",
+    "Radiografias (RX)",
+    "Tomografia",
+    "Documentação Orto",
+    "Exames",
+    "Contratos",
+    "Documentos",
+]
 
 
 def _agora_iso() -> str:
@@ -92,11 +103,15 @@ def _carregar_db() -> dict[str, Any]:
             "next_codigo": 1,
             "next_orcamento": 1,
             "next_agendamento": 1,
+            "next_recebimento": 1,
             "pacientes": {},
             "prontuario": {},
             "orcamentos": {},
             "odontograma": {},
+            "arquivos": {},
             "agendamentos": [],
+            "recebimentos": [],
+            "despesas_dentistas": [],
             "procedimentos": list(_PROCEDIMENTOS_PADRAO),
             "profissionais": [
                 {"id": "dr_rafael", "nome": "Dr. Rafael Muniz", "perfil": "Dentista", "cro": "", "calendar_id": "primary"},
@@ -110,11 +125,15 @@ def _carregar_db() -> dict[str, Any]:
                 data.setdefault("next_codigo", 1)
                 data.setdefault("next_orcamento", 1)
                 data.setdefault("next_agendamento", 1)
+                data.setdefault("next_recebimento", 1)
                 data.setdefault("pacientes", {})
                 data.setdefault("prontuario", {})
                 data.setdefault("orcamentos", {})
                 data.setdefault("odontograma", {})
+                data.setdefault("arquivos", {})
                 data.setdefault("agendamentos", [])
+                data.setdefault("recebimentos", [])
+                data.setdefault("despesas_dentistas", [])
                 if not data.get("procedimentos"):
                     data["procedimentos"] = list(_PROCEDIMENTOS_PADRAO)
                 data.setdefault("profissionais", [])
@@ -383,7 +402,20 @@ def obter_paciente(cpf_ou_codigo: str) -> dict[str, Any]:
     orcs = list(db["orcamentos"].get(cpf_k) or [])
     orcs.sort(key=lambda o: o.get("criado_em") or "", reverse=True)
     odonto = db["odontograma"].get(cpf_k) or {}
-    return {"ok": True, "paciente": pac, "prontuario": entradas, "orcamentos": orcs, "odontograma": odonto}
+    arqs = list((db.get("arquivos") or {}).get(cpf_k) or [])
+    arqs.sort(key=lambda a: a.get("criado_em") or "", reverse=True)
+    recs = [r for r in (db.get("recebimentos") or []) if r.get("cpf") == cpf_k]
+    recs.sort(key=lambda r: r.get("criado_em") or "", reverse=True)
+    return {
+        "ok": True,
+        "paciente": pac,
+        "prontuario": entradas,
+        "orcamentos": orcs,
+        "odontograma": odonto,
+        "arquivos": arqs,
+        "pastas_arquivos": _PASTAS_ARQUIVOS,
+        "recebimentos": recs,
+    }
 
 
 def adicionar_registro_prontuario(
@@ -919,6 +951,277 @@ def disparar_confirmacoes_amanha() -> dict[str, Any]:
     return {"ok": True, "data_alvo": amanha, "enviados": enviados, "erros": erros}
 
 
+# ---------------------------------------------------------------------------
+# FASE 4: ARQUIVOS CLÍNICOS (FOTOS, RAIO-X, TOMOGRAFIAS)
+# ---------------------------------------------------------------------------
+def salvar_arquivo_paciente(
+    cpf_ou_codigo: str,
+    pasta: str,
+    nome_arquivo: str,
+    base64_conteudo: str,
+    mimetype: str = "",
+    observacao: str = "",
+) -> dict[str, Any]:
+    import base64
+    db = _carregar_db()
+    cpf_k = _resolver_cpf_paciente(db, cpf_ou_codigo)
+    if not cpf_k:
+        return {"ok": False, "erro": "Paciente não encontrado."}
+    pasta_limpa = pasta.strip() if pasta.strip() in _PASTAS_ARQUIVOS else "Avaliação Clínica"
+    nome_seguro = re.sub(r"[^a-zA-Z0-9._-]+", "_", os.path.basename(nome_arquivo or "arquivo"))
+    if not nome_seguro:
+        nome_seguro = "arquivo.bin"
+    ts_id = int(datetime.now(_TZ_SP).timestamp() * 1000)
+    pasta_slug = re.sub(r"[^a-z0-9]+", "_", _norm(pasta_limpa)).strip("_")
+    dir_destino = os.path.join(_ARQUIVOS_DIR, cpf_k, pasta_slug)
+    os.makedirs(dir_destino, exist_ok=True)
+    nome_disco = f"{ts_id}_{nome_seguro}"
+    caminho_disco = os.path.join(dir_destino, nome_disco)
+    try:
+        raw_bytes = base64.b64decode(base64_conteudo)
+        with open(caminho_disco, "wb") as fp:
+            fp.write(raw_bytes)
+    except Exception as err:
+        return {"ok": False, "erro": f"Falha ao gravar arquivo: {err}"}
+
+    item = {
+        "id": f"arq_{ts_id}",
+        "cpf": cpf_k,
+        "pasta": pasta_limpa,
+        "pasta_slug": pasta_slug,
+        "nome": nome_arquivo.strip() or nome_seguro,
+        "nome_disco": nome_disco,
+        "mimetype": mimetype.strip() or "application/octet-stream",
+        "tamanho_kb": round(len(raw_bytes) / 1024.0, 1),
+        "observacao": observacao.strip(),
+        "data_hora_br": _agora_br(),
+        "criado_em": _agora_iso(),
+    }
+    db.setdefault("arquivos", {}).setdefault(cpf_k, []).append(item)
+    db["pacientes"][cpf_k]["atualizado_em"] = _agora_iso()
+    _salvar_db(db)
+    return {"ok": True, "arquivo": item}
+
+
+def excluir_arquivo_paciente(cpf_ou_codigo: str, arquivo_id: str) -> dict[str, Any]:
+    db = _carregar_db()
+    cpf_k = _resolver_cpf_paciente(db, cpf_ou_codigo)
+    if not cpf_k:
+        return {"ok": False, "erro": "Paciente não encontrado."}
+    lista = list((db.get("arquivos") or {}).get(cpf_k) or [])
+    alvo = next((a for a in lista if a.get("id") == arquivo_id), None)
+    if not alvo:
+        return {"ok": False, "erro": "Arquivo não encontrado."}
+    caminho = os.path.join(_ARQUIVOS_DIR, cpf_k, alvo.get("pasta_slug", ""), alvo.get("nome_disco", ""))
+    try:
+        if os.path.isfile(caminho):
+            os.remove(caminho)
+    except Exception:
+        pass
+    db["arquivos"][cpf_k] = [a for a in lista if a.get("id") != arquivo_id]
+    _salvar_db(db)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# FASE 5: RECEBIMENTOS, REPASSES DE DENTISTAS E IMPOSTO DE RENDA (IR)
+# ---------------------------------------------------------------------------
+def registrar_recebimento(
+    cpf_ou_codigo: str,
+    valor: float,
+    forma_pagamento: str = "PIX",
+    profissional_id: str = "dr_rafael",
+    descricao: str = "Atendimento odontológico",
+    comissao_pct: float = 40.0,
+    emitir_recibo_ir: bool = True,
+    status: str = "PAGO",
+) -> dict[str, Any]:
+    val = round(float(valor or 0.0), 2)
+    if val <= 0:
+        return {"ok": False, "erro": "Informe um valor maior que zero."}
+    db = _carregar_db()
+    cpf_k = _resolver_cpf_paciente(db, cpf_ou_codigo)
+    if not cpf_k:
+        return {"ok": False, "erro": "Paciente não encontrado."}
+    pac = db["pacientes"][cpf_k]
+    profs = db.get("profissionais") or []
+    prof = next((p for p in profs if p.get("id") == profissional_id or _norm(profissional_id) in _norm(p.get("nome", ""))), None)
+    if not prof:
+        prof = {"id": "dr_rafael", "nome": "Dr. Rafael Muniz"}
+
+    pct = max(0.0, min(100.0, float(comissao_pct or 40.0)))
+    repasse_val = round(val * (pct / 100.0), 2)
+    num = int(db.get("next_recebimento") or 1)
+    db["next_recebimento"] = num + 1
+    agora_dt = datetime.now(_TZ_SP)
+    st = str(status or "PAGO").strip().upper()
+    rec = {
+        "id": f"rec_{num}",
+        "numero": num,
+        "cpf": cpf_k,
+        "cpf_formatado": pac.get("cpf_formatado", formatar_cpf(cpf_k)),
+        "paciente_nome": pac["nome"],
+        "paciente_codigo": pac["codigo"],
+        "profissional_id": prof["id"],
+        "profissional_nome": prof["nome"],
+        "descricao": str(descricao or "Atendimento odontológico").strip(),
+        "forma_pagamento": str(forma_pagamento or "PIX").strip().upper(),
+        "valor": val,
+        "comissao_pct": pct,
+        "valor_repasse": repasse_val,
+        "repasse_pago": False,
+        "status": st if st in ("PAGO", "PENDENTE") else "PAGO",
+        "emitir_recibo_ir": bool(emitir_recibo_ir),
+        "mes_ano": agora_dt.strftime("%Y-%m"),
+        "ano": agora_dt.strftime("%Y"),
+        "data_br": agora_dt.strftime("%d/%m/%Y"),
+        "data_hora_br": _agora_br(),
+        "criado_em": _agora_iso(),
+    }
+    db.setdefault("recebimentos", []).append(rec)
+    db["pacientes"][cpf_k]["atualizado_em"] = _agora_iso()
+    _salvar_db(db)
+    return {"ok": True, "recebimento": rec}
+
+
+def alterar_status_recebimento(recebimento_id: str, novo_status: str) -> dict[str, Any]:
+    db = _carregar_db()
+    rec = next((r for r in (db.get("recebimentos") or []) if r.get("id") == recebimento_id), None)
+    if not rec:
+        return {"ok": False, "erro": "Recebimento não encontrado."}
+    st = str(novo_status or "").strip().upper()
+    if st not in ("PAGO", "PENDENTE", "CANCELADO"):
+        return {"ok": False, "erro": "Status inválido."}
+    rec["status"] = st
+    _salvar_db(db)
+    return {"ok": True, "recebimento": rec}
+
+
+def registrar_despesa_dentista(profissional_id: str, descricao: str, valor: float) -> dict[str, Any]:
+    val = round(float(valor or 0.0), 2)
+    if val <= 0 or not str(descricao or "").strip():
+        return {"ok": False, "erro": "Informe descrição e valor positivo."}
+    db = _carregar_db()
+    agora_dt = datetime.now(_TZ_SP)
+    item = {
+        "id": f"desp_{int(agora_dt.timestamp() * 1000)}",
+        "profissional_id": profissional_id.strip() or "dr_rafael",
+        "descricao": str(descricao).strip(),
+        "valor": val,
+        "mes_ano": agora_dt.strftime("%Y-%m"),
+        "data_br": agora_dt.strftime("%d/%m/%Y"),
+    }
+    db.setdefault("despesas_dentistas", []).append(item)
+    _salvar_db(db)
+    return {"ok": True, "despesa": item}
+
+
+def obter_fechamento_financeiro(mes_ano: str = "", profissional_id: str = "") -> dict[str, Any]:
+    db = _carregar_db()
+    mes_alvo = mes_ano.strip() or datetime.now(_TZ_SP).strftime("%Y-%m")
+    recs = [r for r in (db.get("recebimentos") or []) if r.get("status") != "CANCELADO"]
+    if mes_alvo != "todos":
+        recs = [r for r in recs if r.get("mes_ano") == mes_alvo]
+    if profissional_id.strip():
+        recs = [r for r in recs if r.get("profissional_id") == profissional_id.strip()]
+
+    desps = [d for d in (db.get("despesas_dentistas") or [])]
+    if mes_alvo != "todos":
+        desps = [d for d in desps if d.get("mes_ano") == mes_alvo]
+    if profissional_id.strip():
+        desps = [d for d in desps if d.get("profissional_id") == profissional_id.strip()]
+
+    total_recebido = round(sum(float(r.get("valor") or 0) for r in recs if r.get("status") == "PAGO"), 2)
+    total_pendente = round(sum(float(r.get("valor") or 0) for r in recs if r.get("status") == "PENDENTE"), 2)
+    repasse_a_pagar = round(sum(float(r.get("valor_repasse") or 0) for r in recs if r.get("status") == "PAGO" and not r.get("repasse_pago")), 2)
+    repasse_pago = round(sum(float(r.get("valor_repasse") or 0) for r in recs if r.get("repasse_pago")), 2)
+    total_despesas = round(sum(float(d.get("valor") or 0) for d in desps), 2)
+    liquido_a_pagar = max(0.0, round(repasse_a_pagar - total_despesas, 2))
+
+    por_forma: dict[str, float] = {}
+    for r in recs:
+        if r.get("status") == "PAGO":
+            fp = str(r.get("forma_pagamento") or "OUTROS")
+            por_forma[fp] = round(por_forma.get(fp, 0.0) + float(r.get("valor") or 0), 2)
+
+    return {
+        "ok": True,
+        "mes_ano": mes_alvo,
+        "total_recebido": total_recebido,
+        "total_pendente": total_pendente,
+        "repasse_bruto_a_pagar": repasse_a_pagar,
+        "repasse_pago": repasse_pago,
+        "despesas_dentistas": total_despesas,
+        "repasse_liquido_a_pagar": liquido_a_pagar,
+        "por_forma_pagamento": por_forma,
+        "recebimentos": sorted(recs, key=lambda x: x.get("criado_em") or "", reverse=True),
+        "despesas": desps,
+    }
+
+
+def quitar_repasses_dentista(profissional_id: str = "", mes_ano: str = "") -> dict[str, Any]:
+    db = _carregar_db()
+    mes_alvo = mes_ano.strip() or datetime.now(_TZ_SP).strftime("%Y-%m")
+    qtd = 0
+    total_quitado = 0.0
+    for r in db.get("recebimentos") or []:
+        if r.get("status") == "PAGO" and not r.get("repasse_pago"):
+            if mes_alvo != "todos" and r.get("mes_ano") != mes_alvo:
+                continue
+            if profissional_id.strip() and r.get("profissional_id") != profissional_id.strip():
+                continue
+            r["repasse_pago"] = True
+            qtd += 1
+            total_quitado += float(r.get("valor_repasse") or 0)
+    _salvar_db(db)
+    return {"ok": True, "quitados": qtd, "total_quitado": round(total_quitado, 2)}
+
+
+def obter_relatorio_ir(ano: str = "") -> dict[str, Any]:
+    db = _carregar_db()
+    ano_alvo = ano.strip() or datetime.now(_TZ_SP).strftime("%Y")
+    recs = [
+        r for r in (db.get("recebimentos") or [])
+        if r.get("status") == "PAGO" and str(r.get("ano") or "") == ano_alvo
+    ]
+    meses: dict[str, dict[str, float]] = {}
+    for m in range(1, 13):
+        k = f"{ano_alvo}-{m:02d}"
+        meses[k] = {"receita_bruta": 0.0, "repasse_dentistas": 0.0, "base_liquida": 0.0}
+    for r in recs:
+        k = str(r.get("mes_ano") or "")
+        if k in meses:
+            val = float(r.get("valor") or 0)
+            rep = float(r.get("valor_repasse") or 0) if r.get("repasse_pago") else 0.0
+            meses[k]["receita_bruta"] = round(meses[k]["receita_bruta"] + val, 2)
+            meses[k]["repasse_dentistas"] = round(meses[k]["repasse_dentistas"] + rep, 2)
+            meses[k]["base_liquida"] = round(meses[k]["receita_bruta"] - meses[k]["repasse_dentistas"], 2)
+
+    recibos_ir = [
+        {
+            "numero_recibo": f"IR-{ano_alvo}-{r['numero']:04d}",
+            "data_br": r.get("data_br"),
+            "paciente_nome": r.get("paciente_nome"),
+            "cpf_paciente": r.get("cpf_formatado"),
+            "descricao": r.get("descricao"),
+            "forma_pagamento": r.get("forma_pagamento"),
+            "valor": r.get("valor"),
+        }
+        for r in recs if r.get("emitir_recibo_ir", True)
+    ]
+    total_anual = round(sum(float(r.get("valor") or 0) for r in recs), 2)
+    total_repasses = round(sum(m["repasse_dentistas"] for m in meses.values()), 2)
+    return {
+        "ok": True,
+        "ano": ano_alvo,
+        "total_receita_anual": total_anual,
+        "total_repasses_pagos": total_repasses,
+        "base_liquida_anual": round(total_anual - total_repasses, 2),
+        "meses": meses,
+        "recibos_ir": recibos_ir,
+    }
+
+
 def _cli() -> None:
     raw = sys.stdin.read().strip()
     req = json.loads(raw) if raw else {}
@@ -1011,6 +1314,42 @@ def _cli() -> None:
         out = alterar_status_consulta(req.get("agendamento_id", ""), req.get("status", ""))
     elif action == "confirmar_amanha":
         out = disparar_confirmacoes_amanha()
+    elif action == "salvar_arquivo":
+        out = salvar_arquivo_paciente(
+            cpf_ou_codigo=req.get("cpf", ""),
+            pasta=req.get("pasta", "Avaliação Clínica"),
+            nome_arquivo=req.get("nome_arquivo", "arquivo"),
+            base64_conteudo=req.get("base64", ""),
+            mimetype=req.get("mimetype", ""),
+            observacao=req.get("observacao", ""),
+        )
+    elif action == "excluir_arquivo":
+        out = excluir_arquivo_paciente(req.get("cpf", ""), req.get("arquivo_id", ""))
+    elif action == "registrar_recebimento":
+        out = registrar_recebimento(
+            cpf_ou_codigo=req.get("cpf", ""),
+            valor=float(req.get("valor") or 0),
+            forma_pagamento=req.get("forma_pagamento", "PIX"),
+            profissional_id=req.get("profissional_id", "dr_rafael"),
+            descricao=req.get("descricao", "Atendimento odontológico"),
+            comissao_pct=float(req.get("comissao_pct") or 40),
+            emitir_recibo_ir=bool(req.get("emitir_recibo_ir", True)),
+            status=req.get("status", "PAGO"),
+        )
+    elif action == "status_recebimento":
+        out = alterar_status_recebimento(req.get("recebimento_id", ""), req.get("status", ""))
+    elif action == "registrar_despesa_dentista":
+        out = registrar_despesa_dentista(
+            profissional_id=req.get("profissional_id", "dr_rafael"),
+            descricao=req.get("descricao", ""),
+            valor=float(req.get("valor") or 0),
+        )
+    elif action == "fechamento_financeiro":
+        out = obter_fechamento_financeiro(req.get("mes_ano", ""), req.get("profissional_id", ""))
+    elif action == "quitar_repasses":
+        out = quitar_repasses_dentista(req.get("profissional_id", ""), req.get("mes_ano", ""))
+    elif action == "relatorio_ir":
+        out = obter_relatorio_ir(req.get("ano", ""))
     else:
         out = {"ok": False, "erro": f"Ação '{action}' desconhecida."}
     sys.stdout.write(json.dumps(out, ensure_ascii=False))

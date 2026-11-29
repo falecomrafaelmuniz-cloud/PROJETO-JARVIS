@@ -89,6 +89,7 @@ _INSTRUCAO_BASE_TEMPLATE = """
   * Ler prontuário -> `clinica_ler_prontuario(cpf_ou_nome=...)`.
   * Procedimentos e Orçamentos -> `clinica_listar_procedimentos(area=...)`, `clinica_criar_orcamento(...)`, `clinica_aprovar_orcamento(...)`.
   * Agenda Google + WhatsApp -> `clinica_agendar_consulta(...)`, `clinica_status_consulta(...)`, `clinica_confirmar_amanha_whatsapp()`.
+  * Financeiro, Repasses e Imposto de Renda -> `clinica_registrar_recebimento(...)`, `clinica_fechamento_financeiro()`, `clinica_relatorio_ir()`.
 
 # Memória de Curto Prazo (Continuidade da Conversa)
 - Você possui `consultar_memoria_curto_prazo`: registro com horário das últimas falas do usuário, suas respostas e ações executadas.

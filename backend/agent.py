@@ -909,6 +909,58 @@ class Assistant(Agent):
 
     @function_tool(
         description=(
+            "Registra um recebimento/pagamento de paciente na Clínica Odontológica, calculando comissão de repasse e recibo para Imposto de Renda."
+        )
+    )
+    async def clinica_registrar_recebimento(
+        self,
+        cpf_ou_nome: str,
+        valor: float,
+        forma_pagamento: str = "PIX",
+        descricao: str = "Atendimento odontológico",
+        dentista: str = "dr_rafael",
+        comissao_pct: float = 40.0,
+    ) -> str:
+        res = await asyncio.to_thread(
+            clinica_odonto.registrar_recebimento,
+            cpf_ou_nome,
+            valor,
+            forma_pagamento,
+            dentista,
+            descricao,
+            comissao_pct,
+            True,
+            "PAGO",
+        )
+        if not res.get("ok"):
+            return res.get("erro") or "Erro ao registrar recebimento."
+        r = res["recebimento"]
+        return f"Recebimento #{r['numero']} de {r['paciente_nome']} registrado: R$ {r['valor']:.2f} ({r['forma_pagamento']}). Repasse {r['profissional_nome']}: R$ {r['valor_repasse']:.2f}."
+
+    @function_tool(
+        description="Consulta o fechamento financeiro mensal da clínica (recebido, repasse a pagar aos dentistas, despesas e saldo)."
+    )
+    async def clinica_fechamento_financeiro(self, mes_ano: str = "") -> str:
+        res = await asyncio.to_thread(clinica_odonto.obter_fechamento_financeiro, mes_ano, "")
+        return (
+            f"Fechamento ({res['mes_ano']}): Recebido R$ {res['total_recebido']:.2f} | "
+            f"Repasse líquido a pagar R$ {res['repasse_liquido_a_pagar']:.2f} | "
+            f"Repasses já pagos R$ {res['repasse_pago']:.2f} | Despesas R$ {res['despesas_dentistas']:.2f}."
+        )
+
+    @function_tool(
+        description="Consulta o relatório anual de Imposto de Renda (receita bruta, repasses pagos, base líquida e quantidade de recibos com CPF)."
+    )
+    async def clinica_relatorio_ir(self, ano: str = "") -> str:
+        res = await asyncio.to_thread(clinica_odonto.obter_relatorio_ir, ano)
+        return (
+            f"Relatório IR {res['ano']}: Receita bruta R$ {res['total_receita_anual']:.2f} | "
+            f"Repasses pagos R$ {res['total_repasses_pagos']:.2f} | "
+            f"Base líquida R$ {res['base_liquida_anual']:.2f} | Recibos com CPF: {len(res['recibos_ir'])}."
+        )
+
+    @function_tool(
+        description=(
             "Consulta a MEMÓRIA DE CURTO PRAZO: os últimos eventos desta conversa (falas do usuário, "
             "suas respostas e ações/ferramentas executadas, com horário). Use SEMPRE que o usuário se referir "
             "ao que acabou de acontecer: 'o que você acabou de falar/abrir/fazer?', 'fecha ele', 'repete', "

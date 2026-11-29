@@ -8,18 +8,23 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Download,
   FileSpreadsheet,
   FileText,
+  Image as ImageIcon,
   Layers,
   MessageCircle,
   Plus,
+  RotateCw,
   Search,
   ShieldCheck,
   Stethoscope,
   Trash2,
+  Upload,
   UserCheck,
   UserPlus,
   Users,
+  Wallet,
   X,
   XCircle,
 } from 'lucide-react';
@@ -138,6 +143,62 @@ interface Agendamento {
   confirmacao_1dia_enviada?: boolean;
 }
 
+interface ArquivoClinico {
+  id: string;
+  cpf: string;
+  pasta: string;
+  pasta_slug: string;
+  nome: string;
+  nome_disco: string;
+  mimetype: string;
+  tamanho_kb: number;
+  observacao: string;
+  data_hora_br: string;
+}
+
+interface RecebimentoItem {
+  id: string;
+  numero: number;
+  cpf_formatado: string;
+  paciente_nome: string;
+  profissional_nome: string;
+  descricao: string;
+  forma_pagamento: string;
+  valor: number;
+  comissao_pct: number;
+  valor_repasse: number;
+  repasse_pago: boolean;
+  status: string;
+  data_br: string;
+}
+
+interface FechamentoFin {
+  mes_ano: string;
+  total_recebido: number;
+  total_pendente: number;
+  repasse_bruto_a_pagar: number;
+  repasse_pago: number;
+  despesas_dentistas: number;
+  repasse_liquido_a_pagar: number;
+  recebimentos: RecebimentoItem[];
+}
+
+interface RelatorioIR {
+  ano: string;
+  total_receita_anual: number;
+  total_repasses_pagos: number;
+  base_liquida_anual: number;
+  recibos_ir: {
+    numero_recibo: string;
+    data_br: string;
+    paciente_nome: string;
+    cpf_paciente: string;
+    descricao: string;
+    forma_pagamento: string;
+    valor: number;
+  }[];
+}
+
 function statusAgendaClass(st: string): string {
   switch (st) {
     case 'CONFIRMADA':
@@ -217,8 +278,38 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
   const [orcamentos, setOrcamentos] = useState<Orcamento[]>([]);
   const [odontograma, setOdontograma] = useState<Record<string, DenteInfo>>({});
 
-  const [rightMode, setRightMode] = useState<'ficha' | 'novo' | 'catalogo' | 'agenda'>('ficha');
-  const [fichaTab, setFichaTab] = useState<'prontuario' | 'odontograma' | 'orcamentos' | 'anamnese' | 'dados'>('prontuario');
+  const [rightMode, setRightMode] = useState<'ficha' | 'novo' | 'catalogo' | 'agenda' | 'financeiro'>('ficha');
+  const [fichaTab, setFichaTab] = useState<'prontuario' | 'odontograma' | 'orcamentos' | 'arquivos' | 'financeiro' | 'anamnese' | 'dados'>('prontuario');
+
+  // Arquivos Clínicos (Fase 4)
+  const [arquivosPac, setArquivosPac] = useState<ArquivoClinico[]>([]);
+  const [pastasArquivos, setPastasArquivos] = useState<string[]>([
+    'Avaliação Clínica',
+    'Radiografias (RX)',
+    'Tomografia',
+    'Documentação Orto',
+    'Exames',
+    'Contratos',
+    'Documentos',
+  ]);
+  const [pastaAtiva, setPastaAtiva] = useState('Radiografias (RX)');
+  const [arqObs, setArqObs] = useState('');
+  const [lightboxArq, setLightboxArq] = useState<ArquivoClinico | null>(null);
+  const [lightboxRot, setLightboxRot] = useState(0);
+
+  // Financeiro, Repasses & IR (Fase 5)
+  const [recebimentosPac, setRecebimentosPac] = useState<RecebimentoItem[]>([]);
+  const [recValor, setRecValor] = useState('');
+  const [recForma, setRecForma] = useState('PIX');
+  const [recDesc, setRecDesc] = useState('Atendimento odontológico');
+  const [recComissao, setRecComissao] = useState('40');
+  const [recProfId, setRecProfId] = useState('dr_rafael');
+  const [recIr, setRecIr] = useState(true);
+  const [finTab, setFinTab] = useState<'fechamento' | 'ir'>('fechamento');
+  const [fechamento, setFechamento] = useState<FechamentoFin | null>(null);
+  const [relatorioIR, setRelatorioIR] = useState<RelatorioIR | null>(null);
+  const [despDesc, setDespDesc] = useState('');
+  const [despValor, setDespValor] = useState('');
 
   // Agenda Google + WhatsApp
   const [agendamentos, setAgendamentos] = useState<Agendamento[]>([]);
@@ -332,6 +423,12 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
         setAgendamentos(d.agendamentos || []);
         setProfissionais(d.profissionais || []);
       }
+      const [finR, irR] = await Promise.all([
+        fetch('/api/clinica?action=fechamento_financeiro', { cache: 'no-store' }),
+        fetch('/api/clinica?action=relatorio_ir', { cache: 'no-store' }),
+      ]);
+      if (finR.ok) setFechamento(await finR.json());
+      if (irR.ok) setRelatorioIR(await irR.json());
     } catch {}
   }, [buscaTermo, buscaCriterio, agFiltroProf]);
 
@@ -347,6 +444,9 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
           setProntuario(data.prontuario || []);
           setOrcamentos(data.orcamentos || []);
           setOdontograma(data.odontograma || {});
+          setArquivosPac(data.arquivos || []);
+          if (Array.isArray(data.pastas_arquivos)) setPastasArquivos(data.pastas_arquivos);
+          setRecebimentosPac(data.recebimentos || []);
           setAnamnese(
             data.paciente.anamnese || {
               queixa_principal: '',
@@ -722,6 +822,166 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
     }
   };
 
+  const handleUploadArquivo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selectedPac) return;
+    if (file.size > 15 * 1024 * 1024) {
+      flash('Arquivo excede 15 MB.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => {
+          const s = String(r.result || '');
+          resolve(s.includes(',') ? s.split(',')[1] : s);
+        };
+        r.onerror = reject;
+        r.readAsDataURL(file);
+      });
+      const res = await fetch('/api/clinica', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'salvar_arquivo',
+          cpf: selectedPac.cpf,
+          pasta: pastaAtiva,
+          nome_arquivo: file.name,
+          base64,
+          mimetype: file.type || 'application/octet-stream',
+          observacao: arqObs,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        setArqObs('');
+        flash(`Arquivo "${file.name}" salvo em ${pastaAtiva}!`);
+        await abrirPaciente(selectedPac.cpf);
+      } else {
+        flash(data.erro || 'Erro ao enviar arquivo.');
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleExcluirArquivo = async (arqId: string) => {
+    if (!selectedPac) return;
+    const res = await fetch('/api/clinica', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'excluir_arquivo', cpf: selectedPac.cpf, arquivo_id: arqId }),
+    });
+    if (res.ok) {
+      flash('Arquivo removido.');
+      await abrirPaciente(selectedPac.cpf);
+    }
+  };
+
+  const handleRegistrarRecebimento = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPac || !recValor) return;
+    setSaving(true);
+    try {
+      const res = await fetch('/api/clinica', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'registrar_recebimento',
+          cpf: selectedPac.cpf,
+          valor: Number(recValor),
+          forma_pagamento: recForma,
+          profissional_id: recProfId,
+          descricao: recDesc,
+          comissao_pct: Number(recComissao || 40),
+          emitir_recibo_ir: recIr,
+          status: 'PAGO',
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        setRecValor('');
+        flash(`Recebimento #${data.recebimento.numero} (${formatBRL(data.recebimento.valor)}) registrado!`);
+        await abrirPaciente(selectedPac.cpf);
+        await carregarDadosGlobais();
+      } else {
+        flash(data.erro || 'Erro ao registrar recebimento.');
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleQuitarRepasses = async () => {
+    setSaving(true);
+    try {
+      const res = await fetch('/api/clinica', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'quitar_repasses' }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        flash(`Repasses quitados: ${data.quitados} lançamento(s) (${formatBRL(data.total_quitado)})!`);
+        await carregarDadosGlobais();
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRegistrarDespesaDentista = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!despDesc.trim() || !despValor) return;
+    setSaving(true);
+    try {
+      const res = await fetch('/api/clinica', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'registrar_despesa_dentista',
+          profissional_id: 'dr_rafael',
+          descricao: despDesc,
+          valor: Number(despValor),
+        }),
+      });
+      if (res.ok) {
+        setDespDesc('');
+        setDespValor('');
+        flash('Despesa de dentista lançada no fechamento.');
+        await carregarDadosGlobais();
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleExportarIRCsv = () => {
+    if (!relatorioIR) return;
+    const rows = [
+      ['Recibo', 'Data', 'Paciente', 'CPF', 'Descricao', 'FormaPagamento', 'Valor'],
+      ...relatorioIR.recibos_ir.map((r) => [
+        r.numero_recibo,
+        r.data_br,
+        r.paciente_nome,
+        r.cpf_paciente,
+        r.descricao,
+        r.forma_pagamento,
+        String(r.valor),
+      ]),
+    ];
+    const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `clinica_ir_${relatorioIR.ano}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   if (!isOpen) return null;
 
   const subtotalOrc = orcItens.reduce((acc, i) => acc + i.valor, 0);
@@ -749,7 +1009,7 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
             <div className="flex items-center gap-2 text-xs font-bold tracking-wider uppercase text-cyan-300">
               Clínica Odontológica • Jarvis Pro
               <span className="rounded-full bg-cyan-500/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-200">
-                Fases 1, 2 &amp; 3
+                Completo (5 Fases)
               </span>
             </div>
             <p className="text-[11px] text-zinc-400">
@@ -759,6 +1019,19 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
         </div>
 
         <div className="flex items-center gap-1.5" data-no-drag="true">
+          <button
+            type="button"
+            onClick={() => setRightMode(rightMode === 'financeiro' ? 'ficha' : 'financeiro')}
+            className={cn(
+              'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer',
+              rightMode === 'financeiro'
+                ? 'border-amber-400/70 bg-amber-500/25 text-amber-200'
+                : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-amber-500/40'
+            )}
+          >
+            <Wallet className="size-3.5" />
+            Financeiro &amp; IR
+          </button>
           <button
             type="button"
             onClick={() => setRightMode(rightMode === 'agenda' ? 'ficha' : 'agenda')}
@@ -892,7 +1165,156 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
 
             {/* Coluna Direita */}
             <div className="flex min-h-0 flex-col rounded-xl border border-zinc-800/90 bg-zinc-900/55">
-              {rightMode === 'agenda' ? (
+              {rightMode === 'financeiro' ? (
+                <div className="flex min-h-0 flex-1 flex-col space-y-3 overflow-y-auto p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-2">
+                    <h3 className="flex items-center gap-2 text-sm font-bold text-amber-300">
+                      <Wallet className="size-4" />
+                      Financeiro, Repasses &amp; Imposto de Renda
+                    </h3>
+                    <div className="flex gap-1 rounded-lg bg-zinc-950 p-1">
+                      <button
+                        type="button"
+                        onClick={() => setFinTab('fechamento')}
+                        className={cn(
+                          'rounded-md px-2.5 py-1 text-xs font-semibold cursor-pointer',
+                          finTab === 'fechamento' ? 'bg-amber-500/25 text-amber-200' : 'text-zinc-400'
+                        )}
+                      >
+                        Fechamento &amp; Repasses
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFinTab('ir')}
+                        className={cn(
+                          'rounded-md px-2.5 py-1 text-xs font-semibold cursor-pointer',
+                          finTab === 'ir' ? 'bg-emerald-500/25 text-emerald-200' : 'text-zinc-400'
+                        )}
+                      >
+                        Imposto de Renda ({relatorioIR?.ano || ''})
+                      </button>
+                    </div>
+                  </div>
+
+                  {finTab === 'fechamento' && fechamento && (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-2.5">
+                          <div className="text-[10px] text-emerald-300">Recebido no mês</div>
+                          <div className="text-sm font-bold text-emerald-200">{formatBRL(fechamento.total_recebido)}</div>
+                        </div>
+                        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5">
+                          <div className="text-[10px] text-amber-300">Repasse Líquido a Pagar</div>
+                          <div className="text-sm font-bold text-amber-200">{formatBRL(fechamento.repasse_liquido_a_pagar)}</div>
+                        </div>
+                        <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-2.5">
+                          <div className="text-[10px] text-cyan-300">Repasses Já Pagos</div>
+                          <div className="text-sm font-bold text-cyan-200">{formatBRL(fechamento.repasse_pago)}</div>
+                        </div>
+                        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-2.5">
+                          <div className="text-[10px] text-rose-300">Despesas Dentistas</div>
+                          <div className="text-sm font-bold text-rose-200">{formatBRL(fechamento.despesas_dentistas)}</div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-2.5">
+                        <form onSubmit={handleRegistrarDespesaDentista} className="flex flex-wrap items-center gap-2">
+                          <input
+                            value={despDesc}
+                            onChange={(e) => setDespDesc(e.target.value)}
+                            placeholder="Despesa/Lab. dentista"
+                            className="w-40 rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-xs text-zinc-100"
+                          />
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={despValor}
+                            onChange={(e) => setDespValor(e.target.value)}
+                            placeholder="Valor R$"
+                            className="w-24 rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-xs text-zinc-100"
+                          />
+                          <button
+                            type="submit"
+                            className="rounded border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-xs font-semibold text-rose-200 cursor-pointer"
+                          >
+                            + Despesa
+                          </button>
+                        </form>
+                        <button
+                          type="button"
+                          onClick={handleQuitarRepasses}
+                          disabled={saving || fechamento.repasse_bruto_a_pagar <= 0}
+                          className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-zinc-950 hover:bg-amber-400 disabled:opacity-40 cursor-pointer"
+                        >
+                          Quitar Repasses do Mês
+                        </button>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        {fechamento.recebimentos.map((r) => (
+                          <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 py-2 text-xs">
+                            <div>
+                              <b>{r.paciente_nome}</b> • {r.descricao} ({r.forma_pagamento})
+                              <div className="text-[10px] text-zinc-500">{r.data_br} • {r.profissional_nome} ({r.comissao_pct}%)</div>
+                            </div>
+                            <div className="text-right font-mono">
+                              <div className="font-bold text-emerald-300">{formatBRL(r.valor)}</div>
+                              <div className="text-[10px] text-amber-300">
+                                Repasse: {formatBRL(r.valor_repasse)} ({r.repasse_pago ? 'PAGO' : 'A PAGAR'})
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {finTab === 'ir' && relatorioIR && (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-3 gap-2">
+                        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-2.5">
+                          <div className="text-[10px] text-emerald-300">Receita Bruta ({relatorioIR.ano})</div>
+                          <div className="text-sm font-bold text-emerald-200">{formatBRL(relatorioIR.total_receita_anual)}</div>
+                        </div>
+                        <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-2.5">
+                          <div className="text-[10px] text-cyan-300">Repasses Pagos</div>
+                          <div className="text-sm font-bold text-cyan-200">{formatBRL(relatorioIR.total_repasses_pagos)}</div>
+                        </div>
+                        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5">
+                          <div className="text-[10px] text-amber-300">Base Líquida IR</div>
+                          <div className="text-sm font-bold text-amber-200">{formatBRL(relatorioIR.base_liquida_anual)}</div>
+                        </div>
+                      </div>
+
+                      <div className="flex justify-between items-center">
+                        <span className="text-xs font-semibold text-zinc-300">
+                          Recibos emitidos com CPF do paciente ({relatorioIR.recibos_ir.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleExportarIRCsv}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
+                        >
+                          <Download className="size-3.5" />
+                          Exportar CSV (Contador)
+                        </button>
+                      </div>
+
+                      <div className="space-y-1">
+                        {relatorioIR.recibos_ir.map((rec) => (
+                          <div key={rec.numero_recibo} className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 py-1.5 text-xs">
+                            <div>
+                              <b className="font-mono text-emerald-300">{rec.numero_recibo}</b> • {rec.paciente_nome} ({rec.cpf_paciente})
+                              <div className="text-[10px] text-zinc-500">{rec.data_br} • {rec.descricao}</div>
+                            </div>
+                            <span className="font-mono font-bold text-zinc-100">{formatBRL(rec.valor)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : rightMode === 'agenda' ? (
                 <div className="flex min-h-0 flex-1 flex-col space-y-2.5 overflow-y-auto p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-2">
                     <h3 className="flex items-center gap-2 text-sm font-bold text-teal-300">
@@ -1307,6 +1729,8 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
                           ['prontuario', 'Prontuário (Folha Contínua)', ClipboardList],
                           ['odontograma', 'Odontograma FDI', Layers],
                           ['orcamentos', `Orçamentos (${orcamentos.length})`, BadgeDollarSign],
+                          ['arquivos', `Arquivos RX/Fotos (${arquivosPac.length})`, ImageIcon],
+                          ['financeiro', `Pagamentos (${recebimentosPac.length})`, Wallet],
                           ['anamnese', 'Anamnese', FileText],
                           ['dados', 'Dados', UserCheck],
                         ] as const
@@ -1791,6 +2215,165 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
                     </div>
                   )}
 
+                  {/* ABA: ARQUIVOS (FOTOS, RX, TOMOGRAFIAS) */}
+                  {fichaTab === 'arquivos' && (
+                    <div className="flex min-h-0 flex-1 flex-col space-y-2.5 overflow-y-auto p-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {pastasArquivos.map((pasta) => (
+                          <button
+                            key={pasta}
+                            type="button"
+                            onClick={() => setPastaAtiva(pasta)}
+                            className={cn(
+                              'rounded-lg px-2 py-1 text-[11px] font-semibold cursor-pointer',
+                              pastaAtiva === pasta
+                                ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/50'
+                                : 'bg-zinc-950/70 text-zinc-400 border border-zinc-800 hover:text-zinc-200'
+                            )}
+                          >
+                            {pasta}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-2.5">
+                        <input
+                          value={arqObs}
+                          onChange={(e) => setArqObs(e.target.value)}
+                          placeholder={`Observação para ${pastaAtiva}...`}
+                          className="flex-1 min-w-[160px] rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100"
+                        />
+                        <label className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-bold text-zinc-950 hover:bg-cyan-400 cursor-pointer">
+                          <Upload className="size-3.5" />
+                          Upload Arquivo
+                          <input type="file" className="hidden" onChange={handleUploadArquivo} />
+                        </label>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {arquivosPac
+                          .filter((a) => a.pasta === pastaAtiva)
+                          .map((arq) => {
+                            const url = `/api/clinica/arquivo?cpf=${encodeURIComponent(arq.cpf)}&pasta=${encodeURIComponent(arq.pasta_slug)}&disco=${encodeURIComponent(arq.nome_disco)}&mime=${encodeURIComponent(arq.mimetype)}`;
+                            const isImg = arq.mimetype.startsWith('image/');
+                            return (
+                              <div key={arq.id} className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950/75 p-2.5 text-xs">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isImg) {
+                                      setLightboxRot(0);
+                                      setLightboxArq(arq);
+                                    } else {
+                                      window.open(url, '_blank');
+                                    }
+                                  }}
+                                  className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
+                                >
+                                  {isImg ? (
+                                    <img src={url} alt={arq.nome} className="size-11 rounded object-cover border border-zinc-700" />
+                                  ) : (
+                                    <FileText className="size-9 shrink-0 text-cyan-300" />
+                                  )}
+                                  <div className="min-w-0">
+                                    <div className="truncate font-semibold text-zinc-100">{arq.nome}</div>
+                                    <div className="text-[10px] text-zinc-500">{arq.tamanho_kb} KB • {arq.data_hora_br}</div>
+                                  </div>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleExcluirArquivo(arq.id)}
+                                  className="text-rose-400 hover:text-rose-300 cursor-pointer"
+                                >
+                                  <Trash2 className="size-3.5" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* ABA: FINANCEIRO DO PACIENTE */}
+                  {fichaTab === 'financeiro' && (
+                    <div className="flex min-h-0 flex-1 flex-col space-y-3 overflow-y-auto p-3">
+                      <form onSubmit={handleRegistrarRecebimento} className="grid grid-cols-1 gap-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3 sm:grid-cols-6">
+                        <input
+                          type="number"
+                          step="0.01"
+                          required
+                          value={recValor}
+                          onChange={(e) => setRecValor(e.target.value)}
+                          placeholder="Valor R$"
+                          className="rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
+                        />
+                        <select
+                          value={recForma}
+                          onChange={(e) => setRecForma(e.target.value)}
+                          className="rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
+                        >
+                          <option value="PIX">PIX</option>
+                          <option value="CARTAO_CREDITO">Cartão Crédito</option>
+                          <option value="CARTAO_DEBITO">Cartão Débito</option>
+                          <option value="DINHEIRO">Dinheiro</option>
+                        </select>
+                        <select
+                          value={recProfId}
+                          onChange={(e) => setRecProfId(e.target.value)}
+                          className="rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
+                        >
+                          {profissionais.map((pr) => (
+                            <option key={pr.id} value={pr.id}>{pr.nome}</option>
+                          ))}
+                        </select>
+                        <input
+                          value={recDesc}
+                          onChange={(e) => setRecDesc(e.target.value)}
+                          placeholder="Descrição"
+                          className="sm:col-span-2 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
+                        />
+                        <input
+                          type="number"
+                          value={recComissao}
+                          onChange={(e) => setRecComissao(e.target.value)}
+                          placeholder="% Rep."
+                          title="Percentual de repasse ao dentista"
+                          className="rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
+                        />
+                        <label className="sm:col-span-4 flex items-center gap-1.5 text-[11px] text-zinc-300">
+                          <input type="checkbox" checked={recIr} onChange={(e) => setRecIr(e.target.checked)} />
+                          Emitir recibo para Imposto de Renda (com CPF do paciente)
+                        </label>
+                        <button
+                          type="submit"
+                          disabled={saving}
+                          className="sm:col-span-2 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+                        >
+                          + Registrar Recebimento
+                        </button>
+                      </form>
+
+                      <div className="space-y-1.5">
+                        {recebimentosPac.length === 0 ? (
+                          <p className="py-6 text-center text-xs text-zinc-500">Nenhum pagamento registrado para este paciente.</p>
+                        ) : (
+                          recebimentosPac.map((r) => (
+                            <div key={r.id} className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950/75 px-3 py-2 text-xs">
+                              <div>
+                                <span className="font-bold text-zinc-100">#{r.numero} • {r.descricao}</span>
+                                <div className="text-[10px] text-zinc-500">{r.data_br} • {r.forma_pagamento} • {r.profissional_nome}</div>
+                              </div>
+                              <div className="text-right font-mono">
+                                <div className="font-bold text-emerald-300">{formatBRL(r.valor)}</div>
+                                <div className="text-[10px] text-zinc-400">{r.status}</div>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   {/* ABA: DADOS */}
                   {fichaTab === 'dados' && (
                     <div className="flex-1 space-y-2 overflow-y-auto p-4 text-xs text-zinc-300">
@@ -1813,6 +2396,40 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
               {feedback}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Lightbox para RX / Fotos / Tomografias */}
+      {lightboxArq && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4" data-no-drag="true">
+          <div className="relative max-h-[90vh] max-w-[90vw] rounded-2xl border border-zinc-700 bg-zinc-950 p-3">
+            <div className="mb-2 flex items-center justify-between gap-4 text-xs">
+              <span className="font-semibold text-zinc-200">{lightboxArq.nome} ({lightboxArq.pasta})</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setLightboxRot((r) => (r + 90) % 360)}
+                  className="inline-flex items-center gap-1 rounded border border-zinc-700 px-2 py-1 text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+                >
+                  <RotateCw className="size-3.5" />
+                  Girar 90°
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxArq(null)}
+                  className="rounded border border-zinc-700 px-2 py-1 text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+                >
+                  Fechar
+                </button>
+              </div>
+            </div>
+            <img
+              src={`/api/clinica/arquivo?cpf=${encodeURIComponent(lightboxArq.cpf)}&pasta=${encodeURIComponent(lightboxArq.pasta_slug)}&disco=${encodeURIComponent(lightboxArq.nome_disco)}&mime=${encodeURIComponent(lightboxArq.mimetype)}`}
+              alt={lightboxArq.nome}
+              style={{ transform: `rotate(${lightboxRot}deg)` }}
+              className="max-h-[75vh] max-w-[82vw] rounded-lg object-contain transition-transform"
+            />
+          </div>
         </div>
       )}
     </div>
