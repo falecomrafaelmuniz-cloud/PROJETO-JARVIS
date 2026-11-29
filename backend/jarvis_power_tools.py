@@ -513,6 +513,106 @@ def enviar_whatsapp_automatico(
     if not dest or not msg:
         return "Aviso: informe o destinatário e a mensagem para enviar no WhatsApp."
 
+    wa_win_helpers = """
+$ErrorActionPreference = 'SilentlyContinue'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type @"
+using System;
+using System.Text;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+public class WaWin {
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr OpenDesktopW(string lpszDesktop, uint dwFlags, bool fInherit, uint dwDesiredAccess);
+    [DllImport("user32.dll")] public static extern bool SetThreadDesktop(IntPtr hDesktop);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+    [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+    [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+}
+"@
+$hDesk = [WaWin]::OpenDesktopW("Default", 0, $false, 0x01FF)
+if ($hDesk -ne [IntPtr]::Zero) { [void][WaWin]::SetThreadDesktop($hDesk) }
+
+function Find-WhatsAppWindow {
+    $script:desktopHwnd = [IntPtr]::Zero
+    $script:browserHwnd = [IntPtr]::Zero
+    $cb = [WaWin+EnumWindowsProc]{
+        param($h, $l)
+        if ([WaWin]::IsWindowVisible($h)) {
+            $len = [WaWin]::GetWindowTextLength($h)
+            if ($len -gt 0) {
+                $sb = New-Object System.Text.StringBuilder($len + 1)
+                [void][WaWin]::GetWindowText($h, $sb, $sb.Capacity)
+                $t = $sb.ToString().ToLowerInvariant()
+                if ($t -like '*whatsapp*') {
+                    $p = [uint32]0
+                    [void][WaWin]::GetWindowThreadProcessId($h, [ref]$p)
+                    $pn = (Get-Process -Id $p -ErrorAction SilentlyContinue).ProcessName
+                    if ($pn -match 'chrome|msedge|brave|firefox') {
+                        if ($script:browserHwnd -eq [IntPtr]::Zero) { $script:browserHwnd = $h }
+                    } elseif ($pn -match 'WhatsApp|ApplicationFrameHost') {
+                        if ($script:desktopHwnd -eq [IntPtr]::Zero) { $script:desktopHwnd = $h }
+                    }
+                }
+            }
+        }
+        return $true
+    }
+    [void][WaWin]::EnumWindows($cb, [IntPtr]::Zero)
+    if ($script:desktopHwnd -ne [IntPtr]::Zero) {
+        $script:isBrowser = $false
+        return $script:desktopHwnd
+    }
+    if ($script:browserHwnd -ne [IntPtr]::Zero) {
+        $script:isBrowser = $true
+        return $script:browserHwnd
+    }
+    return [IntPtr]::Zero
+}
+
+function Focus-WhatsAppWindow($hwnd) {
+    for ($i = 0; $i -lt 4; $i++) {
+        if ([WaWin]::IsIconic($hwnd)) {
+            [void][WaWin]::ShowWindow($hwnd, 9)
+        } else {
+            [void][WaWin]::ShowWindow($hwnd, 5)
+        }
+        $fg = [WaWin]::GetForegroundWindow()
+        $fgTid = [uint32]0
+        if ($fg -ne [IntPtr]::Zero) {
+            $tmpPid = [uint32]0
+            $fgTid = [WaWin]::GetWindowThreadProcessId($fg, [ref]$tmpPid)
+        }
+        $curTid = [WaWin]::GetCurrentThreadId()
+        if ($fgTid -ne 0 -and $fgTid -ne $curTid) {
+            [void][WaWin]::AttachThreadInput($curTid, $fgTid, $true)
+        }
+        [WaWin]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+        [WaWin]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+        [void][WaWin]::BringWindowToTop($hwnd)
+        [void][WaWin]::SetForegroundWindow($hwnd)
+        if ($fgTid -ne 0 -and $fgTid -ne $curTid) {
+            [void][WaWin]::AttachThreadInput($curTid, $fgTid, $false)
+        }
+        Start-Sleep -Milliseconds 250
+        if ([WaWin]::GetForegroundWindow() -eq $hwnd) {
+            return $true
+        }
+    }
+    return ([WaWin]::GetForegroundWindow() -eq $hwnd)
+}
+"""
+
     digitos = re.sub(r"\D+", "", dest)
     if len(digitos) < 8:
         digitos = _buscar_telefone_na_memoria_local(dest)
@@ -522,109 +622,88 @@ def enviar_whatsapp_automatico(
             digitos = "55" + digitos
         wa_desktop_url = f"whatsapp://send?phone={digitos}&text={urllib.parse.quote(msg)}"
         wa_web_url = f"https://web.whatsapp.com/send?phone={digitos}&text={urllib.parse.quote(msg)}"
-        ps_num = f"""
+        ps_num = wa_win_helpers + f"""
 $hasDesktop = (Get-Process -Name 'WhatsApp*' -ErrorAction SilentlyContinue) -or (Get-AppxPackage '*WhatsApp*' -ErrorAction SilentlyContinue)
 if ($hasDesktop) {{
     Start-Process '{wa_desktop_url}'
-    Start-Sleep -Milliseconds 2200
 }} else {{
     Start-Process '{wa_web_url}'
-    Start-Sleep -Milliseconds 4800
 }}
-Add-Type -AssemblyName System.Windows.Forms
-if ({'1' if enviar_agora else '0'} -eq 1) {{
-    [System.Windows.Forms.SendKeys]::SendWait('{{ENTER}}')
-}}
-"""
-        try:
-            subprocess.run(
-                ["powershell", "-NoProfile", "-STA", "-Command", ps_num],
-                capture_output=True,
-                timeout=12.0,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            return f"WhatsApp enviado automaticamente para {dest} ({digitos}): '{msg}'."
-        except Exception as erro:
-            return f"Erro ao enviar WhatsApp para número '{dest}': {erro}"
-
-    # Fluxo por NOME do contato (ex: "Paulo") usando WhatsApp Desktop ou WhatsApp Web
-    dest_b64 = dest.encode("utf-8")
-    msg_b64 = msg.encode("utf-8")
-    import base64
-    dest_b64_s = base64.b64encode(dest_b64).decode("ascii")
-    msg_b64_s = base64.b64encode(msg_b64).decode("ascii")
-    enter_flag = "1" if enviar_agora else "0"
-
-    ps_nome = f"""
-$ErrorActionPreference = 'SilentlyContinue'
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type @"
-using System;
-using System.Text;
-using System.Runtime.InteropServices;
-public class WaWin {{
-    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr OpenDesktopW(string lpszDesktop, uint dwFlags, bool fInherit, uint dwDesiredAccess);
-    [DllImport("user32.dll")] public static extern bool SetThreadDesktop(IntPtr hDesktop);
-    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
-    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
-    [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
-    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-    [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
-    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
-}}
-"@
-$hDesk = [WaWin]::OpenDesktopW("Default", 0, $false, 0x01FF)
-if ($hDesk -ne [IntPtr]::Zero) {{ [void][WaWin]::SetThreadDesktop($hDesk) }}
-
-function Find-WhatsAppWindow {{
-    $script:foundHwnd = [IntPtr]::Zero
-    $script:isBrowser = $false
-    $cb = [WaWin+EnumWindowsProc]{{
-        param($h, $l)
-        if ([WaWin]::IsWindowVisible($h)) {{
-            $len = [WaWin]::GetWindowTextLength($h)
-            if ($len -gt 0) {{
-                $sb = New-Object System.Text.StringBuilder($len + 1)
-                [void][WaWin]::GetWindowText($h, $sb, $sb.Capacity)
-                $t = $sb.ToString().ToLowerInvariant()
-                if ($t -like '*whatsapp*') {{
-                    $p = [uint32]0
-                    [void][WaWin]::GetWindowThreadProcessId($h, [ref]$p)
-                    $pn = (Get-Process -Id $p -ErrorAction SilentlyContinue).ProcessName
-                    $script:foundHwnd = $h
-                    $script:isBrowser = ($pn -match 'chrome|msedge|brave|firefox')
-                    return $false
-                }}
-            }}
-        }}
-        return $true
-    }}
-    [void][WaWin]::EnumWindows($cb, [IntPtr]::Zero)
-    return $script:foundHwnd
-}}
-
-$hwnd = Find-WhatsAppWindow
-if ($hwnd -eq [IntPtr]::Zero) {{
-    $hasDesktop = (Get-Process -Name 'WhatsApp*' -ErrorAction SilentlyContinue) -or (Get-AppxPackage '*WhatsApp*' -ErrorAction SilentlyContinue)
-    if ($hasDesktop) {{
-        Start-Process 'whatsapp:'
-        Start-Sleep -Milliseconds 2500
-    }} else {{
-        Start-Process 'https://web.whatsapp.com'
-        Start-Sleep -Milliseconds 4800
-    }}
+$hwnd = [IntPtr]::Zero
+for ($w = 0; $w -lt 30; $w++) {{
+    Start-Sleep -Milliseconds 300
     $hwnd = Find-WhatsAppWindow
+    if ($hwnd -ne [IntPtr]::Zero) {{ break }}
 }}
 if ($hwnd -eq [IntPtr]::Zero) {{
     Write-Output 'NO_WHATSAPP_WINDOW'
     exit 0
 }}
+Start-Sleep -Milliseconds 1400
+if (-not (Focus-WhatsAppWindow $hwnd)) {{
+    Write-Output 'FOCUS_FAILED'
+    exit 0
+}}
+Start-Sleep -Milliseconds 300
+if ({'1' if enviar_agora else '0'} -eq 1) {{
+    [System.Windows.Forms.SendKeys]::SendWait('{{ENTER}}')
+}}
+Write-Output 'SENT_OK'
+"""
+        try:
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-STA", "-Command", ps_num],
+                capture_output=True,
+                text=True,
+                timeout=22.0,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            out = (proc.stdout or "").strip()
+            if "NO_WHATSAPP_WINDOW" in out:
+                return "Abri o WhatsApp, mas a janela não apareceu a tempo; verifique se o login está ativo e tente novamente."
+            if "FOCUS_FAILED" in out:
+                return f"Abri a conversa de {dest} ({digitos}) no WhatsApp, mas não consegui focar a janela para apertar Enter."
+            if "SENT_OK" in out:
+                return f"WhatsApp enviado automaticamente para {dest} ({digitos}): '{msg}'."
+            return f"Tentei enviar no WhatsApp para {dest} ({digitos}), mas não houve confirmação ({out})."
+        except Exception as erro:
+            return f"Erro ao enviar WhatsApp para número '{dest}': {erro}"
 
-[void][WaWin]::ShowWindow($hwnd, 9)
-[void][WaWin]::SwitchToThisWindow($hwnd, $true)
-Start-Sleep -Milliseconds 400
+    # Fluxo por NOME do contato (ex: "Paulo") usando WhatsApp Desktop ou WhatsApp Web
+    import base64
+    dest_b64_s = base64.b64encode(dest.encode("utf-8")).decode("ascii")
+    msg_b64_s = base64.b64encode(msg.encode("utf-8")).decode("ascii")
+    enter_flag = "1" if enviar_agora else "0"
+
+    ps_nome = wa_win_helpers + f"""
+$hwnd = Find-WhatsAppWindow
+$justLaunched = $false
+if ($hwnd -eq [IntPtr]::Zero) {{
+    $justLaunched = $true
+    $hasDesktop = (Get-Process -Name 'WhatsApp*' -ErrorAction SilentlyContinue) -or (Get-AppxPackage '*WhatsApp*' -ErrorAction SilentlyContinue)
+    if ($hasDesktop) {{
+        Start-Process 'whatsapp:'
+    }} else {{
+        Start-Process 'https://web.whatsapp.com'
+    }}
+    for ($w = 0; $w -lt 34; $w++) {{
+        Start-Sleep -Milliseconds 300
+        $hwnd = Find-WhatsAppWindow
+        if ($hwnd -ne [IntPtr]::Zero) {{ break }}
+    }}
+}}
+if ($hwnd -eq [IntPtr]::Zero) {{
+    Write-Output 'NO_WHATSAPP_WINDOW'
+    exit 0
+}}
+if ($justLaunched) {{
+    Start-Sleep -Milliseconds 2000
+}}
+if (-not (Focus-WhatsAppWindow $hwnd)) {{
+    Write-Output 'FOCUS_FAILED'
+    exit 0
+}}
+Start-Sleep -Milliseconds 300
 
 $destText = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{dest_b64_s}'))
 $msgText = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{msg_b64_s}'))
@@ -635,18 +714,22 @@ if ($script:isBrowser) {{
 }} else {{
     [System.Windows.Forms.SendKeys]::SendWait('^f')
 }}
-Start-Sleep -Milliseconds 300
+Start-Sleep -Milliseconds 350
 [System.Windows.Forms.SendKeys]::SendWait('^a{{BACKSPACE}}')
-Start-Sleep -Milliseconds 120
+Start-Sleep -Milliseconds 150
 [System.Windows.Forms.Clipboard]::SetText($destText)
 [System.Windows.Forms.SendKeys]::SendWait('^v')
-Start-Sleep -Milliseconds 1100
+Start-Sleep -Milliseconds 1300
+if (-not $script:isBrowser) {{
+    [System.Windows.Forms.SendKeys]::SendWait('{{DOWN}}')
+    Start-Sleep -Milliseconds 180
+}}
 [System.Windows.Forms.SendKeys]::SendWait('{{ENTER}}')
-Start-Sleep -Milliseconds 650
+Start-Sleep -Milliseconds 700
 
 [System.Windows.Forms.Clipboard]::SetText($msgText)
 [System.Windows.Forms.SendKeys]::SendWait('^v')
-Start-Sleep -Milliseconds 220
+Start-Sleep -Milliseconds 250
 if ({enter_flag} -eq 1) {{
     [System.Windows.Forms.SendKeys]::SendWait('{{ENTER}}')
 }}
@@ -657,12 +740,14 @@ Write-Output 'SENT_OK'
             ["powershell", "-NoProfile", "-STA", "-Command", ps_nome],
             capture_output=True,
             text=True,
-            timeout=16.0,
+            timeout=25.0,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         out = (proc.stdout or "").strip()
         if "NO_WHATSAPP_WINDOW" in out:
-            return "Abri o WhatsApp Web; faça login pelo QR Code uma vez e tente novamente."
+            return "Abri o WhatsApp, mas a janela não ficou visível a tempo; verifique se está logado e tente novamente."
+        if "FOCUS_FAILED" in out:
+            return f"Encontrei o WhatsApp, mas o Windows bloqueou o foco da janela para digitar a mensagem para '{dest}'."
         if "SENT_OK" in out:
             acao_txt = "enviada" if enviar_agora else "digitada na conversa"
             return f"Mensagem no WhatsApp {acao_txt} para '{dest}': '{msg}'."
