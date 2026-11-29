@@ -73,6 +73,21 @@ export async function GET(req: NextRequest) {
         },
       });
     }
+    if (action === 'media') {
+      if (!res.ok) {
+        return NextResponse.json({ ok: false, error: 'MEDIA_NOT_AVAILABLE' }, { status: res.status });
+      }
+      const buf = await res.arrayBuffer();
+      const disp = res.headers.get('content-disposition');
+      return new NextResponse(buf, {
+        status: 200,
+        headers: {
+          'Content-Type': contentType || 'application/octet-stream',
+          'Cache-Control': 'public, max-age=3600',
+          ...(disp ? { 'Content-Disposition': disp } : {}),
+        },
+      });
+    }
     const data = await res.json();
     return NextResponse.json(data, { status: res.status });
   } catch (err) {

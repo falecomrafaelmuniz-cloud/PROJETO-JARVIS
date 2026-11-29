@@ -3,6 +3,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCheck,
+  Download,
+  Loader2,
   LogOut,
   MessageCircle,
   Paperclip,
@@ -53,6 +55,9 @@ interface WaMessage {
   senderName: string;
   text: string;
   timestamp: number;
+  mediaType?: 'image' | 'video';
+  thumbnail?: string;
+  hasMedia?: boolean;
 }
 
 interface WhatsAppPanelProps {
@@ -112,6 +117,88 @@ function WaAvatar({ jid, name, className }: { jid: string; name: string; classNa
         />
       )}
     </div>
+  );
+}
+
+function WaMediaPreview({ msg }: { msg: WaMessage }) {
+  const [fullUrl, setFullUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleLoadFull = async () => {
+    if (loading || fullUrl) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/whatsapp?action=media&id=${encodeURIComponent(msg.id)}`);
+      if (!res.ok) {
+        setError('Mídia indisponível no cache');
+        return;
+      }
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      setFullUrl(objectUrl);
+    } catch {
+      setError('Falha ao baixar');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (fullUrl) {
+    return (
+      <div className="relative mt-1 mb-1 overflow-hidden rounded-lg border border-zinc-700/60 bg-black/40">
+        {msg.mediaType === 'video' ? (
+          <video src={fullUrl} controls className="max-h-64 max-w-full rounded-lg" />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={fullUrl} alt="Imagem do WhatsApp" className="max-h-64 max-w-full rounded-lg object-contain" />
+        )}
+        <a
+          href={`/api/whatsapp?action=media&id=${encodeURIComponent(msg.id)}&download=1`}
+          download
+          title="Salvar arquivo"
+          className="absolute right-1.5 bottom-1.5 inline-flex items-center gap-1 rounded-md bg-black/70 px-2 py-1 text-[10px] text-zinc-100 hover:bg-black/90"
+        >
+          <Download className="size-3" />
+          Salvar
+        </a>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={handleLoadFull}
+      disabled={loading}
+      title="Clique para baixar a mídia"
+      className="group relative mt-1 mb-1 flex h-36 w-52 items-center justify-center overflow-hidden rounded-lg border border-zinc-700/70 bg-zinc-900/90 cursor-pointer"
+    >
+      {msg.thumbnail && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={msg.thumbnail}
+          alt="Prévia"
+          className="absolute inset-0 h-full w-full scale-105 object-cover blur-[6px] brightness-75 transition group-hover:brightness-90"
+        />
+      )}
+      <span className="relative z-10 inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/65 px-3 py-1.5 text-[11px] font-medium text-zinc-100 shadow-lg backdrop-blur-sm">
+        {loading ? (
+          <>
+            <Loader2 className="size-3.5 animate-spin" />
+            Baixando...
+          </>
+        ) : error ? (
+          <span>{error}</span>
+        ) : (
+          <>
+            <Download className="size-3.5 text-emerald-400" />
+            {msg.mediaType === 'video' ? 'Baixar vídeo' : 'Baixar foto'}
+          </>
+        )}
+      </span>
+    </button>
   );
 }
 
@@ -687,7 +774,10 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
                                 {m.senderName}
                               </span>
                             )}
-                            <span className="whitespace-pre-wrap break-words">{m.text}</span>
+                            {(m.hasMedia || m.thumbnail) && <WaMediaPreview msg={m} />}
+                            {(!m.hasMedia || (m.text !== '[Imagem]' && m.text !== '[Vídeo]')) && (
+                              <span className="whitespace-pre-wrap break-words">{m.text}</span>
+                            )}
                             <span className="mt-1 self-end text-[9px] text-zinc-400">
                               {formatTime(m.timestamp)}
                             </span>

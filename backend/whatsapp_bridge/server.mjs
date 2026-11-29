@@ -9,6 +9,7 @@ import makeWASocket, {
   fetchLatestBaileysVersion,
   useMultiFileAuthState,
   jidNormalizedUser,
+  downloadMediaMessage,
 } from '@whiskeysockets/baileys';
 
 const PORT = Number(process.env.JARVIS_WA_PORT || 3011);
@@ -29,8 +30,10 @@ const state = {
   contacts: new Map(), // jid -> { id, name, notify, lid }
   lidToJid: new Map(), // lid -> s.whatsapp.net jid
   chats: new Map(), // jid -> { id, name, subject, unreadCount, timestamp, lastMessage }
-  messages: [], // { id, jid, fromMe, senderName, text, timestamp }
+  messages: [], // { id, jid, fromMe, senderName, text, timestamp, mediaType?, thumbnail?, hasMedia? }
   avatars: new Map(), // jid -> { buf: Buffer | null, contentType: string, ts: number }
+  rawMediaMessages: new Map(), // msgId -> raw Baileys msg (on-demand download)
+  downloadedMedia: new Map(), // msgId -> { buf: Buffer, contentType: string }
   reconnecting: false,
 };
 const avatarInFlight = new Map();
@@ -84,6 +87,28 @@ function scheduleSaveCache() {
       fs.writeFileSync(CACHE_FILE, JSON.stringify(payload), 'utf8');
     } catch {}
   }, 800);
+}
+
+function extractMediaMeta(msg) {
+  const m = msg?.message;
+  if (!m) return null;
+  const img = m.imageMessage;
+  const vid = m.videoMessage;
+  const media = img || vid;
+  if (!media) return null;
+  let thumbnail = '';
+  if (media.jpegThumbnail) {
+    try {
+      const b64 = Buffer.from(media.jpegThumbnail).toString('base64');
+      if (b64) thumbnail = `data:image/jpeg;base64,${b64}`;
+    } catch {}
+  }
+  return {
+    mediaType: img ? 'image' : 'video',
+    mimetype: media.mimetype || (img ? 'image/jpeg' : 'video/mp4'),
+    thumbnail,
+    hasMedia: true,
+  };
 }
 
 function extractMessageText(msg) {
@@ -174,7 +199,16 @@ function recordMessages(msgs) {
 
     if (text) {
       const id = msg.key?.id || `${ts}-${Math.random()}`;
-      if (!state.messages.some((x) => x.id === id)) {
+      const mediaMeta = extractMediaMeta(msg);
+      if (mediaMeta) {
+        state.rawMediaMessages.set(id, msg);
+        if (state.rawMediaMessages.size > 300) {
+          const oldestKey = state.rawMediaMessages.keys().next().value;
+          if (oldestKey) state.rawMediaMessages.delete(oldestKey);
+        }
+      }
+      const existingMsg = state.messages.find((x) => x.id === id);
+      if (!existingMsg) {
         state.messages.push({
           id,
           jid: cleanJid,
@@ -182,11 +216,22 @@ function recordMessages(msgs) {
           senderName: msg.key?.fromMe ? state.selfName || 'Você' : senderName,
           text,
           timestamp: ts,
+          ...(mediaMeta
+            ? {
+                mediaType: mediaMeta.mediaType,
+                thumbnail: mediaMeta.thumbnail,
+                hasMedia: true,
+              }
+            : {}),
         });
         if (state.messages.length > 2500) {
           state.messages.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
           state.messages = state.messages.slice(-2000);
         }
+      } else if (mediaMeta && !existingMsg.hasMedia) {
+        existingMsg.mediaType = mediaMeta.mediaType;
+        existingMsg.thumbnail = mediaMeta.thumbnail;
+        existingMsg.hasMedia = true;
       }
     }
     changed = true;
@@ -540,6 +585,60 @@ const server = http.createServer(async (req, res) => {
     } catch (err) {
       return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
     }
+  }
+
+  if (req.method === 'GET' && url.pathname === '/media') {
+    const id = url.searchParams.get('id') || '';
+    const asDownload = url.searchParams.get('download') === '1';
+    if (!id) {
+      return sendJson(res, 400, { ok: false, error: 'MISSING_ID' });
+    }
+    let cached = state.downloadedMedia.get(id);
+    if (!cached) {
+      const rawMsg = state.rawMediaMessages.get(id);
+      if (!rawMsg || !state.connected || !state.sock) {
+        return sendJson(res, 404, { ok: false, error: 'MEDIA_NOT_AVAILABLE' });
+      }
+      try {
+        const buf = await downloadMediaMessage(
+          rawMsg,
+          'buffer',
+          {},
+          {
+            logger,
+            reuploadRequest: state.sock.updateMediaMessage,
+          }
+        );
+        const meta = extractMediaMeta(rawMsg);
+        cached = {
+          buf: Buffer.isBuffer(buf) ? buf : Buffer.from(buf),
+          contentType: meta?.mimetype || 'image/jpeg',
+        };
+        state.downloadedMedia.set(id, cached);
+        if (state.downloadedMedia.size > 50) {
+          const oldestKey = state.downloadedMedia.keys().next().value;
+          if (oldestKey) state.downloadedMedia.delete(oldestKey);
+        }
+      } catch (err) {
+        return sendJson(res, 502, { ok: false, error: err?.message || 'MEDIA_DOWNLOAD_FAILED' });
+      }
+    }
+    const ext = cached.contentType.includes('png')
+      ? 'png'
+      : cached.contentType.includes('webp')
+        ? 'webp'
+        : cached.contentType.includes('mp4')
+          ? 'mp4'
+          : 'jpg';
+    const headers = {
+      'Content-Type': cached.contentType,
+      'Cache-Control': 'public, max-age=3600',
+    };
+    if (asDownload) {
+      headers['Content-Disposition'] = `attachment; filename="whatsapp_${id}.${ext}"`;
+    }
+    res.writeHead(200, headers);
+    return res.end(cached.buf);
   }
 
   if (req.method === 'GET' && url.pathname === '/avatar') {
