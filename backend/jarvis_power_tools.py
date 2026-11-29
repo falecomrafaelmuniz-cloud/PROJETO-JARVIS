@@ -474,6 +474,178 @@ Get-Clipboard -Raw
 
 
 # ---------------------------------------------------------------------------
+# 7. WHATSAPP AUTOMÁTICO EM 1 COMANDO (POR NOME DO CONTATO OU NÚMERO)
+# ---------------------------------------------------------------------------
+def _buscar_telefone_na_memoria_local(nome_contato: str) -> str:
+    nome_norm = _normalizar_texto(nome_contato)
+    if not nome_norm:
+        return ""
+    caminho_mem = os.path.join(os.path.dirname(_BACKEND_DIR), "Memorias_do_Jarvis.txt")
+    if not os.path.isfile(caminho_mem):
+        return ""
+    try:
+        with open(caminho_mem, "r", encoding="utf-8", errors="ignore") as fp:
+            for linha in fp:
+                if nome_norm in _normalizar_texto(linha):
+                    nums = re.findall(r"(?:\+?55\s?)?(?:\(?\d{2}\)?\s?)?\d{4,5}[-\s]?\d{4}", linha)
+                    if nums:
+                        digs = re.sub(r"\D+", "", nums[0])
+                        if len(digs) >= 8:
+                            return digs
+    except Exception:
+        pass
+    return ""
+
+
+def enviar_whatsapp_automatico(
+    destinatario: str,
+    mensagem: str,
+    enviar_agora: bool = True,
+) -> str:
+    """
+    Envia uma mensagem no WhatsApp em 1 comando automático:
+    - Se `destinatario` for número (ou encontrado na memória), abre direto via link e envia com Enter.
+    - Se `destinatario` for apenas o nome do contato (ex: 'Paulo'), foca o WhatsApp,
+      pesquisa o contato na barra de busca, abre a conversa, digita a mensagem e envia com Enter.
+    """
+    dest = (destinatario or "").strip()
+    msg = (mensagem or "").strip()
+    if not dest or not msg:
+        return "Aviso: informe o destinatário e a mensagem para enviar no WhatsApp."
+
+    digitos = re.sub(r"\D+", "", dest)
+    if len(digitos) < 8:
+        digitos = _buscar_telefone_na_memoria_local(dest)
+
+    if len(digitos) >= 8:
+        if len(digitos) in (10, 11) and not digitos.startswith("55"):
+            digitos = "55" + digitos
+        url = f"https://web.whatsapp.com/send?phone={digitos}&text={urllib.parse.quote(msg)}"
+        ps_num = f"""
+Start-Process '{url}'
+Start-Sleep -Milliseconds 4800
+Add-Type -AssemblyName System.Windows.Forms
+if ({'1' if enviar_agora else '0'} -eq 1) {{
+    [System.Windows.Forms.SendKeys]::SendWait('{{ENTER}}')
+}}
+"""
+        try:
+            subprocess.run(
+                ["powershell", "-NoProfile", "-STA", "-Command", ps_num],
+                capture_output=True,
+                timeout=12.0,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return f"WhatsApp enviado automaticamente para {dest} ({digitos}): '{msg}'."
+        except Exception as erro:
+            return f"Erro ao enviar WhatsApp para número '{dest}': {erro}"
+
+    # Fluxo por NOME do contato (ex: "Paulo") usando WhatsApp Desktop ou WhatsApp Web
+    dest_b64 = dest.encode("utf-8")
+    msg_b64 = msg.encode("utf-8")
+    import base64
+    dest_b64_s = base64.b64encode(dest_b64).decode("ascii")
+    msg_b64_s = base64.b64encode(msg_b64).decode("ascii")
+    enter_flag = "1" if enviar_agora else "0"
+
+    ps_nome = f"""
+$ErrorActionPreference = 'SilentlyContinue'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public class WaWin {{
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+    [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
+}}
+"@
+
+function Find-WhatsAppWindow {{
+    $found = [IntPtr]::Zero
+    $cb = [WaWin+EnumWindowsProc]{{
+        param($h, $l)
+        if ([WaWin]::IsWindowVisible($h)) {{
+            $len = [WaWin]::GetWindowTextLength($h)
+            if ($len -gt 0) {{
+                $sb = New-Object System.Text.StringBuilder($len + 1)
+                [void][WaWin]::GetWindowText($h, $sb, $sb.Capacity)
+                $t = $sb.ToString().ToLowerInvariant()
+                if ($t -like '*whatsapp*') {{
+                    $script:foundHwnd = $h
+                    return $false
+                }}
+            }}
+        }}
+        return $true
+    }}
+    $script:foundHwnd = [IntPtr]::Zero
+    [void][WaWin]::EnumWindows($cb, [IntPtr]::Zero)
+    return $script:foundHwnd
+}}
+
+$hwnd = Find-WhatsAppWindow
+if ($hwnd -eq [IntPtr]::Zero) {{
+    Start-Process 'https://web.whatsapp.com'
+    Start-Sleep -Milliseconds 4800
+    $hwnd = Find-WhatsAppWindow
+}}
+if ($hwnd -eq [IntPtr]::Zero) {{
+    Write-Output 'NO_WHATSAPP_WINDOW'
+    exit 0
+}}
+
+[void][WaWin]::ShowWindow($hwnd, 9)
+[void][WaWin]::SwitchToThisWindow($hwnd, $true)
+Start-Sleep -Milliseconds 350
+
+$destText = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{dest_b64_s}'))
+$msgText = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{msg_b64_s}'))
+
+# Atalho oficial do WhatsApp Web / Desktop para focar a busca de contatos: Ctrl + Alt + /
+[System.Windows.Forms.SendKeys]::SendWait('^%/')
+Start-Sleep -Milliseconds 250
+[System.Windows.Forms.SendKeys]::SendWait('^a{{BACKSPACE}}')
+Start-Sleep -Milliseconds 100
+[System.Windows.Forms.Clipboard]::SetText($destText)
+[System.Windows.Forms.SendKeys]::SendWait('^v')
+Start-Sleep -Milliseconds 1100
+[System.Windows.Forms.SendKeys]::SendWait('{{ENTER}}')
+Start-Sleep -Milliseconds 650
+
+[System.Windows.Forms.Clipboard]::SetText($msgText)
+[System.Windows.Forms.SendKeys]::SendWait('^v')
+Start-Sleep -Milliseconds 220
+if ({enter_flag} -eq 1) {{
+    [System.Windows.Forms.SendKeys]::SendWait('{{ENTER}}')
+}}
+Write-Output 'SENT_OK'
+"""
+    try:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-STA", "-Command", ps_nome],
+            capture_output=True,
+            text=True,
+            timeout=16.0,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        out = (proc.stdout or "").strip()
+        if "NO_WHATSAPP_WINDOW" in out:
+            return "Abri o WhatsApp Web; faça login pelo QR Code uma vez e tente novamente."
+        if "SENT_OK" in out:
+            acao_txt = "enviada" if enviar_agora else "digitada na conversa"
+            return f"Mensagem no WhatsApp {acao_txt} para '{dest}': '{msg}'."
+        return f"Tentei enviar no WhatsApp para '{dest}', mas não houve confirmação da janela ({out})."
+    except Exception as erro:
+        return f"Erro ao enviar WhatsApp para '{dest}': {erro}"
+
+
+# ---------------------------------------------------------------------------
 # 6. PONTE REMOTA TELEGRAM (CONTROLE PELO CELULAR)
 # ---------------------------------------------------------------------------
 async def enviar_mensagem_telegram(texto: str, chat_id: str = "") -> str:

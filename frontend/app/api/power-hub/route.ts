@@ -219,6 +219,25 @@ print(asyncio.run(enviar_mensagem_telegram("JARVIS Power Hub: Ponte remota conec
       return NextResponse.json({ status: 'ok', message: stdout.trim() });
     }
 
+    if (action === 'send_whatsapp') {
+      const destinatario = String(body?.destinatario || '').trim();
+      const mensagem = String(body?.mensagem || '').trim();
+      if (!destinatario || !mensagem) {
+        return NextResponse.json(
+          { status: 'error', message: 'Informe contato/número e mensagem.' },
+          { status: 400 }
+        );
+      }
+      const pyScript = `
+import sys
+sys.path.insert(0, ${JSON.stringify(backendDir)})
+from jarvis_power_tools import enviar_whatsapp_automatico
+print(enviar_whatsapp_automatico(${JSON.stringify(destinatario)}, ${JSON.stringify(mensagem)}, True))
+`;
+      const { stdout } = await execFileAsync(pythonExe, ['-c', pyScript], { timeout: 20_000 });
+      return NextResponse.json({ status: 'ok', message: stdout.trim() });
+    }
+
     return NextResponse.json({ status: 'error', message: 'Ação desconhecida.' }, { status: 400 });
   } catch (error) {
     return NextResponse.json(

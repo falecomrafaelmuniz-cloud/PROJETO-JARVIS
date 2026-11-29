@@ -80,6 +80,11 @@ export function PowerHubPanel({ isOpen = false, onClose }: PowerHubPanelProps) {
   const [newSites, setNewSites] = useState('');
   const [newVolume, setNewVolume] = useState('');
 
+  // WhatsApp 1-comando
+  const [waTarget, setWaTarget] = useState('');
+  const [waMessage, setWaMessage] = useState('');
+  const [waSending, setWaSending] = useState(false);
+
   const flashMsg = (msg: string) => {
     setStatusMsg(msg);
     setTimeout(() => setStatusMsg(null), 3500);
@@ -243,6 +248,30 @@ export function PowerHubPanel({ isOpen = false, onClose }: PowerHubPanelProps) {
       flashMsg(data.message || 'Teste enviado!');
     } catch {
       flashMsg('Erro ao testar Telegram.');
+    }
+  };
+
+  const handleSendWhatsApp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!waTarget.trim() || !waMessage.trim() || waSending) return;
+    setWaSending(true);
+    try {
+      const res = await fetch('/api/power-hub', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'send_whatsapp',
+          destinatario: waTarget.trim(),
+          mensagem: waMessage.trim(),
+        }),
+      });
+      const data = await res.json();
+      flashMsg(data.message || 'WhatsApp enviado!');
+      if (res.ok) setWaMessage('');
+    } catch {
+      flashMsg('Erro ao enviar WhatsApp.');
+    } finally {
+      setWaSending(false);
     }
   };
 
@@ -608,6 +637,37 @@ export function PowerHubPanel({ isOpen = false, onClose }: PowerHubPanelProps) {
                   <span>Testar</span>
                 </button>
               </div>
+
+              <form
+                onSubmit={handleSendWhatsApp}
+                className="space-y-1.5 border-t border-white/10 pt-2.5"
+              >
+                <p className="font-mono text-[10px] font-bold text-emerald-300 uppercase">
+                  Envio Rápido WhatsApp (1 Comando)
+                </p>
+                <input
+                  value={waTarget}
+                  onChange={(e) => setWaTarget(e.target.value)}
+                  placeholder="Nome do contato (ex: Paulo) ou número"
+                  className="w-full rounded-lg border border-white/10 bg-zinc-900/90 px-2.5 py-1.5 text-[11px] text-white outline-none focus:border-cyan-400/60"
+                />
+                <div className="flex gap-1.5">
+                  <input
+                    value={waMessage}
+                    onChange={(e) => setWaMessage(e.target.value)}
+                    placeholder="Mensagem para enviar..."
+                    className="flex-1 rounded-lg border border-white/10 bg-zinc-900/90 px-2.5 py-1.5 text-[11px] text-white outline-none focus:border-cyan-400/60"
+                  />
+                  <button
+                    type="submit"
+                    disabled={waSending}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-3 py-1.5 font-mono text-[10px] font-bold text-emerald-100 hover:bg-emerald-500/35 cursor-pointer"
+                  >
+                    <Send className="h-3 w-3" />
+                    <span>{waSending ? '...' : 'Enviar'}</span>
+                  </button>
+                </div>
+              </form>
             </div>
           )}
         </div>

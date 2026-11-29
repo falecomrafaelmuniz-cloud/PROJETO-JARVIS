@@ -10827,7 +10827,8 @@ async def entrypoint(ctx: agents.JobContext):
             "'ler_pagina_stealth' (lê conteúdo web sem bloqueios simples), "
             "'enviar_telegram' (envia mensagem para o Telegram configurado), "
             "'enviar_arquivo_telegram' (envia arquivo local para o Telegram), "
-            "'abrir_whatsapp' (abre conversa no WhatsApp Web/Desktop com parametro=numero_ou_nome e conteudo=mensagem)."
+            "'enviar_whatsapp' (envia mensagem automática no WhatsApp em 1 comando para contato por NOME ou NÚMERO: parametro=nome_ou_numero, conteudo=mensagem), "
+            "'abrir_whatsapp' (abre o WhatsApp Web/Desktop)."
         )
     )
     async def executar_acao_power_pc(
@@ -10860,10 +10861,24 @@ async def entrypoint(ctx: agents.JobContext):
             return await power_tools.enviar_mensagem_telegram(conteudo or parametro)
         if cmd == "enviar_arquivo_telegram":
             return await power_tools.enviar_arquivo_telegram(parametro)
+        if cmd == "enviar_whatsapp":
+            return await asyncio.to_thread(
+                power_tools.enviar_whatsapp_automatico,
+                parametro,
+                conteudo,
+                True,
+            )
         if cmd == "abrir_whatsapp":
+            if parametro and conteudo:
+                return await asyncio.to_thread(
+                    power_tools.enviar_whatsapp_automatico,
+                    parametro,
+                    conteudo,
+                    True,
+                )
             num = re.sub(r"\D+", "", parametro)
             msg_q = url_quote(conteudo or "")
-            url = f"https://wa.me/{num}?text={msg_q}" if num else f"https://web.whatsapp.com"
+            url = f"https://wa.me/{num}?text={msg_q}" if num else "https://web.whatsapp.com"
             return await self.abrir_site(url, nome_site="WhatsApp")
         return f"Ação '{acao}' não reconhecida."
 
