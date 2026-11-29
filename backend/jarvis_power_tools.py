@@ -520,10 +520,17 @@ def enviar_whatsapp_automatico(
     if len(digitos) >= 8:
         if len(digitos) in (10, 11) and not digitos.startswith("55"):
             digitos = "55" + digitos
-        url = f"https://web.whatsapp.com/send?phone={digitos}&text={urllib.parse.quote(msg)}"
+        wa_desktop_url = f"whatsapp://send?phone={digitos}&text={urllib.parse.quote(msg)}"
+        wa_web_url = f"https://web.whatsapp.com/send?phone={digitos}&text={urllib.parse.quote(msg)}"
         ps_num = f"""
-Start-Process '{url}'
-Start-Sleep -Milliseconds 4800
+$hasDesktop = (Get-Process -Name 'WhatsApp*' -ErrorAction SilentlyContinue) -or (Get-AppxPackage '*WhatsApp*' -ErrorAction SilentlyContinue)
+if ($hasDesktop) {{
+    Start-Process '{wa_desktop_url}'
+    Start-Sleep -Milliseconds 2200
+}} else {{
+    Start-Process '{wa_web_url}'
+    Start-Sleep -Milliseconds 4800
+}}
 Add-Type -AssemblyName System.Windows.Forms
 if ({'1' if enviar_agora else '0'} -eq 1) {{
     [System.Windows.Forms.SendKeys]::SendWait('{{ENTER}}')
@@ -563,11 +570,13 @@ public class WaWin {{
     [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
     [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
 }}
 "@
 
 function Find-WhatsAppWindow {{
-    $found = [IntPtr]::Zero
+    $script:foundHwnd = [IntPtr]::Zero
+    $script:isBrowser = $false
     $cb = [WaWin+EnumWindowsProc]{{
         param($h, $l)
         if ([WaWin]::IsWindowVisible($h)) {{
@@ -577,22 +586,31 @@ function Find-WhatsAppWindow {{
                 [void][WaWin]::GetWindowText($h, $sb, $sb.Capacity)
                 $t = $sb.ToString().ToLowerInvariant()
                 if ($t -like '*whatsapp*') {{
+                    $p = [uint32]0
+                    [void][WaWin]::GetWindowThreadProcessId($h, [ref]$p)
+                    $pn = (Get-Process -Id $p -ErrorAction SilentlyContinue).ProcessName
                     $script:foundHwnd = $h
+                    $script:isBrowser = ($pn -match 'chrome|msedge|brave|firefox')
                     return $false
                 }}
             }}
         }}
         return $true
     }}
-    $script:foundHwnd = [IntPtr]::Zero
     [void][WaWin]::EnumWindows($cb, [IntPtr]::Zero)
     return $script:foundHwnd
 }}
 
 $hwnd = Find-WhatsAppWindow
 if ($hwnd -eq [IntPtr]::Zero) {{
-    Start-Process 'https://web.whatsapp.com'
-    Start-Sleep -Milliseconds 4800
+    $hasDesktop = (Get-Process -Name 'WhatsApp*' -ErrorAction SilentlyContinue) -or (Get-AppxPackage '*WhatsApp*' -ErrorAction SilentlyContinue)
+    if ($hasDesktop) {{
+        Start-Process 'whatsapp:'
+        Start-Sleep -Milliseconds 2500
+    }} else {{
+        Start-Process 'https://web.whatsapp.com'
+        Start-Sleep -Milliseconds 4800
+    }}
     $hwnd = Find-WhatsAppWindow
 }}
 if ($hwnd -eq [IntPtr]::Zero) {{
@@ -602,16 +620,20 @@ if ($hwnd -eq [IntPtr]::Zero) {{
 
 [void][WaWin]::ShowWindow($hwnd, 9)
 [void][WaWin]::SwitchToThisWindow($hwnd, $true)
-Start-Sleep -Milliseconds 350
+Start-Sleep -Milliseconds 400
 
 $destText = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{dest_b64_s}'))
 $msgText = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{msg_b64_s}'))
 
-# Atalho oficial do WhatsApp Web / Desktop para focar a busca de contatos: Ctrl + Alt + /
-[System.Windows.Forms.SendKeys]::SendWait('^%/')
-Start-Sleep -Milliseconds 250
+# WhatsApp Desktop usa Ctrl+F; WhatsApp Web no navegador usa Ctrl+Alt+/
+if ($script:isBrowser) {{
+    [System.Windows.Forms.SendKeys]::SendWait('^%/')
+}} else {{
+    [System.Windows.Forms.SendKeys]::SendWait('^f')
+}}
+Start-Sleep -Milliseconds 300
 [System.Windows.Forms.SendKeys]::SendWait('^a{{BACKSPACE}}')
-Start-Sleep -Milliseconds 100
+Start-Sleep -Milliseconds 120
 [System.Windows.Forms.Clipboard]::SetText($destText)
 [System.Windows.Forms.SendKeys]::SendWait('^v')
 Start-Sleep -Milliseconds 1100
