@@ -38,3 +38,5 @@ backend/workspace_arquivos/*
 backend/video_studio_output/
 backend/clinica_odonto_db.json
 backend/clinica_arquivos/
+backend/trader_estado.json
+solicitacoes_antigravity.json
