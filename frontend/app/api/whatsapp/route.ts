@@ -59,6 +59,20 @@ export async function GET(req: NextRequest) {
 
   try {
     const res = await fetch(forward.toString(), { cache: 'no-store' });
+    const contentType = res.headers.get('content-type') || '';
+    if (action === 'avatar') {
+      if (!res.ok || !contentType.startsWith('image/')) {
+        return new NextResponse(null, { status: 404 });
+      }
+      const buf = await res.arrayBuffer();
+      return new NextResponse(buf, {
+        status: 200,
+        headers: {
+          'Content-Type': contentType,
+          'Cache-Control': 'public, max-age=1800',
+        },
+      });
+    }
     const data = await res.json();
     return NextResponse.json(data, { status: res.status });
   } catch (err) {

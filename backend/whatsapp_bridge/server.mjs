@@ -30,8 +30,10 @@ const state = {
   lidToJid: new Map(), // lid -> s.whatsapp.net jid
   chats: new Map(), // jid -> { id, name, subject, unreadCount, timestamp, lastMessage }
   messages: [], // { id, jid, fromMe, senderName, text, timestamp }
+  avatars: new Map(), // jid -> { buf: Buffer | null, contentType: string, ts: number }
   reconnecting: false,
 };
+const avatarInFlight = new Map();
 
 function normText(v) {
   return String(v || '')
@@ -532,6 +534,82 @@ const server = http.createServer(async (req, res) => {
     } catch (err) {
       return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
     }
+  }
+
+  if (req.method === 'GET' && url.pathname === '/avatar') {
+    const rawJid = url.searchParams.get('jid') || '';
+    if (!rawJid || !state.connected || !state.sock) {
+      res.writeHead(404);
+      return res.end();
+    }
+    const clean = jidNormalizedUser(rawJid);
+    const cached = state.avatars.get(clean);
+    const now = Date.now();
+    if (cached && now - cached.ts < (cached.buf ? 3600_000 : 900_000)) {
+      if (!cached.buf) {
+        res.writeHead(404);
+        return res.end();
+      }
+      res.writeHead(200, {
+        'Content-Type': cached.contentType || 'image/jpeg',
+        'Cache-Control': 'public, max-age=1800',
+      });
+      return res.end(cached.buf);
+    }
+
+    let pending = avatarInFlight.get(clean);
+    if (!pending) {
+      pending = (async () => {
+        try {
+          const candidates = [clean];
+          if (clean.endsWith('@lid')) {
+            const linked = state.lidToJid.get(clean);
+            if (linked) candidates.push(linked);
+          }
+          let picUrl = '';
+          for (const candidate of candidates) {
+            try {
+              picUrl = (await state.sock.profilePictureUrl(candidate, 'preview')) || '';
+              if (picUrl) break;
+            } catch {}
+          }
+          if (!picUrl) {
+            const entry = { buf: null, contentType: '', ts: Date.now() };
+            state.avatars.set(clean, entry);
+            return entry;
+          }
+          const imgRes = await fetch(picUrl);
+          if (!imgRes.ok) {
+            const entry = { buf: null, contentType: '', ts: Date.now() };
+            state.avatars.set(clean, entry);
+            return entry;
+          }
+          const buf = Buffer.from(await imgRes.arrayBuffer());
+          const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
+          const entry = { buf, contentType, ts: Date.now() };
+          state.avatars.set(clean, entry);
+          return entry;
+        } catch {
+          const entry = { buf: null, contentType: '', ts: Date.now() };
+          state.avatars.set(clean, entry);
+          return entry;
+        } finally {
+          avatarInFlight.delete(clean);
+        }
+      })();
+      avatarInFlight.set(clean, pending);
+    }
+
+    const result = await pending;
+    if (!result?.buf) {
+      res.writeHead(404);
+      return res.end();
+    }
+    res.writeHead(200, {
+      'Content-Type': result.contentType || 'image/jpeg',
+      'Cache-Control': 'public, max-age=1800',
+    });
+    return res.end(result.buf);
   }
 
   if (req.method === 'GET' && url.pathname === '/chats') {

@@ -72,6 +72,49 @@ function formatTime(ts?: number): string {
   }
 }
 
+function getInitials(name: string): string {
+  const parts = String(name || '')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function WaAvatar({ jid, name, className }: { jid: string; name: string; className?: string }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [jid]);
+
+  const isGroup = jid.endsWith('@g.us');
+
+  return (
+    <div
+      className={cn(
+        'relative flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-zinc-700/70 bg-zinc-800 text-[11px] font-bold text-zinc-200 select-none',
+        isGroup && 'bg-emerald-950/60 text-emerald-300 border-emerald-500/30',
+        className
+      )}
+    >
+      <span>{getInitials(name)}</span>
+      {!failed && jid && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={`/api/whatsapp?action=avatar&jid=${encodeURIComponent(jid)}`}
+          alt={name}
+          loading="lazy"
+          onError={() => setFailed(true)}
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+      )}
+    </div>
+  );
+}
+
 export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
   const room = useRoomContext();
   const [minimized, toggleMinimized] = usePanelMinimized('jarvis-panel-min-whatsapp-v1', false);
@@ -515,29 +558,32 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
                           type="button"
                           onClick={() => handleSelectChat(ch.id, ch.name)}
                           className={cn(
-                            'w-full rounded-lg border px-2.5 py-2 text-left transition cursor-pointer',
+                            'flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition cursor-pointer',
                             selectedTarget?.jid === ch.id
                               ? 'border-emerald-500/50 bg-emerald-500/15'
                               : 'border-transparent bg-zinc-950/45 hover:border-zinc-800 hover:bg-zinc-900'
                           )}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="truncate text-xs font-semibold text-zinc-100">
-                              {ch.name}
-                            </span>
-                            <span className="shrink-0 text-[10px] text-zinc-500">
-                              {formatTime(ch.timestamp)}
-                            </span>
-                          </div>
-                          <div className="mt-0.5 flex items-center justify-between gap-2">
-                            <span className="truncate text-[11px] text-zinc-400">
-                              {ch.lastMessage || 'Sem mensagens recentes'}
-                            </span>
-                            {ch.unreadCount > 0 && (
-                              <span className="shrink-0 rounded-full bg-emerald-500 px-1.5 py-0.2 text-[10px] font-bold text-zinc-950">
-                                {ch.unreadCount}
+                          <WaAvatar jid={ch.id} name={ch.name} />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate text-xs font-semibold text-zinc-100">
+                                {ch.name}
                               </span>
-                            )}
+                              <span className="shrink-0 text-[10px] text-zinc-500">
+                                {formatTime(ch.timestamp)}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 flex items-center justify-between gap-2">
+                              <span className="truncate text-[11px] text-zinc-400">
+                                {ch.lastMessage || 'Sem mensagens recentes'}
+                              </span>
+                              {ch.unreadCount > 0 && (
+                                <span className="shrink-0 rounded-full bg-emerald-500 px-1.5 py-0.2 text-[10px] font-bold text-zinc-950">
+                                  {ch.unreadCount}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </button>
                       ))
@@ -553,14 +599,17 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
                         type="button"
                         onClick={() => handleSelectChat(c.id, c.name)}
                         className={cn(
-                          'w-full rounded-lg border px-2.5 py-2 text-left transition cursor-pointer',
+                          'flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition cursor-pointer',
                           selectedTarget?.jid === c.id
                             ? 'border-emerald-500/50 bg-emerald-500/15'
                             : 'border-transparent bg-zinc-950/45 hover:border-zinc-800 hover:bg-zinc-900'
                         )}
                       >
-                        <div className="truncate text-xs font-semibold text-zinc-100">{c.name}</div>
-                        <div className="truncate text-[10px] text-zinc-500">+{c.phone}</div>
+                        <WaAvatar jid={c.id} name={c.name} />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-semibold text-zinc-100">{c.name}</div>
+                          <div className="truncate text-[10px] text-zinc-500">+{c.phone}</div>
+                        </div>
                       </button>
                     ))
                   )}
@@ -582,13 +631,16 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
                 ) : (
                   <>
                     {/* Topo do Chat */}
-                    <div className="flex items-center justify-between border-b border-zinc-800 px-3.5 py-2.5">
-                      <div className="min-w-0">
-                        <div className="truncate text-xs font-bold text-zinc-100">
-                          {selectedTarget.name}
-                        </div>
-                        <div className="truncate text-[10px] text-zinc-500">
-                          {selectedTarget.jid.split('@')[0]}
+                    <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-3.5 py-2.5">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <WaAvatar jid={selectedTarget.jid} name={selectedTarget.name} />
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-bold text-zinc-100">
+                            {selectedTarget.name}
+                          </div>
+                          <div className="truncate text-[10px] text-zinc-500">
+                            {selectedTarget.jid.split('@')[0]}
+                          </div>
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5">
