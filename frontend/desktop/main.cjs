@@ -109,6 +109,7 @@ function cleanupProcesses() {
 }
 
 let savedBounds = null;
+let savedMaxBounds = null;
 
 async function createWindow() {
   mainWindow = new BrowserWindow({
@@ -188,6 +189,38 @@ async function createWindow() {
   ipcMain.removeAllListeners('jarvis:close-window');
   ipcMain.on('jarvis:close-window', () => {
     if (mainWindow) mainWindow.close();
+  });
+
+  ipcMain.removeAllListeners('jarvis:minimize-window');
+  ipcMain.on('jarvis:minimize-window', () => {
+    if (mainWindow) mainWindow.minimize();
+  });
+
+  ipcMain.removeHandler('jarvis:toggle-maximize-window');
+  ipcMain.handle('jarvis:toggle-maximize-window', () => {
+    if (!mainWindow) return false;
+    const current = mainWindow.getBounds();
+    const display = screen.getDisplayMatching(current);
+    const workArea = display.workArea;
+    const alreadyMaximized =
+      Math.abs(current.width - workArea.width) <= 8 &&
+      Math.abs(current.height - workArea.height) <= 8;
+
+    if (alreadyMaximized || savedMaxBounds) {
+      const target = savedMaxBounds || { width: 1320, height: 840 };
+      if (target.x !== undefined && target.y !== undefined) {
+        mainWindow.setBounds(target);
+      } else {
+        mainWindow.setSize(1320, 840);
+        mainWindow.center();
+      }
+      savedMaxBounds = null;
+      return false;
+    } else {
+      savedMaxBounds = current;
+      mainWindow.setBounds(workArea);
+      return true;
+    }
   });
 
   // Abre links externos no navegador padrão do usuário

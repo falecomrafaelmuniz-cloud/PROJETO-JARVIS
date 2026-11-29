@@ -2,7 +2,7 @@
 
 import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Track } from 'livekit-client';
-import { Loader, MessageSquareTextIcon, Pin, Power, SendHorizontal } from 'lucide-react';
+import { Loader, Maximize2, MessageSquareTextIcon, Minimize2, Minus, Pin, Power, SendHorizontal } from 'lucide-react';
 import { motion } from 'motion/react';
 import { type ReceivedMessage, useChat } from '@livekit/components-react';
 import { AgentDisconnectButton } from '@/components/agents-ui/agent-disconnect-button';
@@ -516,6 +516,30 @@ export function AgentControlBar({
             {extraControls}
           </div>
 
+          {/* Controles da Janela Desktop (Minimizar e Maximizar/Restaurar) */}
+          {typeof window !== 'undefined' &&
+            Boolean(
+              (window as unknown as { jarvisDesktop?: { minimizeWindow?: () => void } }).jarvisDesktop
+                ?.minimizeWindow
+            ) && (
+              <div className="flex items-center gap-1" data-no-drag="true">
+                <button
+                  type="button"
+                  title="Minimizar janela do Jarvis"
+                  aria-label="Minimizar janela do Jarvis"
+                  onClick={() => {
+                    (
+                      window as unknown as { jarvisDesktop?: { minimizeWindow?: () => void } }
+                    ).jarvisDesktop?.minimizeWindow?.();
+                  }}
+                  className="inline-flex size-9 items-center justify-center rounded-full border border-cyan-500/25 bg-cyan-500/10 text-cyan-200/85 hover:border-cyan-400/50 hover:bg-cyan-500/20 hover:text-cyan-100 transition cursor-pointer"
+                >
+                  <Minus className="size-4" />
+                </button>
+                <WindowMaximizeButton />
+              </div>
+            )}
+
           {/* Disconnect & Full System Shutdown */}
           {visibleControls.leave && (
             <AgentDisconnectButton
@@ -551,5 +575,34 @@ export function AgentControlBar({
         </div>
       </div>
     </motion.div>
+  );
+}
+
+function WindowMaximizeButton() {
+  const [isMaximized, setIsMaximized] = useState(false);
+
+  const handleToggle = async () => {
+    const api = (
+      window as unknown as {
+        jarvisDesktop?: { toggleMaximizeWindow?: () => Promise<boolean> };
+      }
+    ).jarvisDesktop;
+    if (!api?.toggleMaximizeWindow) return;
+    try {
+      const next = await api.toggleMaximizeWindow();
+      setIsMaximized(Boolean(next));
+    } catch {}
+  };
+
+  return (
+    <button
+      type="button"
+      title={isMaximized ? 'Restaurar tamanho da janela' : 'Maximizar janela do Jarvis'}
+      aria-label={isMaximized ? 'Restaurar tamanho da janela' : 'Maximizar janela do Jarvis'}
+      onClick={handleToggle}
+      className="inline-flex size-9 items-center justify-center rounded-full border border-cyan-500/25 bg-cyan-500/10 text-cyan-200/85 hover:border-cyan-400/50 hover:bg-cyan-500/20 hover:text-cyan-100 transition cursor-pointer"
+    >
+      {isMaximized ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
+    </button>
   );
 }
