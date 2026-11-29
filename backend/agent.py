@@ -10874,6 +10874,16 @@ def _verificar_texto_abrir_rascunho(texto: str, eh_usuario: bool, agent: Assista
 
 async def entrypoint(ctx: agents.JobContext):
     jarvis_chrome.start_bridge()
+    try:
+        import sync_memoria_chroma
+        asyncio.create_task(
+            asyncio.to_thread(
+                sync_memoria_chroma.sync_pull,
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            )
+        )
+    except Exception:
+        pass
     session = AgentSession(
         vad=None,
         turn_handling={"turn_detection": "realtime_llm"},

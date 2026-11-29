@@ -511,6 +511,108 @@ class GoogleWorkspace:
         )
         return self._file_summary(item)
 
+    def _get_or_create_memories_folder_id(self, drive):
+        escaped_name = self._escape_drive_query("Memórias do Jarvis")
+        response = self._execute(
+            drive.files()
+            .list(
+                q=(
+                    "trashed = false and "
+                    f"mimeType = '{FOLDER_MIME_TYPE}' and "
+                    f"name = '{escaped_name}' and 'root' in parents"
+                ),
+                pageSize=10,
+                fields="files(id,name)",
+                supportsAllDrives=True,
+                includeItemsFromAllDrives=True,
+            )
+        )
+        folders = response.get("files", [])
+        if len(folders) > 1:
+            raise GoogleWorkspaceError(
+                "Há mais de uma pasta 'Memórias do Jarvis' na raiz do Drive."
+            )
+        if folders:
+            return folders[0]["id"]
+        folder = self.create_drive_folder("Memórias do Jarvis")
+        return folder["id"]
+
+    def read_jarvis_memories_archive(self):
+        with self._memory_archive_lock:
+            drive = self._service("drive", "v3")
+            folder_id = self._get_or_create_memories_folder_id(drive)
+            escaped_archive = self._escape_drive_query("Memorias_do_Jarvis.txt")
+            res = self._execute(
+                drive.files()
+                .list(
+                    q=(
+                        f"trashed = false and '{folder_id}' in parents and "
+                        f"name = '{escaped_archive}'"
+                    ),
+                    pageSize=5,
+                    fields="files(id,name,modifiedTime)",
+                    supportsAllDrives=True,
+                    includeItemsFromAllDrives=True,
+                )
+            )
+            files = res.get("files", [])
+            if not files:
+                return None, ""
+            file_id = files[0]["id"]
+            media = self._execute(drive.files().get_media(fileId=file_id))
+            content = media if isinstance(media, str) else media.decode("utf-8")
+            return file_id, content
+
+    def write_jarvis_memories_archive(self, content):
+        with self._memory_archive_lock:
+            drive = self._service("drive", "v3")
+            folder_id = self._get_or_create_memories_folder_id(drive)
+            escaped_archive = self._escape_drive_query("Memorias_do_Jarvis.txt")
+            res = self._execute(
+                drive.files()
+                .list(
+                    q=(
+                        f"trashed = false and '{folder_id}' in parents and "
+                        f"name = '{escaped_archive}'"
+                    ),
+                    pageSize=5,
+                    fields="files(id,name)",
+                    supportsAllDrives=True,
+                    includeItemsFromAllDrives=True,
+                )
+            )
+            files = res.get("files", [])
+            media = MediaInMemoryUpload(
+                content.encode("utf-8"),
+                mimetype="text/plain",
+                resumable=False,
+            )
+            if files:
+                self._execute(
+                    drive.files()
+                    .update(
+                        fileId=files[0]["id"],
+                        media_body=media,
+                        fields="id,name",
+                        supportsAllDrives=True,
+                    )
+                )
+                return files[0]["id"]
+            created = self._execute(
+                drive.files()
+                .create(
+                    body={
+                        "name": "Memorias_do_Jarvis.txt",
+                        "parents": [folder_id],
+                        "mimeType": "text/plain",
+                    },
+                    media_body=media,
+                    fields="id,name",
+                    supportsAllDrives=True,
+                )
+            )
+            return created["id"]
+
     def archive_jarvis_memory(self, content, memory_id=""):
         if not content.strip():
             raise GoogleWorkspaceError("A lembrança não pode ficar vazia.")

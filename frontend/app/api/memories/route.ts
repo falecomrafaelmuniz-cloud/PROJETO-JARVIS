@@ -32,17 +32,19 @@ function getMemoriesFilePath(): string {
   return path.join(getRepoRoot(), 'Memorias_do_Jarvis.txt');
 }
 
-async function syncChroma(action: 'upsert' | 'delete', docId: string, text?: string): Promise<void> {
+async function syncChroma(action: 'upsert' | 'delete' | 'pull' | 'push', docId?: string, text?: string): Promise<void> {
   const root = getRepoRoot();
   const pythonExe = path.join(root, '.venv', 'Scripts', 'python.exe');
   const scriptPath = path.join(root, 'backend', 'sync_memoria_chroma.py');
   if (!fs.existsSync(pythonExe) || !fs.existsSync(scriptPath)) return;
 
+  const args = docId ? [scriptPath, action, docId] : [scriptPath, action];
+
   await new Promise<void>((resolve) => {
     const child = execFile(
       pythonExe,
-      [scriptPath, action, docId],
-      { cwd: root, timeout: 15_000 },
+      args,
+      { cwd: root, timeout: 20_000 },
       () => resolve()
     );
     if (action === 'upsert' && text && child.stdin) {
@@ -142,6 +144,7 @@ function serializeBlocks(rawBlocks: RawMemoryBlock[]): string {
 
 export async function GET() {
   try {
+    await syncChroma('pull');
     const filePath = getMemoriesFilePath();
     if (!fs.existsSync(filePath)) {
       return NextResponse.json({ ok: true, memories: [], total: 0 });
@@ -186,6 +189,7 @@ export async function POST(req: NextRequest) {
 
     fs.writeFileSync(filePath, serializeBlocks(blocks) + '\n', 'utf-8');
     await syncChroma('upsert', newId, texto);
+    await syncChroma('push');
     const memories = flattenForUi(blocks);
 
     return NextResponse.json({ ok: true, memories, total: memories.length });
@@ -236,6 +240,7 @@ export async function DELETE(req: NextRequest) {
     } else {
       await syncChroma('delete', baseId);
     }
+    await syncChroma('push');
 
     const memories = flattenForUi(nextBlocks);
     return NextResponse.json({ ok: true, memories, total: memories.length });
@@ -290,6 +295,7 @@ export async function PATCH(req: NextRequest) {
     } else {
       await syncChroma('delete', baseId);
     }
+    await syncChroma('push');
 
     const memories = flattenForUi(nextBlocks);
     return NextResponse.json({ ok: true, memories, total: memories.length });

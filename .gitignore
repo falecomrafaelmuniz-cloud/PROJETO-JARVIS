@@ -18,6 +18,7 @@ bin/
 memoria_jarvis/
 memoria_jarvis_local_backup_*/
 Memorias_do_Jarvis.txt
+.memoria_sync_state.json
 backend/tarefas_agendadas.json
 backend/lembretes_jarvis.json
 backend/lembretes_anexos/
