@@ -3,12 +3,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BadgeDollarSign,
+  Calendar,
   Check,
   CheckCircle2,
   ClipboardList,
+  Clock,
   FileSpreadsheet,
   FileText,
   Layers,
+  MessageCircle,
   Plus,
   Search,
   ShieldCheck,
@@ -105,6 +108,56 @@ interface OrcamentoKpis {
   ticket_medio: number;
 }
 
+interface ProfissionalAgenda {
+  id: string;
+  nome: string;
+  perfil: string;
+  cro?: string;
+  calendar_id?: string;
+}
+
+interface Agendamento {
+  id: string;
+  numero: number;
+  cpf: string;
+  paciente_nome: string;
+  paciente_codigo: number;
+  paciente_telefone: string;
+  profissional_id: string;
+  profissional_nome: string;
+  data_iso: string;
+  data_br: string;
+  hora_inicio: string;
+  hora_fim: string;
+  duracao_min: number;
+  procedimento: string;
+  observacao: string;
+  status: string;
+  google_calendar_id?: string;
+  google_event_id?: string;
+  confirmacao_1dia_enviada?: boolean;
+}
+
+function statusAgendaClass(st: string): string {
+  switch (st) {
+    case 'CONFIRMADA':
+      return 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200';
+    case 'AGUARDANDO':
+      return 'border-cyan-300/60 bg-cyan-400/20 text-cyan-100';
+    case 'EM_ATENDIMENTO':
+      return 'border-sky-400/60 bg-sky-500/20 text-sky-200';
+    case 'ATENDIDA':
+      return 'border-teal-400/60 bg-teal-500/20 text-teal-200';
+    case 'CANCELADA':
+    case 'FALTOU':
+      return 'border-rose-500/60 bg-rose-500/15 text-rose-200';
+    case 'REAGENDAR':
+      return 'border-zinc-500/60 bg-zinc-700/30 text-zinc-300';
+    default:
+      return 'border-teal-500/50 bg-teal-500/10 text-teal-200';
+  }
+}
+
 interface ClinicaOdontoPanelProps {
   isOpen?: boolean;
   onClose?: () => void;
@@ -164,8 +217,21 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
   const [orcamentos, setOrcamentos] = useState<Orcamento[]>([]);
   const [odontograma, setOdontograma] = useState<Record<string, DenteInfo>>({});
 
-  const [rightMode, setRightMode] = useState<'ficha' | 'novo' | 'catalogo'>('ficha');
+  const [rightMode, setRightMode] = useState<'ficha' | 'novo' | 'catalogo' | 'agenda'>('ficha');
   const [fichaTab, setFichaTab] = useState<'prontuario' | 'odontograma' | 'orcamentos' | 'anamnese' | 'dados'>('prontuario');
+
+  // Agenda Google + WhatsApp
+  const [agendamentos, setAgendamentos] = useState<Agendamento[]>([]);
+  const [profissionais, setProfissionais] = useState<ProfissionalAgenda[]>([]);
+  const [agFiltroProf, setAgFiltroProf] = useState('');
+  const [agPacCpf, setAgPacCpf] = useState('');
+  const [agProfId, setAgProfId] = useState('dr_rafael');
+  const [agDataHora, setAgDataHora] = useState('');
+  const [agDuracao, setAgDuracao] = useState('60');
+  const [agProc, setAgProc] = useState('Consulta / Avaliação');
+  const [agEnviarWa, setAgEnviarWa] = useState(true);
+  const [newProfNome, setNewProfNome] = useState('');
+  const [newProfCro, setNewProfCro] = useState('');
 
   // Novo cadastro por CPF
   const [cpfInput, setCpfInput] = useState('');
@@ -228,7 +294,7 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
 
   const carregarDadosGlobais = useCallback(async () => {
     try {
-      const [resR, pacR, procR, kpiR] = await Promise.all([
+      const [resR, pacR, procR, kpiR, agR] = await Promise.all([
         fetch('/api/clinica?action=resumo', { cache: 'no-store' }),
         fetch(
           `/api/clinica?action=buscar_pacientes&termo=${encodeURIComponent(buscaTermo)}&criterio=${buscaCriterio}`,
@@ -236,6 +302,10 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
         ),
         fetch('/api/clinica?action=listar_procedimentos', { cache: 'no-store' }),
         fetch('/api/clinica?action=kpis_orcamentos', { cache: 'no-store' }),
+        fetch(
+          `/api/clinica?action=listar_agendamentos&profissional_id=${encodeURIComponent(agFiltroProf)}`,
+          { cache: 'no-store' }
+        ),
       ]);
       if (resR.ok) {
         const d = await resR.json();
@@ -257,8 +327,13 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
         const d = await kpiR.json();
         setKpis(d);
       }
+      if (agR.ok) {
+        const d = await agR.json();
+        setAgendamentos(d.agendamentos || []);
+        setProfissionais(d.profissionais || []);
+      }
     } catch {}
-  }, [buscaTermo, buscaCriterio]);
+  }, [buscaTermo, buscaCriterio, agFiltroProf]);
 
   const abrirPaciente = useCallback(async (cpf: string) => {
     try {
@@ -547,6 +622,106 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
     }
   };
 
+  const handleAgendarConsulta = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const alvo = agPacCpf.trim() || selectedPac?.cpf || '';
+    if (!alvo || !agDataHora) {
+      flash('Selecione o paciente e informe data/hora.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await fetch('/api/clinica', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'agendar_consulta',
+          cpf: alvo,
+          profissional_id: agProfId,
+          data_hora_inicio: agDataHora,
+          duracao_min: Number(agDuracao || 60),
+          procedimento: agProc,
+          enviar_whatsapp: agEnviarWa,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        flash(`Agendado! ${data.google_status || ''} ${data.whatsapp_status || ''}`.trim());
+        setAgDataHora('');
+        await carregarDadosGlobais();
+      } else {
+        flash(data.erro || 'Erro ao agendar.');
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleStatusConsulta = async (agId: string, status: string) => {
+    setSaving(true);
+    try {
+      const res = await fetch('/api/clinica', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'status_consulta', agendamento_id: agId, status }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        flash(`Status: ${status}. ${data.google_status || ''}`.trim());
+        await carregarDadosGlobais();
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleConfirmarAmanha = async () => {
+    setSaving(true);
+    try {
+      const res = await fetch('/api/clinica', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'confirmar_amanha' }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        flash(
+          `Confirmações de amanhã (${data.data_alvo}): ${(data.enviados || []).length} enviado(s).`
+        );
+        await carregarDadosGlobais();
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCriarProfissional = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newProfNome.trim()) return;
+    setSaving(true);
+    try {
+      const res = await fetch('/api/clinica', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'configurar_profissional',
+          nome: newProfNome,
+          cro: newProfCro,
+          criar_no_google: true,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        setNewProfNome('');
+        setNewProfCro('');
+        flash(`Profissional ${data.profissional.nome} salvo! ${data.mensagem || ''}`);
+        await carregarDadosGlobais();
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
   if (!isOpen) return null;
 
   const subtotalOrc = orcItens.reduce((acc, i) => acc + i.valor, 0);
@@ -574,16 +749,29 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
             <div className="flex items-center gap-2 text-xs font-bold tracking-wider uppercase text-cyan-300">
               Clínica Odontológica • Jarvis Pro
               <span className="rounded-full bg-cyan-500/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-200">
-                Fases 1 &amp; 2
+                Fases 1, 2 &amp; 3
               </span>
             </div>
             <p className="text-[11px] text-zinc-400">
-              {resumo.total_pacientes} paciente(s) • {resumo.evolucoes_hoje} registro(s) hoje • Orçamentos aprovados: {formatBRL(kpis.valor_aprovado)} ({kpis.conversao_pct}% conv.)
+              {resumo.total_pacientes} paciente(s) • {agendamentos.length} consulta(s) • Orçamentos aprovados: {formatBRL(kpis.valor_aprovado)} ({kpis.conversao_pct}% conv.)
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-1.5" data-no-drag="true">
+          <button
+            type="button"
+            onClick={() => setRightMode(rightMode === 'agenda' ? 'ficha' : 'agenda')}
+            className={cn(
+              'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer',
+              rightMode === 'agenda'
+                ? 'border-teal-400/70 bg-teal-500/25 text-teal-200'
+                : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-teal-500/40'
+            )}
+          >
+            <Calendar className="size-3.5" />
+            Agenda ({agendamentos.length})
+          </button>
           <button
             type="button"
             onClick={() => setRightMode(rightMode === 'catalogo' ? 'ficha' : 'catalogo')}
@@ -704,7 +892,171 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
 
             {/* Coluna Direita */}
             <div className="flex min-h-0 flex-col rounded-xl border border-zinc-800/90 bg-zinc-900/55">
-              {rightMode === 'catalogo' ? (
+              {rightMode === 'agenda' ? (
+                <div className="flex min-h-0 flex-1 flex-col space-y-2.5 overflow-y-auto p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-2">
+                    <h3 className="flex items-center gap-2 text-sm font-bold text-teal-300">
+                      <Calendar className="size-4" />
+                      Agendas Google por Dentista + WhatsApp
+                    </h3>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={agFiltroProf}
+                        onChange={(e) => setAgFiltroProf(e.target.value)}
+                        className="rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-xs text-zinc-200"
+                      >
+                        <option value="">Todos os dentistas</option>
+                        {profissionais.map((pr) => (
+                          <option key={pr.id} value={pr.id}>{pr.nome}</option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={handleConfirmarAmanha}
+                        disabled={saving}
+                        title="Enviar confirmação no WhatsApp para todos os agendados de amanhã"
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/20 px-2.5 py-1 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/30 cursor-pointer"
+                      >
+                        <MessageCircle className="size-3.5" />
+                        Confirmar Amanhã
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Novo Agendamento */}
+                  <form
+                    onSubmit={handleAgendarConsulta}
+                    className="grid grid-cols-1 gap-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-2.5 sm:grid-cols-6"
+                  >
+                    <select
+                      value={agPacCpf || selectedPac?.cpf || ''}
+                      onChange={(e) => setAgPacCpf(e.target.value)}
+                      className="sm:col-span-2 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
+                    >
+                      <option value="">Selecione o paciente...</option>
+                      {pacientes.map((p) => (
+                        <option key={p.cpf} value={p.cpf}>
+                          #{p.codigo} {p.nome}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={agProfId}
+                      onChange={(e) => setAgProfId(e.target.value)}
+                      className="rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
+                    >
+                      {profissionais.map((pr) => (
+                        <option key={pr.id} value={pr.id}>{pr.nome}</option>
+                      ))}
+                    </select>
+                    <input
+                      type="datetime-local"
+                      required
+                      value={agDataHora}
+                      onChange={(e) => setAgDataHora(e.target.value)}
+                      className="sm:col-span-2 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
+                    />
+                    <input
+                      type="number"
+                      value={agDuracao}
+                      onChange={(e) => setAgDuracao(e.target.value)}
+                      placeholder="Min"
+                      title="Duração em minutos"
+                      className="rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
+                    />
+                    <input
+                      value={agProc}
+                      onChange={(e) => setAgProc(e.target.value)}
+                      placeholder="Procedimento"
+                      className="sm:col-span-3 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
+                    />
+                    <label className="sm:col-span-2 flex items-center gap-1.5 text-[11px] text-zinc-300">
+                      <input
+                        type="checkbox"
+                        checked={agEnviarWa}
+                        onChange={(e) => setAgEnviarWa(e.target.checked)}
+                      />
+                      Avisar no WhatsApp
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="rounded-lg bg-teal-500 px-3 py-1.5 text-xs font-bold text-zinc-950 hover:bg-teal-400 cursor-pointer"
+                    >
+                      + Agendar
+                    </button>
+                  </form>
+
+                  {/* Novo Dentista / Agenda Google */}
+                  <form onSubmit={handleCriarProfissional} className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-800/80 bg-zinc-950/40 px-2.5 py-1.5">
+                    <span className="text-[11px] font-semibold text-zinc-400">Nova Agenda Google (Dentista):</span>
+                    <input
+                      value={newProfNome}
+                      onChange={(e) => setNewProfNome(e.target.value)}
+                      placeholder="Dr(a). Nome"
+                      className="flex-1 min-w-[140px] rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-xs text-zinc-100"
+                    />
+                    <input
+                      value={newProfCro}
+                      onChange={(e) => setNewProfCro(e.target.value)}
+                      placeholder="CRO"
+                      className="w-24 rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-xs text-zinc-100"
+                    />
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="rounded border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                    >
+                      Criar Agenda
+                    </button>
+                  </form>
+
+                  {/* Lista de Consultas */}
+                  <div className="space-y-1.5">
+                    {agendamentos.length === 0 ? (
+                      <p className="py-8 text-center text-xs text-zinc-500">
+                        Nenhuma consulta agendada ainda.
+                      </p>
+                    ) : (
+                      agendamentos.map((ag) => (
+                        <div
+                          key={ag.id}
+                          className={cn(
+                            'rounded-xl border p-2.5 text-xs transition',
+                            statusAgendaClass(ag.status)
+                          )}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <Clock className="size-3.5 shrink-0" />
+                              <b>{ag.data_br} {ag.hora_inicio}–{ag.hora_fim}</b>
+                              <span>• {ag.paciente_nome} (#{ag.paciente_codigo})</span>
+                            </div>
+                            <span className="rounded-full bg-black/30 px-2 py-0.5 text-[10px] font-bold">
+                              {ag.status}
+                            </span>
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] opacity-90">
+                            <span>{ag.profissional_nome} • {ag.procedimento}</span>
+                            <div className="flex flex-wrap gap-1">
+                              {(['CONFIRMADA', 'AGUARDANDO', 'ATENDIDA', 'CANCELADA', 'FALTOU'] as const).map((st) => (
+                                <button
+                                  key={st}
+                                  type="button"
+                                  onClick={() => handleStatusConsulta(ag.id, st)}
+                                  className="rounded border border-white/15 bg-black/25 px-1.5 py-0.5 text-[10px] hover:bg-black/50 cursor-pointer"
+                                >
+                                  {st}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              ) : rightMode === 'catalogo' ? (
                 <div className="flex min-h-0 flex-1 flex-col p-3">
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-2">
                     <h3 className="flex items-center gap-2 text-sm font-bold text-emerald-300">

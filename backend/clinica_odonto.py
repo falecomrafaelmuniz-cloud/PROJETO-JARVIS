@@ -14,7 +14,7 @@ import os
 import re
 import sys
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -91,14 +91,16 @@ def _carregar_db() -> dict[str, Any]:
         return {
             "next_codigo": 1,
             "next_orcamento": 1,
+            "next_agendamento": 1,
             "pacientes": {},
             "prontuario": {},
             "orcamentos": {},
             "odontograma": {},
+            "agendamentos": [],
             "procedimentos": list(_PROCEDIMENTOS_PADRAO),
             "profissionais": [
-                {"id": "dr_rafael", "nome": "Dr. Rafael Muniz", "perfil": "Dentista", "cro": ""},
-                {"id": "secretaria", "nome": "Secretária", "perfil": "Secretária", "cro": ""},
+                {"id": "dr_rafael", "nome": "Dr. Rafael Muniz", "perfil": "Dentista", "cro": "", "calendar_id": "primary"},
+                {"id": "secretaria", "nome": "Secretária", "perfil": "Secretária", "cro": "", "calendar_id": ""},
             ],
         }
     try:
@@ -107,10 +109,12 @@ def _carregar_db() -> dict[str, Any]:
             if isinstance(data, dict):
                 data.setdefault("next_codigo", 1)
                 data.setdefault("next_orcamento", 1)
+                data.setdefault("next_agendamento", 1)
                 data.setdefault("pacientes", {})
                 data.setdefault("prontuario", {})
                 data.setdefault("orcamentos", {})
                 data.setdefault("odontograma", {})
+                data.setdefault("agendamentos", [])
                 if not data.get("procedimentos"):
                     data["procedimentos"] = list(_PROCEDIMENTOS_PADRAO)
                 data.setdefault("profissionais", [])
@@ -120,10 +124,12 @@ def _carregar_db() -> dict[str, Any]:
     return {
         "next_codigo": 1,
         "next_orcamento": 1,
+        "next_agendamento": 1,
         "pacientes": {},
         "prontuario": {},
         "orcamentos": {},
         "odontograma": {},
+        "agendamentos": [],
         "procedimentos": list(_PROCEDIMENTOS_PADRAO),
         "profissionais": [],
     }
@@ -647,6 +653,272 @@ def obter_kpis_orcamentos() -> dict[str, Any]:
     }
 
 
+_STATUS_AGENDA_CORES: dict[str, dict[str, str]] = {
+    "AGENDADA": {"label": "Agendada", "google_cor": "ciano", "hex": "#00a4a6"},
+    "CONFIRMADA": {"label": "Confirmada", "google_cor": "verde", "hex": "#14c200"},
+    "AGUARDANDO": {"label": "Aguardando", "google_cor": "ciano", "hex": "#18fff6"},
+    "EM_ATENDIMENTO": {"label": "Em Atendimento", "google_cor": "azul", "hex": "#00e6dd"},
+    "ATENDIDA": {"label": "Atendida", "google_cor": "verde", "hex": "#00aaa4"},
+    "CANCELADA": {"label": "Cancelada", "google_cor": "vermelho", "hex": "#ff6b6b"},
+    "FALTOU": {"label": "Faltou", "google_cor": "vermelho", "hex": "#ff0000"},
+    "REAGENDAR": {"label": "Reagendar", "google_cor": "cinza", "hex": "#9e9e9e"},
+}
+
+
+def _get_google_workspace():
+    try:
+        from google_workspace import google_workspace
+        return google_workspace
+    except Exception:
+        return None
+
+
+def _get_power_tools():
+    try:
+        import jarvis_power_tools as pt
+        return pt
+    except Exception:
+        return None
+
+
+def configurar_profissional_agenda(
+    nome: str,
+    profissional_id: str = "",
+    cro: str = "",
+    criar_no_google: bool = True,
+    calendar_id: str = "",
+) -> dict[str, Any]:
+    nome_s = " ".join(str(nome or "").strip().split())
+    if not nome_s:
+        return {"ok": False, "erro": "Informe o nome do profissional/dentista."}
+    db = _carregar_db()
+    profs = list(db.get("profissionais") or [])
+    pid = profissional_id.strip() or re.sub(r"[^a-z0-9]+", "_", _norm(nome_s)).strip("_")
+
+    cal_id = calendar_id.strip()
+    google_msg = ""
+    if criar_no_google and not cal_id:
+        gw = _get_google_workspace()
+        if gw is not None:
+            try:
+                criado = gw.create_calendar(
+                    summary=f"Agenda Odonto - {nome_s}",
+                    description=f"Agenda odontológica de {nome_s} (Jarvis Clínica)",
+                    color="ciano",
+                )
+                cal_id = str(criado.get("id") or "")
+                google_msg = f"Agenda Google criada ({cal_id})."
+            except Exception as err:
+                google_msg = f"Aviso Google Calendar: {err}"
+
+    item = {
+        "id": pid,
+        "nome": nome_s,
+        "perfil": "Dentista",
+        "cro": cro.strip(),
+        "calendar_id": cal_id or "primary",
+    }
+    idx = next((i for i, p in enumerate(profs) if p.get("id") == pid), -1)
+    if idx >= 0:
+        if not cal_id and profs[idx].get("calendar_id"):
+            item["calendar_id"] = profs[idx]["calendar_id"]
+        profs[idx] = item
+    else:
+        profs.append(item)
+    db["profissionais"] = profs
+    _salvar_db(db)
+    return {"ok": True, "profissional": item, "mensagem": google_msg or "Profissional salvo."}
+
+
+def _parse_data_hora(valor: str) -> datetime:
+    raw = str(valor or "").strip()
+    for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%d/%m/%Y %H:%M", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            dt = datetime.strptime(raw[:19], fmt)
+            return dt.replace(tzinfo=_TZ_SP)
+        except ValueError:
+            continue
+    dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    return dt.astimezone(_TZ_SP) if dt.tzinfo else dt.replace(tzinfo=_TZ_SP)
+
+
+def listar_agendamentos(data_filtro: str = "", profissional_id: str = "") -> dict[str, Any]:
+    db = _carregar_db()
+    ags = list(db.get("agendamentos") or [])
+    if data_filtro.strip():
+        df = data_filtro.strip()
+        ags = [a for a in ags if str(a.get("data_iso", "")).startswith(df)]
+    if profissional_id.strip():
+        ags = [a for a in ags if a.get("profissional_id") == profissional_id.strip()]
+    ags.sort(key=lambda a: a.get("inicio_iso") or "")
+    return {
+        "ok": True,
+        "agendamentos": ags,
+        "profissionais": [p for p in (db.get("profissionais") or []) if p.get("perfil") == "Dentista"],
+        "cores_status": _STATUS_AGENDA_CORES,
+    }
+
+
+def agendar_consulta(
+    cpf_ou_nome: str,
+    data_hora_inicio: str,
+    profissional_id: str = "dr_rafael",
+    duracao_min: int = 60,
+    procedimento: str = "Consulta / Avaliação",
+    observacao: str = "",
+    enviar_whatsapp: bool = True,
+) -> dict[str, Any]:
+    db = _carregar_db()
+    cpf_k = _resolver_cpf_paciente(db, cpf_ou_nome)
+    if not cpf_k:
+        return {"ok": False, "erro": "Paciente não encontrado. Cadastre o CPF primeiro."}
+    pac = db["pacientes"][cpf_k]
+
+    profs = db.get("profissionais") or []
+    prof = next((p for p in profs if p.get("id") == profissional_id or _norm(profissional_id) in _norm(p.get("nome", ""))), None)
+    if not prof:
+        prof = {"id": "dr_rafael", "nome": "Dr. Rafael Muniz", "perfil": "Dentista", "calendar_id": "primary"}
+
+    try:
+        dt_ini = _parse_data_hora(data_hora_inicio)
+    except Exception:
+        return {"ok": False, "erro": f"Data/hora inválida: '{data_hora_inicio}'. Use YYYY-MM-DD HH:MM."}
+
+    dur = max(15, int(duracao_min or 60))
+    dt_fim = dt_ini + timedelta(minutes=dur)
+    cal_id = str(prof.get("calendar_id") or "primary").strip() or "primary"
+
+    google_event_id = ""
+    google_status = ""
+    gw = _get_google_workspace()
+    if gw is not None:
+        try:
+            ev = gw.create_calendar_event(
+                summary=f"{pac['nome']} (#{pac['codigo']}) — {procedimento}",
+                start_iso=dt_ini.isoformat(),
+                end_iso=dt_fim.isoformat(),
+                description=f"Paciente: {pac['nome']} | CPF: {pac['cpf_formatado']} | Tel: {pac.get('telefone', '')}\nProcedimento: {procedimento}\nObs: {observacao}",
+                color=_STATUS_AGENDA_CORES["AGENDADA"]["google_cor"],
+                calendar_id=cal_id,
+            )
+            google_event_id = str(ev.get("id") or "")
+            google_status = "Google Calendar sincronizado"
+        except Exception as err:
+            google_status = f"Agenda local salva (Google Calendar indisponível: {err})"
+
+    num = int(db.get("next_agendamento") or 1)
+    db["next_agendamento"] = num + 1
+    ag = {
+        "id": f"ag_{num}",
+        "numero": num,
+        "cpf": cpf_k,
+        "paciente_nome": pac["nome"],
+        "paciente_codigo": pac["codigo"],
+        "paciente_telefone": pac.get("telefone", ""),
+        "profissional_id": prof["id"],
+        "profissional_nome": prof["nome"],
+        "data_iso": dt_ini.strftime("%Y-%m-%d"),
+        "data_br": dt_ini.strftime("%d/%m/%Y"),
+        "hora_inicio": dt_ini.strftime("%H:%M"),
+        "hora_fim": dt_fim.strftime("%H:%M"),
+        "inicio_iso": dt_ini.isoformat(),
+        "fim_iso": dt_fim.isoformat(),
+        "duracao_min": dur,
+        "procedimento": procedimento.strip() or "Consulta",
+        "observacao": observacao.strip(),
+        "status": "AGENDADA",
+        "google_calendar_id": cal_id,
+        "google_event_id": google_event_id,
+        "confirmacao_1dia_enviada": False,
+        "criado_em": _agora_iso(),
+    }
+    db["agendamentos"].append(ag)
+
+    wa_status = ""
+    if enviar_whatsapp and (pac.get("telefone") or pac.get("nome")):
+        pt = _get_power_tools()
+        if pt is not None:
+            destino = pac.get("telefone") or pac["nome"]
+            msg_wa = (
+                f"Olá {pac['nome'].split()[0]}! Sua consulta odontológica foi agendada para "
+                f"{ag['data_br']} às {ag['hora_inicio']} com {prof['nome']} ({ag['procedimento']})."
+            )
+            try:
+                wa_status = pt.enviar_whatsapp_automatico(destino, msg_wa, True)
+            except Exception as err:
+                wa_status = f"WhatsApp não enviado: {err}"
+
+    db["prontuario"].setdefault(cpf_k, []).append({
+        "id": f"pr_{int(datetime.now(_TZ_SP).timestamp() * 1000)}",
+        "cpf": cpf_k,
+        "criado_em": _agora_iso(),
+        "data_hora_br": _agora_br(),
+        "autor_nome": prof["nome"],
+        "autor_perfil": "Secretária",
+        "tipo": "whatsapp" if "enviado" in wa_status.lower() else "nota",
+        "marcador": "Agendamento",
+        "procedimento": ag["procedimento"],
+        "texto": f"Consulta agendada para {ag['data_br']} às {ag['hora_inicio']} com {prof['nome']}. {wa_status}".strip(),
+    })
+    _salvar_db(db)
+    return {"ok": True, "agendamento": ag, "google_status": google_status, "whatsapp_status": wa_status}
+
+
+def alterar_status_consulta(agendamento_id: str, novo_status: str) -> dict[str, Any]:
+    st = str(novo_status or "").strip().upper()
+    if st not in _STATUS_AGENDA_CORES:
+        return {"ok": False, "erro": f"Status inválido. Use: {', '.join(_STATUS_AGENDA_CORES.keys())}"}
+    db = _carregar_db()
+    ag = next((a for a in (db.get("agendamentos") or []) if a.get("id") == agendamento_id), None)
+    if not ag:
+        return {"ok": False, "erro": "Agendamento não encontrado."}
+
+    ag["status"] = st
+    google_msg = ""
+    if ag.get("google_event_id"):
+        gw = _get_google_workspace()
+        if gw is not None:
+            try:
+                gw.change_event_color(
+                    ag["google_event_id"],
+                    _STATUS_AGENDA_CORES[st]["google_cor"],
+                    calendar_id=ag.get("google_calendar_id") or "primary",
+                )
+                google_msg = f"Cor atualizada no Google Calendar ({_STATUS_AGENDA_CORES[st]['google_cor']})."
+            except Exception as err:
+                google_msg = f"Aviso Google: {err}"
+
+    _salvar_db(db)
+    return {"ok": True, "agendamento": ag, "google_status": google_msg}
+
+
+def disparar_confirmacoes_amanha() -> dict[str, Any]:
+    db = _carregar_db()
+    amanha = (datetime.now(_TZ_SP) + timedelta(days=1)).strftime("%Y-%m-%d")
+    pt = _get_power_tools()
+    enviados = []
+    erros = []
+    for ag in db.get("agendamentos") or []:
+        if ag.get("data_iso") == amanha and ag.get("status") == "AGENDADA" and not ag.get("confirmacao_1dia_enviada"):
+            destino = ag.get("paciente_telefone") or ag.get("paciente_nome")
+            if not destino or pt is None:
+                erros.append(f"{ag.get('paciente_nome')}: sem telefone/WhatsApp")
+                continue
+            msg = (
+                f"Olá {str(ag.get('paciente_nome', '')).split()[0]}! Lembrando da sua consulta odontológica "
+                f"amanhã ({ag['data_br']}) às {ag['hora_inicio']} com {ag['profissional_nome']}. "
+                "Podemos confirmar sua presença? Responda SIM para confirmar ou REAGENDAR se precisar trocar."
+            )
+            res = pt.enviar_whatsapp_automatico(destino, msg, True)
+            if "enviado" in res.lower():
+                ag["confirmacao_1dia_enviada"] = True
+                enviados.append(ag["paciente_nome"])
+            else:
+                erros.append(f"{ag['paciente_nome']}: {res}")
+    _salvar_db(db)
+    return {"ok": True, "data_alvo": amanha, "enviados": enviados, "erros": erros}
+
+
 def _cli() -> None:
     raw = sys.stdin.read().strip()
     req = json.loads(raw) if raw else {}
@@ -715,6 +987,30 @@ def _cli() -> None:
         )
     elif action == "kpis_orcamentos":
         out = obter_kpis_orcamentos()
+    elif action == "listar_agendamentos":
+        out = listar_agendamentos(req.get("data_filtro", ""), req.get("profissional_id", ""))
+    elif action == "configurar_profissional":
+        out = configurar_profissional_agenda(
+            nome=req.get("nome", ""),
+            profissional_id=req.get("id", ""),
+            cro=req.get("cro", ""),
+            criar_no_google=bool(req.get("criar_no_google", True)),
+            calendar_id=req.get("calendar_id", ""),
+        )
+    elif action == "agendar_consulta":
+        out = agendar_consulta(
+            cpf_ou_nome=req.get("cpf", ""),
+            data_hora_inicio=req.get("data_hora_inicio", ""),
+            profissional_id=req.get("profissional_id", "dr_rafael"),
+            duracao_min=int(req.get("duracao_min") or 60),
+            procedimento=req.get("procedimento", "Consulta"),
+            observacao=req.get("observacao", ""),
+            enviar_whatsapp=bool(req.get("enviar_whatsapp", True)),
+        )
+    elif action == "status_consulta":
+        out = alterar_status_consulta(req.get("agendamento_id", ""), req.get("status", ""))
+    elif action == "confirmar_amanha":
+        out = disparar_confirmacoes_amanha()
     else:
         out = {"ok": False, "erro": f"Ação '{action}' desconhecida."}
     sys.stdout.write(json.dumps(out, ensure_ascii=False))

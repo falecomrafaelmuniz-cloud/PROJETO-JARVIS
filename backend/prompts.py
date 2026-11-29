@@ -88,6 +88,7 @@ _INSTRUCAO_BASE_TEMPLATE = """
   * Anotar evolução no prontuário (folha contínua) -> `clinica_registrar_prontuario(cpf_ou_nome=..., texto=..., autor_perfil='Dentista'|'Secretária')`.
   * Ler prontuário -> `clinica_ler_prontuario(cpf_ou_nome=...)`.
   * Procedimentos e Orçamentos -> `clinica_listar_procedimentos(area=...)`, `clinica_criar_orcamento(...)`, `clinica_aprovar_orcamento(...)`.
+  * Agenda Google + WhatsApp -> `clinica_agendar_consulta(...)`, `clinica_status_consulta(...)`, `clinica_confirmar_amanha_whatsapp()`.
 
 # Memória de Curto Prazo (Continuidade da Conversa)
 - Você possui `consultar_memoria_curto_prazo`: registro com horário das últimas falas do usuário, suas respostas e ações executadas.

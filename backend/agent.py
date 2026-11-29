@@ -858,6 +858,57 @@ class Assistant(Agent):
 
     @function_tool(
         description=(
+            "Agenda consulta odontológica para um paciente na agenda Google do dentista e envia o horário no WhatsApp. "
+            "`data_hora_inicio` no formato 'YYYY-MM-DD HH:MM'."
+        )
+    )
+    async def clinica_agendar_consulta(
+        self,
+        cpf_ou_nome: str,
+        data_hora_inicio: str,
+        dentista: str = "dr_rafael",
+        procedimento: str = "Consulta",
+        duracao_min: int = 60,
+    ) -> str:
+        res = await asyncio.to_thread(
+            clinica_odonto.agendar_consulta,
+            cpf_ou_nome,
+            data_hora_inicio,
+            dentista,
+            duracao_min,
+            procedimento,
+            "",
+            True,
+        )
+        if not res.get("ok"):
+            return res.get("erro") or "Erro ao agendar consulta."
+        ag = res["agendamento"]
+        return f"Consulta #{ag['numero']} agendada para {ag['paciente_nome']} em {ag['data_br']} às {ag['hora_inicio']} ({ag['profissional_nome']}). {res.get('google_status', '')} {res.get('whatsapp_status', '')}".strip()
+
+    @function_tool(
+        description=(
+            "Altera o status de uma consulta (AGENDADA, CONFIRMADA, AGUARDANDO, ATENDIDA, CANCELADA, FALTOU, REAGENDAR) "
+            "e muda automaticamente a cor do evento no Google Calendar."
+        )
+    )
+    async def clinica_status_consulta(self, agendamento_id: str, novo_status: str) -> str:
+        res = await asyncio.to_thread(clinica_odonto.alterar_status_consulta, agendamento_id, novo_status)
+        if not res.get("ok"):
+            return res.get("erro") or "Erro ao alterar status."
+        ag = res["agendamento"]
+        return f"Consulta #{ag['numero']} de {ag['paciente_nome']} alterada para {ag['status']}. {res.get('google_status', '')}".strip()
+
+    @function_tool(
+        description="Envia mensagens automáticas no WhatsApp confirmando todas as consultas agendadas para amanhã (1 dia antes)."
+    )
+    async def clinica_confirmar_amanha_whatsapp(self) -> str:
+        res = await asyncio.to_thread(clinica_odonto.disparar_confirmacoes_amanha)
+        env = res.get("enviados") or []
+        errs = res.get("erros") or []
+        return f"Confirmações de amanhã ({res.get('data_alvo')}): {len(env)} enviado(s) ({', '.join(env) or 'nenhum'}). Pendências: {len(errs)}."
+
+    @function_tool(
+        description=(
             "Consulta a MEMÓRIA DE CURTO PRAZO: os últimos eventos desta conversa (falas do usuário, "
             "suas respostas e ações/ferramentas executadas, com horário). Use SEMPRE que o usuário se referir "
             "ao que acabou de acontecer: 'o que você acabou de falar/abrir/fazer?', 'fecha ele', 'repete', "
