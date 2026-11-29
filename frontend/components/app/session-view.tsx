@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { LayoutGrid, MessageCircle, Sparkles, Stethoscope } from 'lucide-react';
+import { LayoutGrid, MessageCircle, Sparkles } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   useRemoteParticipants,
@@ -1426,22 +1426,6 @@ export const SessionView = ({
                   >
                     <MessageCircle className="size-3.5" />
                     <span className="hidden sm:inline">WhatsApp</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-no-drag="true"
-                    title="Abrir/Fechar Painel da Clínica Odontológica"
-                    aria-label="Clínica Odontológica"
-                    onClick={() => toggleHudPanel('clinica')}
-                    className={cn(
-                      'inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition cursor-pointer',
-                      hudPanels.clinica
-                        ? 'border-cyan-400/70 bg-cyan-500/25 text-cyan-200 shadow-[0_0_16px_rgba(34,211,238,0.28)]'
-                        : 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300/90 hover:border-cyan-400/60 hover:bg-cyan-500/20'
-                    )}
-                  >
-                    <Stethoscope className="size-3.5" />
-                    <span className="hidden sm:inline">Clínica</span>
                   </button>
                   <button
                     type="button"
