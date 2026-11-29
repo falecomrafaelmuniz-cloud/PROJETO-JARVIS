@@ -64,12 +64,38 @@ def validar_cpf(cpf: str) -> bool:
     return dig2 == int(d[10])
 
 
+_PROCEDIMENTOS_PADRAO: list[dict[str, Any]] = [
+    {"id": "prev_avaliacao", "area": "Prevenção", "nome": "Consulta / Avaliação Clínica", "valor_padrao": 150.0, "comissao_pct": 40.0},
+    {"id": "prev_profilaxia", "area": "Prevenção", "nome": "Profilaxia + Raspagem Supragengival", "valor_padrao": 250.0, "comissao_pct": 40.0},
+    {"id": "dent_rest_1f", "area": "Dentística", "nome": "Restauração Resina Composta (1 face)", "valor_padrao": 280.0, "comissao_pct": 40.0},
+    {"id": "dent_rest_2f", "area": "Dentística", "nome": "Restauração Resina Composta (2+ faces)", "valor_padrao": 360.0, "comissao_pct": 40.0},
+    {"id": "dent_clareamento", "area": "Estética / HOF", "nome": "Clareamento Dental Combinado", "valor_padrao": 1200.0, "comissao_pct": 40.0},
+    {"id": "endo_unirradicular", "area": "Endodontia", "nome": "Tratamento de Canal Unirradicular", "valor_padrao": 750.0, "comissao_pct": 50.0},
+    {"id": "endo_molar", "area": "Endodontia", "nome": "Tratamento de Canal Molar", "valor_padrao": 1150.0, "comissao_pct": 50.0},
+    {"id": "perio_raspagem", "area": "Periodontia", "nome": "Raspagem Subgengival por Quadrante", "valor_padrao": 350.0, "comissao_pct": 45.0},
+    {"id": "cir_exodontia", "area": "Cirurgia", "nome": "Exodontia Simples", "valor_padrao": 350.0, "comissao_pct": 45.0},
+    {"id": "cir_siso", "area": "Cirurgia", "nome": "Exodontia de Siso Incluso / Semi-incluso", "valor_padrao": 850.0, "comissao_pct": 50.0},
+    {"id": "imp_implante", "area": "Implantodontia", "nome": "Implante Dentário (Cirúrgico)", "valor_padrao": 2800.0, "comissao_pct": 50.0},
+    {"id": "imp_coroa", "area": "Implantodontia", "nome": "Coroa sobre Implante", "valor_padrao": 2200.0, "comissao_pct": 45.0},
+    {"id": "prot_coroa", "area": "Prótese", "nome": "Coroa em Porcelana / Zircônia", "valor_padrao": 1950.0, "comissao_pct": 45.0},
+    {"id": "prot_total", "area": "Prótese", "nome": "Prótese Total (por arcada)", "valor_padrao": 2600.0, "comissao_pct": 45.0},
+    {"id": "orto_instalacao", "area": "Ortodontia", "nome": "Instalação Aparelho Ortodôntico", "valor_padrao": 900.0, "comissao_pct": 45.0},
+    {"id": "orto_manutencao", "area": "Ortodontia", "nome": "Manutenção Ortodôntica Mensal", "valor_padrao": 220.0, "comissao_pct": 45.0},
+    {"id": "hof_toxina", "area": "Estética / HOF", "nome": "Toxina Botulínica Terapêutica / Estética", "valor_padrao": 1400.0, "comissao_pct": 45.0},
+    {"id": "ped_consulta", "area": "Odontopediatria", "nome": "Atendimento Odontopediátrico", "valor_padrao": 240.0, "comissao_pct": 45.0},
+]
+
+
 def _carregar_db() -> dict[str, Any]:
     if not os.path.isfile(_DB_PATH):
         return {
             "next_codigo": 1,
+            "next_orcamento": 1,
             "pacientes": {},
             "prontuario": {},
+            "orcamentos": {},
+            "odontograma": {},
+            "procedimentos": list(_PROCEDIMENTOS_PADRAO),
             "profissionais": [
                 {"id": "dr_rafael", "nome": "Dr. Rafael Muniz", "perfil": "Dentista", "cro": ""},
                 {"id": "secretaria", "nome": "Secretária", "perfil": "Secretária", "cro": ""},
@@ -80,13 +106,27 @@ def _carregar_db() -> dict[str, Any]:
             data = json.load(fp)
             if isinstance(data, dict):
                 data.setdefault("next_codigo", 1)
+                data.setdefault("next_orcamento", 1)
                 data.setdefault("pacientes", {})
                 data.setdefault("prontuario", {})
+                data.setdefault("orcamentos", {})
+                data.setdefault("odontograma", {})
+                if not data.get("procedimentos"):
+                    data["procedimentos"] = list(_PROCEDIMENTOS_PADRAO)
                 data.setdefault("profissionais", [])
                 return data
     except Exception:
         pass
-    return {"next_codigo": 1, "pacientes": {}, "prontuario": {}, "profissionais": []}
+    return {
+        "next_codigo": 1,
+        "next_orcamento": 1,
+        "pacientes": {},
+        "prontuario": {},
+        "orcamentos": {},
+        "odontograma": {},
+        "procedimentos": list(_PROCEDIMENTOS_PADRAO),
+        "profissionais": [],
+    }
 
 
 def _salvar_db(data: dict[str, Any]) -> None:
@@ -334,7 +374,10 @@ def obter_paciente(cpf_ou_codigo: str) -> dict[str, Any]:
     pac = db["pacientes"][cpf_k]
     entradas = list(db["prontuario"].get(cpf_k) or [])
     entradas.sort(key=lambda e: e.get("criado_em") or "", reverse=True)
-    return {"ok": True, "paciente": pac, "prontuario": entradas}
+    orcs = list(db["orcamentos"].get(cpf_k) or [])
+    orcs.sort(key=lambda o: o.get("criado_em") or "", reverse=True)
+    odonto = db["odontograma"].get(cpf_k) or {}
+    return {"ok": True, "paciente": pac, "prontuario": entradas, "orcamentos": orcs, "odontograma": odonto}
 
 
 def adicionar_registro_prontuario(
@@ -396,6 +439,214 @@ def obter_resumo_clinica() -> dict[str, Any]:
     }
 
 
+def listar_procedimentos(area: str = "") -> dict[str, Any]:
+    db = _carregar_db()
+    procs = list(db.get("procedimentos") or [])
+    areas = sorted({str(p.get("area") or "Outros") for p in procs})
+    if area.strip():
+        a_norm = _norm(area)
+        procs = [p for p in procs if a_norm in _norm(p.get("area", ""))]
+    procs.sort(key=lambda p: (str(p.get("area", "")), str(p.get("nome", ""))))
+    return {"ok": True, "procedimentos": procs, "areas": areas}
+
+
+def salvar_procedimento(
+    area: str,
+    nome: str,
+    valor_padrao: float,
+    comissao_pct: float = 40.0,
+    proc_id: str = "",
+) -> dict[str, Any]:
+    area_s = " ".join(str(area or "Outros").strip().split())
+    nome_s = " ".join(str(nome or "").strip().split())
+    if not nome_s:
+        return {"ok": False, "erro": "Informe o nome do procedimento."}
+    db = _carregar_db()
+    procs = list(db.get("procedimentos") or [])
+    pid = proc_id.strip() or f"proc_{int(datetime.now(_TZ_SP).timestamp() * 1000)}"
+    item = {
+        "id": pid,
+        "area": area_s,
+        "nome": nome_s,
+        "valor_padrao": round(float(valor_padrao or 0.0), 2),
+        "comissao_pct": round(float(comissao_pct or 40.0), 1),
+    }
+    idx = next((i for i, p in enumerate(procs) if p.get("id") == pid), -1)
+    if idx >= 0:
+        procs[idx] = item
+    else:
+        procs.append(item)
+    db["procedimentos"] = procs
+    _salvar_db(db)
+    return {"ok": True, "procedimento": item}
+
+
+def atualizar_dente_odontograma(
+    cpf_ou_codigo: str,
+    dente_regiao: str,
+    status: str,
+    nota: str = "",
+) -> dict[str, Any]:
+    db = _carregar_db()
+    cpf_k = _resolver_cpf_paciente(db, cpf_ou_codigo)
+    if not cpf_k:
+        return {"ok": False, "erro": "Paciente não encontrado."}
+    dente = str(dente_regiao or "").strip()
+    if not dente:
+        return {"ok": False, "erro": "Informe o dente ou região (ex.: 11, 46, Arcada Superior)."}
+    odonto = db["odontograma"].setdefault(cpf_k, {})
+    if _norm(status) in ("limpar", "remover", "sadio"):
+        odonto.pop(dente, None)
+    else:
+        odonto[dente] = {
+            "dente": dente,
+            "status": str(status).strip(),
+            "nota": str(nota or "").strip(),
+            "atualizado_em": _agora_br(),
+        }
+    db["pacientes"][cpf_k]["atualizado_em"] = _agora_iso()
+    _salvar_db(db)
+    return {"ok": True, "odontograma": odonto}
+
+
+def criar_orcamento(
+    cpf_ou_codigo: str,
+    itens: list[dict[str, Any]],
+    profissional: str = "Dr. Rafael Muniz",
+    desconto: float = 0.0,
+    observacao: str = "",
+) -> dict[str, Any]:
+    if not itens:
+        return {"ok": False, "erro": "Adicione pelo menos um procedimento ao orçamento."}
+    db = _carregar_db()
+    cpf_k = _resolver_cpf_paciente(db, cpf_ou_codigo)
+    if not cpf_k:
+        return {"ok": False, "erro": "Paciente não encontrado para gerar orçamento."}
+
+    itens_norm = []
+    subtotal = 0.0
+    for it in itens:
+        nome_p = str(it.get("nome") or it.get("procedimento") or "").strip()
+        if not nome_p:
+            continue
+        area_p = str(it.get("area") or "Outros").strip()
+        regiao = str(it.get("dente_regiao") or "Boca toda").strip()
+        valor = round(float(it.get("valor") or it.get("valor_padrao") or 0.0), 2)
+        subtotal += valor
+        itens_norm.append({
+            "procedimento": nome_p,
+            "area": area_p,
+            "dente_regiao": regiao,
+            "valor": valor,
+            "status_execucao": "PENDENTE",
+        })
+    if not itens_norm:
+        return {"ok": False, "erro": "Nenhum item válido informado."}
+
+    desc = max(0.0, round(float(desconto or 0.0), 2))
+    total = max(0.0, round(subtotal - desc, 2))
+    num = int(db.get("next_orcamento") or 1)
+    db["next_orcamento"] = num + 1
+    orc = {
+        "id": f"orc_{num}",
+        "numero": num,
+        "cpf": cpf_k,
+        "profissional": (profissional or "Dr. Rafael Muniz").strip(),
+        "itens": itens_norm,
+        "subtotal": round(subtotal, 2),
+        "desconto": desc,
+        "total": total,
+        "status": "PENDENTE",
+        "observacao": str(observacao or "").strip(),
+        "criado_em": _agora_iso(),
+        "data_hora_br": _agora_br(),
+        "aprovado_em": "",
+    }
+    db["orcamentos"].setdefault(cpf_k, []).append(orc)
+    db["pacientes"][cpf_k]["atualizado_em"] = _agora_iso()
+    _salvar_db(db)
+    return {"ok": True, "orcamento": orc, "paciente": db["pacientes"][cpf_k]}
+
+
+def alterar_status_orcamento(
+    cpf_ou_codigo: str,
+    orcamento_id: str,
+    novo_status: str,
+) -> dict[str, Any]:
+    db = _carregar_db()
+    cpf_k = _resolver_cpf_paciente(db, cpf_ou_codigo)
+    if not cpf_k:
+        return {"ok": False, "erro": "Paciente não encontrado."}
+    orcs = db["orcamentos"].get(cpf_k) or []
+    alvo = next((o for o in orcs if o.get("id") == orcamento_id), None)
+    if not alvo:
+        return {"ok": False, "erro": "Orçamento não encontrado."}
+
+    st = str(novo_status or "").strip().upper()
+    if st not in ("PENDENTE", "APROVADO", "CANCELADO"):
+        return {"ok": False, "erro": "Status inválido (use PENDENTE, APROVADO ou CANCELADO)."}
+    alvo["status"] = st
+    if st == "APROVADO":
+        alvo["aprovado_em"] = _agora_br()
+        odonto = db["odontograma"].setdefault(cpf_k, {})
+        for it in alvo.get("itens") or []:
+            reg = str(it.get("dente_regiao") or "").strip()
+            if reg and reg not in ("Boca toda", "Boca toda (arcadas)"):
+                odonto[reg] = {
+                    "dente": reg,
+                    "status": "A fazer",
+                    "nota": it.get("procedimento", ""),
+                    "atualizado_em": _agora_br(),
+                }
+        db["prontuario"].setdefault(cpf_k, []).append({
+            "id": f"pr_{int(datetime.now(_TZ_SP).timestamp() * 1000)}",
+            "cpf": cpf_k,
+            "criado_em": _agora_iso(),
+            "data_hora_br": _agora_br(),
+            "autor_nome": alvo.get("profissional") or "Sistema",
+            "autor_perfil": "Sistema",
+            "tipo": "nota",
+            "marcador": "Orçamento Aprovado",
+            "procedimento": f"Orçamento #{alvo.get('numero')} (R$ {alvo.get('total', 0):.2f})",
+            "texto": f"Orçamento #{alvo.get('numero')} aprovado no valor de R$ {alvo.get('total', 0):.2f} ({len(alvo.get('itens') or [])} procedimento(s)).",
+        })
+    db["pacientes"][cpf_k]["atualizado_em"] = _agora_iso()
+    _salvar_db(db)
+    return {"ok": True, "orcamento": alvo}
+
+
+def obter_kpis_orcamentos() -> dict[str, Any]:
+    db = _carregar_db()
+    total_qtd = 0
+    valor_orcado = 0.0
+    valor_aprovado = 0.0
+    valor_cancelado = 0.0
+    qtd_aprovado = 0
+    for orcs in (db.get("orcamentos") or {}).values():
+        for o in orcs:
+            total_qtd += 1
+            v = float(o.get("total") or 0.0)
+            valor_orcado += v
+            st = o.get("status")
+            if st == "APROVADO":
+                qtd_aprovado += 1
+                valor_aprovado += v
+            elif st == "CANCELADO":
+                valor_cancelado += v
+    conv = round((qtd_aprovado / total_qtd) * 100.0, 1) if total_qtd else 0.0
+    ticket = round((valor_aprovado / qtd_aprovado), 2) if qtd_aprovado else 0.0
+    return {
+        "ok": True,
+        "total_orcamentos": total_qtd,
+        "aprovados": qtd_aprovado,
+        "valor_orcado": round(valor_orcado, 2),
+        "valor_aprovado": round(valor_aprovado, 2),
+        "valor_cancelado": round(valor_cancelado, 2),
+        "conversao_pct": conv,
+        "ticket_medio": ticket,
+    }
+
+
 def _cli() -> None:
     raw = sys.stdin.read().strip()
     req = json.loads(raw) if raw else {}
@@ -431,6 +682,39 @@ def _cli() -> None:
             marcador=req.get("marcador", ""),
             procedimento=req.get("procedimento", ""),
         )
+    elif action == "listar_procedimentos":
+        out = listar_procedimentos(req.get("area", ""))
+    elif action == "salvar_procedimento":
+        out = salvar_procedimento(
+            area=req.get("area", "Outros"),
+            nome=req.get("nome", ""),
+            valor_padrao=float(req.get("valor_padrao") or 0),
+            comissao_pct=float(req.get("comissao_pct") or 40),
+            proc_id=req.get("id", ""),
+        )
+    elif action == "atualizar_odontograma":
+        out = atualizar_dente_odontograma(
+            cpf_ou_codigo=req.get("cpf", ""),
+            dente_regiao=req.get("dente_regiao", ""),
+            status=req.get("status", ""),
+            nota=req.get("nota", ""),
+        )
+    elif action == "criar_orcamento":
+        out = criar_orcamento(
+            cpf_ou_codigo=req.get("cpf", ""),
+            itens=req.get("itens") or [],
+            profissional=req.get("profissional", "Dr. Rafael Muniz"),
+            desconto=float(req.get("desconto") or 0),
+            observacao=req.get("observacao", ""),
+        )
+    elif action == "status_orcamento":
+        out = alterar_status_orcamento(
+            cpf_ou_codigo=req.get("cpf", ""),
+            orcamento_id=req.get("orcamento_id", ""),
+            novo_status=req.get("status", ""),
+        )
+    elif action == "kpis_orcamentos":
+        out = obter_kpis_orcamentos()
     else:
         out = {"ok": False, "erro": f"Ação '{action}' desconhecida."}
     sys.stdout.write(json.dumps(out, ensure_ascii=False))

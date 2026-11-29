@@ -803,6 +803,60 @@ class Assistant(Agent):
         return f"Prontuário de {pac['nome']} (#{pac['codigo']}):\n" + "\n".join(linhas)
 
     @function_tool(
+        description="Lista os procedimentos odontológicos do catálogo classificados por área/especialidade."
+    )
+    async def clinica_listar_procedimentos(self, area: str = "") -> str:
+        res = await asyncio.to_thread(clinica_odonto.listar_procedimentos, area)
+        procs = res.get("procedimentos") or []
+        if not procs:
+            return "Nenhum procedimento encontrado."
+        linhas = [f"[{p['area']}] {p['nome']} — R$ {p['valor_padrao']:.2f}" for p in procs[:15]]
+        return "\n".join(linhas)
+
+    @function_tool(
+        description=(
+            "Cria um orçamento odontológico para um paciente (por CPF ou nome) informando o procedimento, dente/região e valor opcional."
+        )
+    )
+    async def clinica_criar_orcamento(
+        self,
+        cpf_ou_nome: str,
+        procedimento: str,
+        dente_regiao: str = "Boca toda",
+        valor: float = 0.0,
+        desconto: float = 0.0,
+    ) -> str:
+        cat = await asyncio.to_thread(clinica_odonto.listar_procedimentos, "")
+        procs = cat.get("procedimentos") or []
+        q = clinica_odonto._norm(procedimento)
+        achado = next((p for p in procs if q in clinica_odonto._norm(p.get("nome", ""))), None)
+        area = achado["area"] if achado else "Outros"
+        nome_p = achado["nome"] if achado else procedimento
+        val = float(valor or (achado["valor_padrao"] if achado else 0.0))
+        res = await asyncio.to_thread(
+            clinica_odonto.criar_orcamento,
+            cpf_ou_nome,
+            [{"area": area, "procedimento": nome_p, "dente_regiao": dente_regiao, "valor": val}],
+            "Dr. Rafael Muniz",
+            desconto,
+        )
+        if not res.get("ok"):
+            return res.get("erro") or "Erro ao criar orçamento."
+        orc = res["orcamento"]
+        pac = res["paciente"]
+        return f"Orçamento #{orc['numero']} criado para {pac['nome']}: {nome_p} ({dente_regiao}) = R$ {orc['total']:.2f} (id={orc['id']})."
+
+    @function_tool(
+        description="Aprova um orçamento pelo ID (ex.: 'orc_1') para um paciente, marcando os dentes no odontograma."
+    )
+    async def clinica_aprovar_orcamento(self, cpf_ou_nome: str, orcamento_id: str) -> str:
+        res = await asyncio.to_thread(clinica_odonto.alterar_status_orcamento, cpf_ou_nome, orcamento_id, "APROVADO")
+        if not res.get("ok"):
+            return res.get("erro") or "Erro ao aprovar orçamento."
+        orc = res["orcamento"]
+        return f"Orçamento #{orc['numero']} (R$ {orc['total']:.2f}) aprovado e lançado no odontograma/prontuário!"
+
+    @function_tool(
         description=(
             "Consulta a MEMÓRIA DE CURTO PRAZO: os últimos eventos desta conversa (falas do usuário, "
             "suas respostas e ações/ferramentas executadas, com horário). Use SEMPRE que o usuário se referir "
