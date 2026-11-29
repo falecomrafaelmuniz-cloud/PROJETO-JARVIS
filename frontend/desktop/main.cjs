@@ -110,13 +110,16 @@ function cleanupProcesses() {
 
 let savedBounds = null;
 let savedMaxBounds = null;
+let boundsBeforeMinimize = null;
+let isWindowPseudoMaximized = false;
 
 async function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1320,
     height: 840,
-    minWidth: 100,
-    minHeight: 100,
+    minWidth: 320,
+    minHeight: 220,
+    resizable: true,
     title: 'JARVIS SYSTEM V3.0',
     transparent: true,
     frame: false,
@@ -130,6 +133,29 @@ async function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       devTools: false,
     },
+  });
+
+  mainWindow.on('minimize', () => {
+    if (!mainWindow) return;
+    if (!boundsBeforeMinimize) {
+      try {
+        const b = mainWindow.getBounds();
+        if (b && b.width > 50 && b.height > 50 && b.x > -10000) {
+          boundsBeforeMinimize = { ...b };
+        }
+      } catch {}
+    }
+  });
+
+  mainWindow.on('restore', () => {
+    if (!mainWindow || !boundsBeforeMinimize) return;
+    const target = { ...boundsBeforeMinimize };
+    boundsBeforeMinimize = null;
+    setTimeout(() => {
+      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMinimized()) {
+        mainWindow.setBounds(target);
+      }
+    }, 35);
   });
 
   mainWindow.on('maximize', () => {
@@ -170,7 +196,7 @@ async function createWindow() {
       mainWindow.setBounds({ x, y, width: targetSize, height: targetSize });
     } else {
       mainWindow.setAlwaysOnTop(false);
-      mainWindow.setMinimumSize(960, 640);
+      mainWindow.setMinimumSize(320, 220);
       if (savedBounds && savedBounds.width > 300) {
         mainWindow.setBounds(savedBounds);
       } else {
@@ -193,7 +219,14 @@ async function createWindow() {
 
   ipcMain.removeAllListeners('jarvis:minimize-window');
   ipcMain.on('jarvis:minimize-window', () => {
-    if (mainWindow) mainWindow.minimize();
+    if (!mainWindow) return;
+    try {
+      const current = mainWindow.getBounds();
+      if (current && current.width > 50 && current.height > 50 && current.x > -10000) {
+        boundsBeforeMinimize = { ...current };
+      }
+    } catch {}
+    mainWindow.minimize();
   });
 
   ipcMain.removeHandler('jarvis:toggle-maximize-window');
@@ -203,10 +236,11 @@ async function createWindow() {
     const display = screen.getDisplayMatching(current);
     const workArea = display.workArea;
     const alreadyMaximized =
-      Math.abs(current.width - workArea.width) <= 8 &&
-      Math.abs(current.height - workArea.height) <= 8;
+      isWindowPseudoMaximized ||
+      (Math.abs(current.width - workArea.width) <= 8 &&
+        Math.abs(current.height - workArea.height) <= 8);
 
-    if (alreadyMaximized || savedMaxBounds) {
+    if (alreadyMaximized) {
       const target = savedMaxBounds || { width: 1320, height: 840 };
       if (target.x !== undefined && target.y !== undefined) {
         mainWindow.setBounds(target);
@@ -215,9 +249,11 @@ async function createWindow() {
         mainWindow.center();
       }
       savedMaxBounds = null;
+      isWindowPseudoMaximized = false;
       return false;
     } else {
-      savedMaxBounds = current;
+      savedMaxBounds = { ...current };
+      isWindowPseudoMaximized = true;
       mainWindow.setBounds(workArea);
       return true;
     }
