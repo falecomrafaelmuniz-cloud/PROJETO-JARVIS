@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { MessageCircle, Stethoscope } from 'lucide-react';
+import { LayoutGrid, MessageCircle, Sparkles, Stethoscope } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   useRemoteParticipants,
@@ -24,7 +24,6 @@ import { ClockWidget } from '@/components/app/clock-widget';
 import { EmailComposer } from '@/components/app/email-composer';
 import {
   DEFAULT_HUD_PANELS,
-  HudMenu,
   type HudPanelId,
   type HudPanelsState,
 } from '@/components/app/hud-menu';
@@ -40,6 +39,7 @@ import { QuantumParticleOrb } from '@/components/app/quantum-particle-orb';
 import { VideoStudioPanel } from '@/components/app/video-studio-panel';
 import { JarvisSidebar } from '@/components/app/jarvis-sidebar';
 import { DataSourcesPanel } from '@/components/app/data-sources-panel';
+import { MemoriesPanel } from '@/components/app/memories-panel';
 import { PowerHubPanel } from '@/components/app/power-hub-panel';
 import { WhatsAppPanel } from '@/components/app/whatsapp-panel';
 import { ClinicaOdontoPanel } from '@/components/app/clinica-odonto-panel';
@@ -315,6 +315,7 @@ export const SessionView = ({
   const [chatOpen, setChatOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [dataSourcesOpen, setDataSourcesOpen] = useState(false);
+  const [memoriesOpen, setMemoriesOpen] = useState(false);
   const [hudPanels, setHudPanels] = useState<HudPanelsState>(DEFAULT_HUD_PANELS);
   const hudPanelsRef = useRef<HudPanelsState>(DEFAULT_HUD_PANELS);
   useEffect(() => {
@@ -856,32 +857,71 @@ export const SessionView = ({
           setDataSourcesOpen((prev) => !prev);
           break;
         case 'memory':
-          setHudPanels((p) => ({ ...p, neural: !p.neural }));
+          setMemoriesOpen((prev) => !prev);
           break;
         case 'monitoring':
-          setHudPanels((p) => ({ ...p, system: !p.system }));
+          toggleHudPanel('system');
           break;
         case 'finance':
-          setHudPanels((p) => ({ ...p, trader: !p.trader }));
+          toggleHudPanel('trader');
           break;
         case 'powerhub':
-          setHudPanels((p) => ({ ...p, powerhub: !p.powerhub }));
+          toggleHudPanel('powerhub');
           break;
         case 'logs':
-          setHudPanels((p) => ({ ...p, activity: !p.activity }));
+          toggleHudPanel('activity');
+          break;
+        case 'reminders':
+          toggleHudPanel('reminders');
+          break;
+        case 'automations':
+          toggleHudPanel('automations');
+          break;
+        case 'files':
+          toggleHudPanel('files');
+          break;
+        case 'whatsapp':
+          toggleHudPanel('whatsapp');
+          break;
+        case 'email':
+          toggleHudPanel('email');
+          break;
+        case 'clinica':
+          toggleHudPanel('clinica');
+          break;
+        case 'videos':
+          toggleHudPanel('videos');
+          break;
+        case 'favorites':
+          toggleHudPanel('favorites');
+          break;
+        case 'antigravity':
+          toggleHudPanel('antigravity');
+          break;
+        case 'clock':
+          toggleHudPanel('clock');
+          break;
+        case 'orb-mode':
+          setSidebarOpen(false);
+          toggleOrbMode();
+          break;
+        case 'organize':
+          handleOrganizeHudLayout();
           break;
         case 'settings':
           setSidebarOpen(false);
           setVoiceModalOpen(true);
           break;
         case 'get-started':
+          setMemoriesOpen(false);
+          setDataSourcesOpen(false);
           handleResetHudLayout();
           break;
         default:
           break;
       }
     },
-    [handleOpenNeuralConfig, handleResetHudLayout]
+    [handleOrganizeHudLayout, handleResetHudLayout, toggleHudPanel, toggleOrbMode]
   );
 
   const scrollAreaRef = useRef<HTMLDivElement>(null);
@@ -1202,18 +1242,30 @@ export const SessionView = ({
         onClose={() => toggleHudPanel('clinica')}
       />
 
-      {/* Menu Lateral de Navegação (HUD Completo) */}
+      {/* Menu Lateral Único de Navegação */}
       <JarvisSidebar
         isOpen={sidebarOpen}
         onToggleOpen={() => setSidebarOpen((prev) => !prev)}
         onSelectAction={handleSidebarAction}
+        panels={hudPanels}
+        dataSourcesOpen={dataSourcesOpen}
+        memoriesOpen={memoriesOpen}
+        chatOpen={chatOpen}
         isOrbMode={isOrbMode}
+        themeHex={themeHex}
+        onChangeThemeHex={handleChangeThemeHex}
       />
 
-      {/* Central de Fontes de Dados & MCP Hub */}
+      {/* Central de Fontes de Dados & Integrações Locais */}
       <DataSourcesPanel
         isOpen={!isOrbMode && dataSourcesOpen}
         onClose={() => setDataSourcesOpen(false)}
+      />
+
+      {/* Memórias Reais do Jarvis */}
+      <MemoriesPanel
+        isOpen={!isOrbMode && memoriesOpen}
+        onClose={() => setMemoriesOpen(false)}
       />
 
       {/* Modal Completo de Configurações de Voz (Estilo OSONE) */}
@@ -1391,25 +1443,38 @@ export const SessionView = ({
                     <Stethoscope className="size-3.5" />
                     <span className="hidden sm:inline">Clínica</span>
                   </button>
-                  <HudMenu
-                    docked
-                    panels={hudPanels}
-                    onTogglePanel={toggleHudPanel}
-                    onOpenNeuralConfig={handleOpenNeuralConfig}
-                    onResetLayout={handleResetHudLayout}
-                    onOrganizeLayout={handleOrganizeHudLayout}
-                    orbStyle={orbStyle}
-                    onToggleOrbStyle={toggleOrbStyle}
-                    voiceConfig={voiceConfig}
-                    onChangeVoiceConfig={handleChangeVoiceConfig}
-                    onOpenVoiceModal={() => setVoiceModalOpen(true)}
-                    themeHex={themeHex}
-                    onChangeThemeHex={handleChangeThemeHex}
-                    orbMode={isOrbMode}
-                    onToggleOrbMode={toggleOrbMode}
-                    compactMode={isOrbMode}
-                    onToggleCompactMode={toggleOrbMode}
-                  />
+                  <button
+                    type="button"
+                    data-no-drag="true"
+                    title="Alternar Modo Orb"
+                    aria-label="Modo Orb"
+                    onClick={toggleOrbMode}
+                    className={cn(
+                      'inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition cursor-pointer',
+                      isOrbMode
+                        ? 'border-zinc-400/70 bg-zinc-700/60 text-zinc-100'
+                        : 'border-zinc-700/70 bg-zinc-900/70 text-zinc-300 hover:border-zinc-500 hover:bg-zinc-800/80'
+                    )}
+                  >
+                    <Sparkles className="size-3.5" />
+                    <span className="hidden sm:inline">Orb</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-no-drag="true"
+                    title="Abrir/Fechar Central de Controle Lateral"
+                    aria-label="Menu"
+                    onClick={() => setSidebarOpen((prev) => !prev)}
+                    className={cn(
+                      'inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition cursor-pointer',
+                      sidebarOpen
+                        ? 'border-zinc-400/70 bg-zinc-700/60 text-zinc-100'
+                        : 'border-zinc-700/70 bg-zinc-900/70 text-zinc-300 hover:border-zinc-500 hover:bg-zinc-800/80'
+                    )}
+                  >
+                    <LayoutGrid className="size-3.5" />
+                    <span className="hidden sm:inline">Menu</span>
+                  </button>
                 </div>
               }
             />
