@@ -621,7 +621,7 @@ function Start-WhatsAppApp {
     $pkg = Get-AppxPackage '*WhatsApp*' -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($pkg) {
         $appId = "$($pkg.PackageFamilyName)!App"
-        Start-Process 'explorer.exe' -ArgumentList "shell:AppsFolder\$appId"
+        Start-Process 'explorer.exe' -ArgumentList "shell:AppsFolder\\$appId"
         return $true
     }
     if (Get-Process -Name 'WhatsApp*' -ErrorAction SilentlyContinue) {

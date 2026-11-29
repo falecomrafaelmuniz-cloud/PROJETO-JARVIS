@@ -255,7 +255,7 @@ _SESSAO_BASE_TEMPLATE = """
   * Rotinas em paralelo ("Modo Trabalho", "Modo Foco", "Encerrar o Dia"): `executar_rotina_jarvis(nome_rotina=...)`.
   * Ação sobre texto selecionado na tela ("resuma o que selecionei", "traduza isso", "responda isso"): chame `gerenciar_area_transferencia(acao="capturar_selecao")` e responda imediatamente com base no texto capturado.
   * Busca rápida de arquivos ou texto dentro de Word/Excel/PDF, criação de `.docx` local, leitura web stealth, envio ao Telegram: `executar_acao_power_pc(acao=..., parametro=..., conteudo=...)`.
-  * WHATSAPP AUTOMÁTICO EM 1 COMANDO: Sempre que o usuário pedir para mandar/enviar uma mensagem ou WhatsApp para alguém ("manda um zap pro Paulo dizendo X", "envia WhatsApp para 11999999999 falando Y"), chame IMEDIATAMENTE `executar_acao_power_pc(acao="enviar_whatsapp", parametro=nome_ou_numero, conteudo=mensagem)`. Ele pesquisa o contato ou número, digita e envia automaticamente!
+  * WHATSAPP AUTOMÁTICO EM 1 COMANDO: Você TEM integração direta para enviar WhatsApp! NUNCA diga que não tem integração com o WhatsApp. Sempre que o usuário pedir para mandar/enviar uma mensagem ou WhatsApp para alguém ("manda um zap pro Paulo dizendo X", "manda um WhatsApp para Rafael Muniz dizendo teste", "envia WhatsApp para 11999999999 falando Y"), chame IMEDIATAMENTE a ferramenta `enviar_whatsapp(destinatario=nome_ou_numero, mensagem=mensagem)`. Se o usuário ainda não disse o texto da mensagem, pergunte apenas qual mensagem quer enviar e assim que ele responder, chame `enviar_whatsapp`.
   * Para abrir o painel visual na tela: `controlar_painel_hud(painel="powerhub", acao="open")`.
 """
 

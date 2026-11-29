@@ -10819,6 +10819,25 @@ async def entrypoint(ctx: agents.JobContext):
 
     @function_tool(
         description=(
+            "Envia automaticamente uma mensagem no WhatsApp em 1 comando para qualquer contato por NOME "
+            "(ex.: 'Rafael Muniz', 'Paulo', 'Você') ou NÚMERO com DDD. Abre/foca o WhatsApp, "
+            "pesquisa o contato, digita a mensagem e envia automaticamente."
+        )
+    )
+    async def enviar_whatsapp(
+        self,
+        destinatario: str,
+        mensagem: str,
+    ) -> str:
+        return await asyncio.to_thread(
+            power_tools.enviar_whatsapp_automatico,
+            destinatario,
+            mensagem,
+            True,
+        )
+
+    @function_tool(
+        description=(
             "Executa superpoderes locais rápidos no PC e celular: "
             "acao='buscar_arquivo' (busca arquivos no PC por nome), "
             "'buscar_conteudo' (busca texto DENTRO de Word, Excel, PDF e TXT no PC), "
