@@ -32,7 +32,7 @@ function getMemoriesFilePath(): string {
   return path.join(getRepoRoot(), 'Memorias_do_Jarvis.txt');
 }
 
-async function syncChroma(action: 'upsert' | 'delete' | 'pull' | 'push', docId?: string, text?: string): Promise<void> {
+async function syncChroma(action: 'upsert' | 'delete' | 'pull' | 'push' | 'reconcile', docId?: string, text?: string): Promise<void> {
   const root = getRepoRoot();
   const pythonExe = path.join(root, '.venv', 'Scripts', 'python.exe');
   const scriptPath = path.join(root, 'backend', 'sync_memoria_chroma.py');
@@ -189,7 +189,7 @@ export async function POST(req: NextRequest) {
     });
 
     fs.writeFileSync(filePath, serializeBlocks(blocks) + '\n', 'utf-8');
-    await syncChroma('upsert', newId, texto);
+    await syncChroma('reconcile');
     await syncChroma('push');
     const memories = flattenForUi(blocks);
 
@@ -235,12 +235,7 @@ export async function DELETE(req: NextRequest) {
     const serialized = serializeBlocks(nextBlocks);
     fs.writeFileSync(filePath, serialized ? serialized + '\n' : '', 'utf-8');
 
-    const remainingBlock = nextBlocks.find((b) => b.id === baseId);
-    if (remainingBlock && remainingBlock.paragraphs.length > 0) {
-      await syncChroma('upsert', baseId, remainingBlock.paragraphs.join('\n\n'));
-    } else {
-      await syncChroma('delete', baseId);
-    }
+    await syncChroma('reconcile');
     await syncChroma('push');
 
     const memories = flattenForUi(nextBlocks);
@@ -290,12 +285,7 @@ export async function PATCH(req: NextRequest) {
     const serialized = serializeBlocks(nextBlocks);
     fs.writeFileSync(filePath, serialized ? serialized + '\n' : '', 'utf-8');
 
-    const remainingBlock = nextBlocks.find((b) => b.id === baseId);
-    if (remainingBlock && remainingBlock.paragraphs.length > 0) {
-      await syncChroma('upsert', baseId, remainingBlock.paragraphs.join('\n\n'));
-    } else {
-      await syncChroma('delete', baseId);
-    }
+    await syncChroma('reconcile');
     await syncChroma('push');
 
     const memories = flattenForUi(nextBlocks);

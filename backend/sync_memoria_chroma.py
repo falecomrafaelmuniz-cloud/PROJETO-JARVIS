@@ -263,6 +263,18 @@ def main() -> int:
         print(json.dumps(sync_push(root)))
         return 0
 
+    if action == "reconcile":
+        local_path = os.path.join(root, "Memorias_do_Jarvis.txt")
+        local_raw = ""
+        if os.path.exists(local_path):
+            with open(local_path, "r", encoding="utf-8") as f:
+                local_raw = f.read()
+        blocks = _parse_blocks(local_raw)
+        collection = _get_chroma_collection(root)
+        _reconcile_chroma(collection, blocks)
+        print(json.dumps({"ok": True, "action": "reconcile", "count": collection.count() if collection else 0}))
+        return 0
+
     if len(sys.argv) < 3:
         print(json.dumps({"ok": False, "error": "ID obrigatório"}))
         return 1
