@@ -697,20 +697,6 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
                       <div ref={messagesEndRef} />
                     </div>
 
-                    {/* Respostas rápidas */}
-                    <div className="flex flex-wrap gap-1 border-t border-zinc-800/70 px-3 py-1.5">
-                      {['Oi, tudo bem?', 'Já te respondo!', 'Ok, combinado!'].map((tpl) => (
-                        <button
-                          key={tpl}
-                          type="button"
-                          onClick={() => setComposer(tpl)}
-                          className="rounded-full border border-zinc-800 bg-zinc-950/70 px-2 py-0.5 text-[10px] text-zinc-400 hover:border-emerald-500/40 hover:text-emerald-200 cursor-pointer"
-                        >
-                          {tpl}
-                        </button>
-                      ))}
-                    </div>
-
                     {/* Composer */}
                     <div className="flex items-end gap-2 border-t border-zinc-800 p-2.5">
                       <input
