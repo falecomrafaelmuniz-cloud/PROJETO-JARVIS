@@ -575,7 +575,7 @@ export const SessionView = ({
                 next[k] = nextVal !== undefined ? nextVal : !prev[k];
               });
               try {
-                localStorage.setItem('jarvis-hud-panels-v1', JSON.stringify(next));
+                localStorage.setItem('jarvis-hud-panels-v2', JSON.stringify(next));
               } catch {}
               return next;
             });
@@ -602,7 +602,7 @@ export const SessionView = ({
               if (current === nextVal) return prev;
               const next = { ...prev, [panelId]: nextVal };
               try {
-                localStorage.setItem('jarvis-hud-panels-v1', JSON.stringify(next));
+                localStorage.setItem('jarvis-hud-panels-v2', JSON.stringify(next));
               } catch {}
               return next;
             });
@@ -698,7 +698,7 @@ export const SessionView = ({
 
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('jarvis-hud-panels-v1');
+      const saved = localStorage.getItem('jarvis-hud-panels-v2');
       if (saved) {
         const parsed = JSON.parse(saved) as Partial<HudPanelsState>;
         setHudPanels((prev) => ({
@@ -724,7 +724,7 @@ export const SessionView = ({
 
   const persistHudPanels = useCallback((next: HudPanelsState) => {
     try {
-      localStorage.setItem('jarvis-hud-panels-v1', JSON.stringify(next));
+      localStorage.setItem('jarvis-hud-panels-v2', JSON.stringify(next));
     } catch {
       // ignore storage errors
     }

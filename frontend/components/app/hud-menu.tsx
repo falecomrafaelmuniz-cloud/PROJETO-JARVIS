@@ -51,9 +51,9 @@ export type HudPanelId =
 export type HudPanelsState = Record<HudPanelId, boolean>;
 
 export const DEFAULT_HUD_PANELS: HudPanelsState = {
-  system: true,
-  clock: true,
-  activity: true,
+  system: false,
+  clock: false,
+  activity: false,
   trader: false,
   automations: false,
   reminders: false,
