@@ -216,3 +216,50 @@ export async function DELETE(req: NextRequest) {
     );
   }
 }
+
+export async function PATCH(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const id = String(body?.id || '').trim();
+    const texto = String(body?.texto || '').trim();
+    if (!id || !texto) {
+      return NextResponse.json({ ok: false, error: 'ID e texto obrigatórios.' }, { status: 400 });
+    }
+
+    const filePath = getMemoriesFilePath();
+    if (!fs.existsSync(filePath)) {
+      return NextResponse.json({ ok: false, error: 'Arquivo de memórias não encontrado.' }, { status: 404 });
+    }
+
+    const blocks = parseRawBlocks(fs.readFileSync(filePath, 'utf-8'));
+    const [baseId, subIdxStr] = id.split('::');
+    const subIdx = subIdxStr !== undefined ? parseInt(subIdxStr, 10) : 0;
+
+    let updated = false;
+    const nextBlocks = blocks.map((b) => {
+      if (b.id !== baseId) return b;
+      const nextParagraphs = [...b.paragraphs];
+      const targetIdx = Number.isNaN(subIdx) ? 0 : subIdx;
+      if (targetIdx >= 0 && targetIdx < nextParagraphs.length) {
+        nextParagraphs[targetIdx] = texto;
+        updated = true;
+      }
+      return { ...b, paragraphs: nextParagraphs };
+    });
+
+    if (!updated) {
+      return NextResponse.json({ ok: false, error: 'Memória não encontrada.' }, { status: 404 });
+    }
+
+    const serialized = serializeBlocks(nextBlocks);
+    fs.writeFileSync(filePath, serialized ? serialized + '\n' : '', 'utf-8');
+
+    const memories = flattenForUi(nextBlocks);
+    return NextResponse.json({ ok: true, memories, total: memories.length });
+  } catch (error) {
+    return NextResponse.json(
+      { ok: false, error: error instanceof Error ? error.message : 'Erro ao editar memória.' },
+      { status: 500 }
+    );
+  }
+}

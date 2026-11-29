@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Brain, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { Brain, Check, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { useDraggableFloating } from '@/hooks/use-draggable-floating';
 import { cn } from '@/lib/shadcn/utils';
 
@@ -39,6 +39,8 @@ export function MemoriesPanel({ isOpen, onClose }: MemoriesPanelProps) {
   const [newText, setNewText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState('');
 
   const { style, isDragging, wasDragged, dragHandlers } = useDraggableFloating('jarvis-pos-memories-v1');
 
@@ -97,6 +99,27 @@ export function MemoriesPanel({ isOpen, onClose }: MemoriesPanelProps) {
       }
     } catch {
       // ignore
+    }
+  };
+
+  const handleSaveEdit = async (id: string) => {
+    const trimmed = editingText.trim();
+    if (!trimmed || isSaving) return;
+    setIsSaving(true);
+    try {
+      const res = await fetch('/api/memories', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, texto: trimmed }),
+      });
+      const data = await res.json();
+      if (res.ok && data?.ok && Array.isArray(data.memories)) {
+        setMemories(data.memories);
+        setEditingId(null);
+        setEditingText('');
+      }
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -200,31 +223,81 @@ export function MemoriesPanel({ isOpen, onClose }: MemoriesPanelProps) {
               : 'Nenhuma memória encontrada para essa busca.'}
           </div>
         ) : (
-          filtered.map((item) => (
-            <div
-              key={item.id}
-              className="group flex items-start justify-between gap-3 rounded-xl border border-zinc-800/90 bg-zinc-900/50 p-3 hover:border-zinc-700 transition"
-            >
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex items-center gap-2 text-[11px] text-zinc-400">
-                  <span className="font-semibold text-zinc-300">#{item.numero}</span>
-                  <span>·</span>
-                  <span>{formatDateBr(item.dataUtc)}</span>
-                </div>
-                <p className="text-xs text-zinc-100 whitespace-pre-wrap leading-relaxed">
-                  {item.texto}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => void handleDeleteMemory(item.id)}
-                className="shrink-0 rounded-lg p-1.5 text-zinc-500 hover:bg-red-950/40 hover:text-red-400 transition cursor-pointer"
-                title="Apagar memória"
+          filtered.map((item) => {
+            const isEditing = editingId === item.id;
+            return (
+              <div
+                key={item.id}
+                className="group flex items-start justify-between gap-3 rounded-xl border border-zinc-800/90 bg-zinc-900/50 p-3 hover:border-zinc-700 transition"
               >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ))
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+                    <span className="font-semibold text-zinc-300">#{item.numero}</span>
+                    <span>·</span>
+                    <span>{formatDateBr(item.dataUtc)}</span>
+                  </div>
+                  {isEditing ? (
+                    <div className="space-y-2">
+                      <textarea
+                        rows={3}
+                        value={editingText}
+                        onChange={(e) => setEditingText(e.target.value)}
+                        className="w-full rounded-lg border border-zinc-700 bg-zinc-950 p-2 text-xs text-zinc-100 focus:border-zinc-500 focus:outline-none"
+                      />
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveEdit(item.id)}
+                          disabled={!editingText.trim() || isSaving}
+                          className="flex items-center gap-1 rounded-md bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-40 transition cursor-pointer"
+                        >
+                          <Check className="h-3 w-3" />
+                          Salvar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingId(null);
+                            setEditingText('');
+                          }}
+                          className="rounded-md border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 px-2.5 py-1 text-[11px] text-zinc-300 transition cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-zinc-100 whitespace-pre-wrap leading-relaxed">
+                      {item.texto}
+                    </p>
+                  )}
+                </div>
+                {!isEditing && (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingId(item.id);
+                        setEditingText(item.texto);
+                      }}
+                      className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200 transition cursor-pointer"
+                      title="Editar memória"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteMemory(item.id)}
+                      className="rounded-lg p-1.5 text-zinc-500 hover:bg-red-950/40 hover:text-red-400 transition cursor-pointer"
+                      title="Apagar memória"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })
         )}
       </div>
     </div>
