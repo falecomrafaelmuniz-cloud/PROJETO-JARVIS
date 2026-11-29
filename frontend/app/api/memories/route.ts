@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { execFile } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
@@ -29,6 +30,26 @@ function getRepoRoot(): string {
 
 function getMemoriesFilePath(): string {
   return path.join(getRepoRoot(), 'Memorias_do_Jarvis.txt');
+}
+
+async function syncChroma(action: 'upsert' | 'delete', docId: string, text?: string): Promise<void> {
+  const root = getRepoRoot();
+  const pythonExe = path.join(root, '.venv', 'Scripts', 'python.exe');
+  const scriptPath = path.join(root, 'backend', 'sync_memoria_chroma.py');
+  if (!fs.existsSync(pythonExe) || !fs.existsSync(scriptPath)) return;
+
+  await new Promise<void>((resolve) => {
+    const child = execFile(
+      pythonExe,
+      [scriptPath, action, docId],
+      { cwd: root, timeout: 15_000 },
+      () => resolve()
+    );
+    if (action === 'upsert' && text && child.stdin) {
+      child.stdin.write(text, 'utf-8');
+      child.stdin.end();
+    }
+  });
 }
 
 function parseRawBlocks(raw: string): RawMemoryBlock[] {
@@ -155,14 +176,16 @@ export async function POST(req: NextRequest) {
       return Number.isFinite(n) && n > acc ? n : acc;
     }, 0);
 
+    const newId = crypto.randomUUID();
     blocks.push({
-      id: crypto.randomUUID(),
+      id: newId,
       numero: String(maxNum + 1).padStart(4, '0'),
       dataUtc: new Date().toISOString(),
       paragraphs: [texto],
     });
 
     fs.writeFileSync(filePath, serializeBlocks(blocks) + '\n', 'utf-8');
+    await syncChroma('upsert', newId, texto);
     const memories = flattenForUi(blocks);
 
     return NextResponse.json({ ok: true, memories, total: memories.length });
@@ -206,6 +229,13 @@ export async function DELETE(req: NextRequest) {
 
     const serialized = serializeBlocks(nextBlocks);
     fs.writeFileSync(filePath, serialized ? serialized + '\n' : '', 'utf-8');
+
+    const remainingBlock = nextBlocks.find((b) => b.id === baseId);
+    if (remainingBlock && remainingBlock.paragraphs.length > 0) {
+      await syncChroma('upsert', baseId, remainingBlock.paragraphs.join('\n\n'));
+    } else {
+      await syncChroma('delete', baseId);
+    }
 
     const memories = flattenForUi(nextBlocks);
     return NextResponse.json({ ok: true, memories, total: memories.length });
@@ -253,6 +283,13 @@ export async function PATCH(req: NextRequest) {
 
     const serialized = serializeBlocks(nextBlocks);
     fs.writeFileSync(filePath, serialized ? serialized + '\n' : '', 'utf-8');
+
+    const remainingBlock = nextBlocks.find((b) => b.id === baseId);
+    if (remainingBlock && remainingBlock.paragraphs.length > 0) {
+      await syncChroma('upsert', baseId, remainingBlock.paragraphs.join('\n\n'));
+    } else {
+      await syncChroma('delete', baseId);
+    }
 
     const memories = flattenForUi(nextBlocks);
     return NextResponse.json({ ok: true, memories, total: memories.length });
