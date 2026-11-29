@@ -89,11 +89,28 @@ function extractMessageText(msg) {
   );
 }
 
+function isFallbackName(name, jid) {
+  if (!name) return true;
+  const raw = jidNormalizedUser(jid).split('@')[0];
+  return name === raw || name === jid;
+}
+
 function displayNameForJid(jid) {
   const clean = jidNormalizedUser(jid);
   const c = state.contacts.get(clean) || state.contacts.get(jid);
   const ch = state.chats.get(clean) || state.chats.get(jid);
-  return c?.name || c?.notify || ch?.name || clean.split('@')[0];
+  const rawId = clean.split('@')[0];
+  const contactName = c?.name || c?.notify || c?.verifiedName || '';
+  const chatName =
+    (ch?.subject && !isFallbackName(ch.subject, clean) ? ch.subject : '') ||
+    (ch?.name && !isFallbackName(ch.name, clean) ? ch.name : '');
+  return contactName || chatName || rawId;
+}
+
+function pickChatName(jid, incomingName, prevName) {
+  if (incomingName && !isFallbackName(incomingName, jid)) return incomingName;
+  if (prevName && !isFallbackName(prevName, jid)) return prevName;
+  return displayNameForJid(jid);
 }
 
 function recordMessages(msgs) {
@@ -122,7 +139,7 @@ function recordMessages(msgs) {
     };
     state.chats.set(cleanJid, {
       ...existingChat,
-      name: existingChat.name || senderName,
+      name: pickChatName(cleanJid, senderName, existingChat.name),
       timestamp: Math.max(existingChat.timestamp || 0, ts),
       lastMessage: text || existingChat.lastMessage,
     });
@@ -196,6 +213,29 @@ async function startSocket() {
           });
           scheduleSaveCache();
         }
+        // Popula nomes reais dos grupos em segundo plano
+        sock.groupFetchAllParticipating?.()
+          .then((groups) => {
+            if (!groups) return;
+            for (const [gid, meta] of Object.entries(groups)) {
+              const clean = jidNormalizedUser(gid);
+              const subject = meta?.subject || '';
+              if (!subject) continue;
+              const prev = state.chats.get(clean) || {
+                id: clean,
+                unreadCount: 0,
+                timestamp: 0,
+                lastMessage: '',
+              };
+              state.chats.set(clean, {
+                ...prev,
+                id: clean,
+                name: pickChatName(clean, subject, prev.name),
+              });
+            }
+            scheduleSaveCache();
+          })
+          .catch(() => {});
       } else if (connection === 'close') {
         state.connected = false;
         const code = lastDisconnect?.error?.output?.statusCode;
@@ -229,7 +269,7 @@ async function startSocket() {
         state.chats.set(clean, {
           ...prev,
           id: clean,
-          name: ch.name || prev.name || displayNameForJid(clean),
+          name: pickChatName(clean, ch.name || ch.subject, prev.name),
           unreadCount: ch.unreadCount ?? prev.unreadCount ?? 0,
           timestamp: Number(ch.conversationTimestamp || prev.timestamp || 0),
           lastMessage: prev.lastMessage || '',
@@ -267,7 +307,7 @@ async function startSocket() {
         state.chats.set(clean, {
           ...prev,
           id: clean,
-          name: ch.name || prev.name || displayNameForJid(clean),
+          name: pickChatName(clean, ch.name || ch.subject, prev.name),
           unreadCount: ch.unreadCount ?? prev.unreadCount ?? 0,
           timestamp: Number(ch.conversationTimestamp || prev.timestamp || 0),
           lastMessage: prev.lastMessage || '',
@@ -284,7 +324,7 @@ async function startSocket() {
         state.chats.set(clean, {
           ...prev,
           id: clean,
-          name: ch.name || prev.name || displayNameForJid(clean),
+          name: pickChatName(clean, ch.name || ch.subject, prev.name),
           unreadCount: ch.unreadCount ?? prev.unreadCount ?? 0,
           timestamp: Number(ch.conversationTimestamp || prev.timestamp || 0),
         });
@@ -476,7 +516,10 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && url.pathname === '/chats') {
     const limit = Math.min(Number(url.searchParams.get('limit') || 30), 100);
     const q = normText(url.searchParams.get('q') || '');
-    let list = Array.from(state.chats.values());
+    let list = Array.from(state.chats.values()).map((ch) => ({
+      ...ch,
+      name: displayNameForJid(ch.id),
+    }));
     if (q) {
       list = list.filter((ch) => normText(ch.name).includes(q) || normText(ch.id).includes(q));
     }
