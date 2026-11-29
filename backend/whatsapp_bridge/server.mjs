@@ -65,7 +65,7 @@ function loadCache() {
       if (ch?.id) state.chats.set(ch.id, ch);
     }
     if (Array.isArray(raw.messages)) {
-      state.messages = raw.messages.slice(-400);
+      state.messages = raw.messages.slice(-2000);
     }
   } catch {}
 }
@@ -79,7 +79,7 @@ function scheduleSaveCache() {
       const payload = {
         contacts: Array.from(state.contacts.values()).slice(0, 2000),
         chats: Array.from(state.chats.values()).slice(0, 500),
-        messages: state.messages.slice(-400),
+        messages: state.messages.slice(-2000),
       };
       fs.writeFileSync(CACHE_FILE, JSON.stringify(payload), 'utf8');
     } catch {}
@@ -183,8 +183,9 @@ function recordMessages(msgs) {
           text,
           timestamp: ts,
         });
-        if (state.messages.length > 500) {
-          state.messages = state.messages.slice(-400);
+        if (state.messages.length > 2500) {
+          state.messages.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+          state.messages = state.messages.slice(-2000);
         }
       }
     }
@@ -367,6 +368,11 @@ async function resolveTargetJid(query) {
   const raw = String(query || '').trim();
   const qNorm = normText(raw);
   if (!qNorm) return null;
+
+  if (raw.includes('@')) {
+    const clean = jidNormalizedUser(raw);
+    return { jid: clean, name: displayNameForJid(clean) };
+  }
 
   if (['voce', 'eu', 'mim', 'me', 'self', 'meu numero'].includes(qNorm) && state.selfJid) {
     return { jid: state.selfJid, name: state.selfName || 'Você' };
@@ -723,7 +729,15 @@ const server = http.createServer(async (req, res) => {
     if (to) {
       const target = await resolveTargetJid(to);
       if (target) {
-        list = list.filter((m) => m.jid === target.jid);
+        const jids = new Set([target.jid]);
+        if (target.jid.endsWith('@lid')) {
+          const linked = state.lidToJid.get(target.jid);
+          if (linked) jids.add(linked);
+        } else {
+          const c = state.contacts.get(target.jid);
+          if (c?.lid) jids.add(jidNormalizedUser(c.lid));
+        }
+        list = list.filter((m) => jids.has(m.jid));
       } else {
         const qn = normText(to);
         list = list.filter((m) => normText(m.senderName).includes(qn));
