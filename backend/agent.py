@@ -645,6 +645,63 @@ class Assistant(Agent):
 
     @function_tool(
         description=(
+            "Envia automaticamente uma mensagem no WhatsApp em segundo plano (sem precisar abrir janela ou tela) "
+            "para qualquer contato por NOME (ex.: 'Rafael Muniz', 'Paulo', 'Você') ou NÚMERO com DDD."
+        )
+    )
+    async def enviar_whatsapp(
+        self,
+        destinatario: str,
+        mensagem: str,
+    ) -> str:
+        return await asyncio.to_thread(
+            power_tools.enviar_whatsapp_automatico,
+            destinatario,
+            mensagem,
+            True,
+        )
+
+    @function_tool(
+        description=(
+            "Lê as últimas mensagens recebidas/enviadas no WhatsApp em segundo plano "
+            "(opcionalmente filtrando por nome ou número de contato)."
+        )
+    )
+    async def ler_mensagens_whatsapp(
+        self,
+        contato: str = "",
+        limite: int = 10,
+    ) -> str:
+        return await asyncio.to_thread(
+            power_tools.ler_mensagens_whatsapp,
+            contato,
+            limite,
+        )
+
+    @function_tool(
+        description=(
+            "Lista as conversas recentes do WhatsApp em segundo plano, com contagem de mensagens não lidas."
+        )
+    )
+    async def listar_conversas_whatsapp(
+        self,
+        limite: int = 15,
+    ) -> str:
+        return await asyncio.to_thread(
+            power_tools.listar_conversas_whatsapp,
+            limite,
+        )
+
+    @function_tool(
+        description=(
+            "Verifica o status da conexão do WhatsApp em segundo plano ou abre o QR Code para parear o celular."
+        )
+    )
+    async def conectar_whatsapp(self) -> str:
+        return await asyncio.to_thread(power_tools.conectar_whatsapp_bridge)
+
+    @function_tool(
+        description=(
             "Consulta a MEMÓRIA DE CURTO PRAZO: os últimos eventos desta conversa (falas do usuário, "
             "suas respostas e ações/ferramentas executadas, com horário). Use SEMPRE que o usuário se referir "
             "ao que acabou de acontecer: 'o que você acabou de falar/abrir/fazer?', 'fecha ele', 'repete', "
@@ -10817,63 +10874,6 @@ async def entrypoint(ctx: agents.JobContext):
         )
         ok_count = sum(1 for r in resultados if isinstance(r, str) and r)
         return f"Rotina '{escolhida['nome']}' executada em paralelo ({ok_count}/{len(acoes)} ações concluídas)."
-
-    @function_tool(
-        description=(
-            "Envia automaticamente uma mensagem no WhatsApp em segundo plano (sem precisar abrir janela ou tela) "
-            "para qualquer contato por NOME (ex.: 'Rafael Muniz', 'Paulo', 'Você') ou NÚMERO com DDD."
-        )
-    )
-    async def enviar_whatsapp(
-        self,
-        destinatario: str,
-        mensagem: str,
-    ) -> str:
-        return await asyncio.to_thread(
-            power_tools.enviar_whatsapp_automatico,
-            destinatario,
-            mensagem,
-            True,
-        )
-
-    @function_tool(
-        description=(
-            "Lê as últimas mensagens recebidas/enviadas no WhatsApp em segundo plano "
-            "(opcionalmente filtrando por nome ou número de contato)."
-        )
-    )
-    async def ler_mensagens_whatsapp(
-        self,
-        contato: str = "",
-        limite: int = 10,
-    ) -> str:
-        return await asyncio.to_thread(
-            power_tools.ler_mensagens_whatsapp,
-            contato,
-            limite,
-        )
-
-    @function_tool(
-        description=(
-            "Lista as conversas recentes do WhatsApp em segundo plano, com contagem de mensagens não lidas."
-        )
-    )
-    async def listar_conversas_whatsapp(
-        self,
-        limite: int = 15,
-    ) -> str:
-        return await asyncio.to_thread(
-            power_tools.listar_conversas_whatsapp,
-            limite,
-        )
-
-    @function_tool(
-        description=(
-            "Verifica o status da conexão do WhatsApp em segundo plano ou abre o QR Code para parear o celular."
-        )
-    )
-    async def conectar_whatsapp(self) -> str:
-        return await asyncio.to_thread(power_tools.conectar_whatsapp_bridge)
 
     @function_tool(
         description=(
