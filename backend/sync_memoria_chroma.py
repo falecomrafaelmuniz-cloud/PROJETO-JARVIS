@@ -107,7 +107,15 @@ def _reconcile_chroma(collection, blocks: list[dict]) -> None:
     except Exception:
         existing_map = {}
 
-    desired_map = {b["id"]: b["body"] for b in blocks}
+    desired_map = {}
+    for b in blocks:
+        paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", b["body"]) if p.strip()]
+        if len(paragraphs) <= 1:
+            if paragraphs:
+                desired_map[b["id"]] = paragraphs[0]
+        else:
+            for idx, p in enumerate(paragraphs):
+                desired_map[f"{b['id']}::{idx}"] = p
 
     to_delete = [eid for eid in existing_map.keys() if eid not in desired_map]
     if to_delete:
