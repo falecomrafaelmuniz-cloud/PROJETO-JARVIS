@@ -1052,11 +1052,85 @@ export const SessionView = ({
 
   const isElectron = typeof window !== 'undefined' && Boolean((window as unknown as { jarvisDesktop?: unknown }).jarvisDesktop);
 
+  // Arrasto suave da janela inteira do Jarvis com o botão esquerdo (Modo Completo)
+  const winDragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const winInitialPosRef = useRef<{ x: number; y: number } | null>(null);
+  const winHasDraggedRef = useRef<boolean>(false);
+  const [isWinDragging, setIsWinDragging] = useState(false);
+
+  const handleWindowPointerDown = async (e: React.PointerEvent<HTMLElement>) => {
+    if (isOrbMode || !isElectron || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target?.closest(
+        '[data-hud-panel], aside, [data-control-bar="true"], [data-no-bg-toggle="true"], [data-orb-drag-area="true"], button, a, input, textarea, select, [role="dialog"]'
+      )
+    ) {
+      return;
+    }
+    winHasDraggedRef.current = false;
+    winDragStartRef.current = { x: e.screenX, y: e.screenY };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+    const desktopApi = (
+      window as unknown as { jarvisDesktop?: { getWindowPos?: () => Promise<[number, number]> } }
+    ).jarvisDesktop;
+    if (desktopApi?.getWindowPos) {
+      try {
+        const [wx, wy] = await desktopApi.getWindowPos();
+        winInitialPosRef.current = { x: wx, y: wy };
+      } catch {}
+    }
+  };
+
+  const handleWindowPointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    if (!winDragStartRef.current) return;
+    const dx = e.screenX - winDragStartRef.current.x;
+    const dy = e.screenY - winDragStartRef.current.y;
+    if (!winHasDraggedRef.current && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
+      winHasDraggedRef.current = true;
+      setIsWinDragging(true);
+    }
+    if (winHasDraggedRef.current && winInitialPosRef.current) {
+      const desktopApi = (
+        window as unknown as { jarvisDesktop?: { moveWindow?: (x: number, y: number) => void } }
+      ).jarvisDesktop;
+      desktopApi?.moveWindow?.(
+        winInitialPosRef.current.x + dx,
+        winInitialPosRef.current.y + dy
+      );
+    }
+  };
+
+  const handleWindowPointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    if (!winDragStartRef.current) return;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {}
+    winDragStartRef.current = null;
+    winInitialPosRef.current = null;
+    setIsWinDragging(false);
+    if (winHasDraggedRef.current) {
+      setTimeout(() => {
+        winHasDraggedRef.current = false;
+      }, 80);
+    }
+  };
+
   return (
     <section
-      onClick={handleBackgroundClick}
+      onPointerDown={handleWindowPointerDown}
+      onPointerMove={handleWindowPointerMove}
+      onPointerUp={handleWindowPointerUp}
+      onPointerCancel={handleWindowPointerUp}
+      onClick={(e) => {
+        if (winHasDraggedRef.current) return;
+        handleBackgroundClick(e);
+      }}
       className={cn(
         "relative flex h-svh w-svw flex-col",
+        isWinDragging ? "cursor-grabbing select-none" : "",
         isOrbMode
           ? "hud-orb-mode bg-transparent select-none pointer-events-none"
           : "hud-full-mode bg-[#030712] pointer-events-auto overflow-hidden bg-[radial-gradient(ellipse_80%_80%_at_50%_-20%,rgba(14,165,233,0.15),rgba(255,255,255,0))] bg-[linear-gradient(to_right,#0ea5e90a_1px,transparent_1px),linear-gradient(to_bottom,#0ea5e90a_1px,transparent_1px)] bg-[size:40px_40px]"
@@ -1169,6 +1243,7 @@ export const SessionView = ({
               className={cn("absolute inset-0 flex items-center justify-center", !isOrbMode && "p5-canvas-container")}
             >
               <div
+                data-orb-drag-area="true"
                 style={
                   isOrbMode
                     ? ({

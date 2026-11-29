@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpCircle, Check, Power, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
@@ -142,9 +142,53 @@ export const WelcomeView = ({
     );
   }
 
+  const winDragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const winInitialPosRef = useRef<{ x: number; y: number } | null>(null);
+
+  const handleWelcomePointerDown = async (e: React.PointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, a, input, [role="button"]')) return;
+    const desktopApi = (
+      window as unknown as { jarvisDesktop?: { getWindowPos?: () => Promise<[number, number]> } }
+    ).jarvisDesktop;
+    if (!desktopApi?.getWindowPos) return;
+    winDragStartRef.current = { x: e.screenX, y: e.screenY };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const [wx, wy] = await desktopApi.getWindowPos();
+      winInitialPosRef.current = { x: wx, y: wy };
+    } catch {}
+  };
+
+  const handleWelcomePointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    if (!winDragStartRef.current || !winInitialPosRef.current) return;
+    const dx = e.screenX - winDragStartRef.current.x;
+    const dy = e.screenY - winDragStartRef.current.y;
+    const desktopApi = (
+      window as unknown as { jarvisDesktop?: { moveWindow?: (x: number, y: number) => void } }
+    ).jarvisDesktop;
+    desktopApi?.moveWindow?.(winInitialPosRef.current.x + dx, winInitialPosRef.current.y + dy);
+  };
+
+  const handleWelcomePointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    if (!winDragStartRef.current) return;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {}
+    winDragStartRef.current = null;
+    winInitialPosRef.current = null;
+  };
+
   return (
     <div ref={ref}>
-      <section className="bg-black flex h-svh w-svw flex-col items-center justify-center text-center">
+      <section
+        onPointerDown={handleWelcomePointerDown}
+        onPointerMove={handleWelcomePointerMove}
+        onPointerUp={handleWelcomePointerUp}
+        onPointerCancel={handleWelcomePointerUp}
+        className="bg-black flex h-svh w-svw flex-col items-center justify-center text-center cursor-grab active:cursor-grabbing select-none"
+      >
         <div className="mb-6 flex flex-col items-center">
           <div className="relative mb-3 flex size-20 items-center justify-center rounded-3xl border border-[#ff5500]/40 bg-[#ff5500]/10 shadow-[0_0_35px_rgba(255,85,0,0.35)] backdrop-blur-xl">
             <span className="size-4 rounded-full bg-[#ff5500] animate-pulse shadow-[0_0_15px_#ff5500]" />
