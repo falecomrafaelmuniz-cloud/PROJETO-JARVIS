@@ -314,16 +314,25 @@ export function DataSourcesPanel({ isOpen, onClose, onOpenVoiceCommand }: DataSo
                       ? 'bg-emerald-400 shadow-[0_0_8px_#10b981]'
                       : selectedSource.status === 'attention'
                         ? 'bg-amber-400 shadow-[0_0_8px_#f59e0b]'
-                        : 'bg-slate-500'
+                        : 'bg-blue-400 shadow-[0_0_8px_#60a5fa]'
                   )}
                 />
                 <h3 className="font-mono text-sm font-bold uppercase tracking-wider text-cyan-200">
                   {selectedSource.name}
                 </h3>
-                <span className="text-[11px] font-mono text-cyan-300/80">
+                <span
+                  className={cn(
+                    'text-[11px] font-mono',
+                    selectedSource.status === 'connected'
+                      ? 'text-emerald-300/90'
+                      : selectedSource.status === 'attention'
+                        ? 'text-amber-300/90'
+                        : 'text-blue-300/90'
+                  )}
+                >
                   {selectedSource.status === 'connected'
                     ? `Conectado · ${selectedSource.toolsCount} ferramentas`
-                    : 'Não configurado'}
+                    : 'Opcional · Não configurado'}
                 </span>
               </div>
               <button
@@ -421,7 +430,9 @@ export function DataSourcesPanel({ isOpen, onClose, onOpenVoiceCommand }: DataSo
                   }}
                   className={cn(
                     'group flex flex-col justify-between rounded-xl border p-3 transition-all cursor-pointer',
-                    'border-cyan-500/20 bg-slate-900/60 hover:border-cyan-400/50 hover:bg-slate-900/90 hover:shadow-[0_0_20px_rgba(0,240,255,0.15)]'
+                    source.status === 'disconnected'
+                      ? 'border-blue-500/40 bg-blue-950/20 hover:border-blue-400/70 hover:bg-blue-950/35 hover:shadow-[0_0_20px_rgba(59,130,246,0.2)]'
+                      : 'border-cyan-500/20 bg-slate-900/60 hover:border-cyan-400/50 hover:bg-slate-900/90 hover:shadow-[0_0_20px_rgba(0,240,255,0.15)]'
                   )}
                 >
                   <div className="space-y-1.5">
@@ -434,7 +445,7 @@ export function DataSourcesPanel({ isOpen, onClose, onOpenVoiceCommand }: DataSo
                               ? 'bg-emerald-400 animate-pulse'
                               : source.status === 'attention'
                                 ? 'bg-amber-400'
-                                : 'bg-slate-500'
+                                : 'bg-blue-400 shadow-[0_0_8px_#60a5fa] animate-pulse'
                           )}
                         />
                         <h4 className="font-mono text-xs font-bold text-slate-100 group-hover:text-cyan-300 transition">
@@ -455,7 +466,7 @@ export function DataSourcesPanel({ isOpen, onClose, onOpenVoiceCommand }: DataSo
                           ? 'text-emerald-400'
                           : source.status === 'attention'
                             ? 'text-amber-400'
-                            : 'text-slate-400'
+                            : 'text-blue-400'
                       )}
                     >
                       {source.status === 'connected' ? (
