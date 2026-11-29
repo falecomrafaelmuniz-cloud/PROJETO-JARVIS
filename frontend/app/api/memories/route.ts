@@ -134,12 +134,13 @@ function flattenForUi(rawBlocks: RawMemoryBlock[]): JarvisMemoryItem[] {
 }
 
 function serializeBlocks(rawBlocks: RawMemoryBlock[]): string {
+  let seq = 1;
   return rawBlocks
     .filter((b) => b.paragraphs.length > 0)
-    .map(
-      (b) =>
-        `Memória ${b.numero}\nData de gravação (UTC): ${b.dataUtc || new Date().toISOString()}\nID local: ${b.id}\n\n${b.paragraphs.join('\n\n')}\n\n----------------------------------------`
-    )
+    .map((b) => {
+      const num = String(seq++).padStart(4, '0');
+      return `Memória ${num}\nData de gravação (UTC): ${b.dataUtc || new Date().toISOString()}\nID local: ${b.id}\n\n${b.paragraphs.join('\n\n')}\n\n----------------------------------------`;
+    })
     .join('\n\n');
 }
 
