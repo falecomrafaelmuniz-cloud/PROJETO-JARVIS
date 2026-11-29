@@ -1,0 +1,715 @@
+'use client';
+
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  CheckCheck,
+  LogOut,
+  MessageCircle,
+  Paperclip,
+  Phone,
+  QrCode,
+  RefreshCw,
+  Search,
+  Send,
+  Sparkles,
+  UserPlus,
+  Users,
+} from 'lucide-react';
+import { useRoomContext } from '@livekit/components-react';
+import { PanelHeaderControls, usePanelMinimized } from '@/components/app/panel-header-controls';
+import { useDraggableFloating } from '@/hooks/use-draggable-floating';
+import { cn } from '@/lib/shadcn/utils';
+
+interface WaStatus {
+  connected: boolean;
+  phone?: string;
+  name?: string;
+  hasQr?: boolean;
+  qrDataUrl?: string;
+  contactsCount?: number;
+  chatsCount?: number;
+  totalUnread?: number;
+}
+
+interface WaChat {
+  id: string;
+  name: string;
+  unreadCount: number;
+  timestamp: number;
+  lastMessage: string;
+}
+
+interface WaContact {
+  id: string;
+  name: string;
+  phone: string;
+  ts: number;
+}
+
+interface WaMessage {
+  id: string;
+  jid: string;
+  fromMe: boolean;
+  senderName: string;
+  text: string;
+  timestamp: number;
+}
+
+interface WhatsAppPanelProps {
+  isOpen?: boolean;
+  onClose?: () => void;
+}
+
+function formatTime(ts?: number): string {
+  if (!ts) return '';
+  try {
+    return new Date(ts * 1000).toLocaleTimeString('pt-BR', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
+  const room = useRoomContext();
+  const [minimized, toggleMinimized] = usePanelMinimized('jarvis-panel-min-whatsapp-v1', false);
+  const { style: dragStyle, isDragging, dragHandlers } =
+    useDraggableFloating('jarvis-pos-whatsapp-v1');
+
+  const [status, setStatus] = useState<WaStatus>({ connected: false });
+  const [leftTab, setLeftTab] = useState<'chats' | 'contacts'>('chats');
+  const [search, setSearch] = useState('');
+  const [chats, setChats] = useState<WaChat[]>([]);
+  const [contacts, setContacts] = useState<WaContact[]>([]);
+  const [selectedTarget, setSelectedTarget] = useState<{ jid: string; name: string } | null>(null);
+  const [messages, setMessages] = useState<WaMessage[]>([]);
+  const [composer, setComposer] = useState('');
+  const [newNumber, setNewNumber] = useState('');
+  const [sending, setSending] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  const flash = useCallback((msg: string) => {
+    setFeedback(msg);
+    setTimeout(() => setFeedback(null), 3500);
+  }, []);
+
+  const fetchStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/whatsapp?action=status', { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()) as WaStatus;
+        setStatus(data);
+        return data;
+      }
+    } catch {}
+    return null;
+  }, []);
+
+  const fetchChats = useCallback(async (q = '') => {
+    try {
+      const res = await fetch(
+        `/api/whatsapp?action=chats&limit=60&q=${encodeURIComponent(q)}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setChats(data.chats || []);
+      }
+    } catch {}
+  }, []);
+
+  const fetchContacts = useCallback(async (q = '') => {
+    try {
+      const res = await fetch(
+        `/api/whatsapp?action=contacts&limit=120&q=${encodeURIComponent(q)}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setContacts(data.contacts || []);
+      }
+    } catch {}
+  }, []);
+
+  const fetchMessages = useCallback(async (toJid: string) => {
+    if (!toJid) return;
+    try {
+      const res = await fetch(
+        `/api/whatsapp?action=messages&limit=40&to=${encodeURIComponent(toJid)}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setMessages(data.messages || []);
+      }
+    } catch {}
+  }, []);
+
+  const refreshAll = useCallback(async () => {
+    setLoading(true);
+    const st = await fetchStatus();
+    if (st?.connected) {
+      await Promise.all([
+        fetchChats(search),
+        leftTab === 'contacts' ? fetchContacts(search) : Promise.resolve(),
+        selectedTarget ? fetchMessages(selectedTarget.jid) : Promise.resolve(),
+      ]);
+    }
+    setLoading(false);
+  }, [fetchStatus, fetchChats, fetchContacts, fetchMessages, search, leftTab, selectedTarget]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    refreshAll();
+    const id = setInterval(() => {
+      fetchStatus().then((st) => {
+        if (st?.connected) {
+          fetchChats(search);
+          if (selectedTarget) fetchMessages(selectedTarget.jid);
+        }
+      });
+    }, 3000);
+    return () => clearInterval(id);
+  }, [isOpen, refreshAll, fetchStatus, fetchChats, fetchMessages, search, selectedTarget]);
+
+  useEffect(() => {
+    if (!isOpen || !status.connected) return;
+    const t = setTimeout(() => {
+      if (leftTab === 'chats') fetchChats(search);
+      else fetchContacts(search);
+    }, 180);
+    return () => clearTimeout(t);
+  }, [isOpen, status.connected, leftTab, search, fetchChats, fetchContacts]);
+
+  useEffect(() => {
+    if (selectedTarget && status.connected) {
+      fetchMessages(selectedTarget.jid);
+    }
+  }, [selectedTarget, status.connected, fetchMessages]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length]);
+
+  const handleSelectChat = async (jid: string, name: string) => {
+    setSelectedTarget({ jid, name });
+    try {
+      await fetch('/api/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'read', to: jid }),
+      });
+      fetchChats(search);
+    } catch {}
+  };
+
+  const handleStartNumberChat = () => {
+    const digits = newNumber.replace(/\D+/g, '');
+    if (digits.length < 8) {
+      flash('Informe um número válido com DDD.');
+      return;
+    }
+    const norm = (digits.length === 10 || digits.length === 11) && !digits.startsWith('55')
+      ? `55${digits}`
+      : digits;
+    setSelectedTarget({ jid: `${norm}@s.whatsapp.net`, name: `+${norm}` });
+    setNewNumber('');
+  };
+
+  const handleSendText = async () => {
+    const text = composer.trim();
+    if (!text || !selectedTarget || sending) return;
+    setSending(true);
+    try {
+      const res = await fetch('/api/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'send',
+          to: selectedTarget.jid,
+          message: text,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        setComposer('');
+        await fetchMessages(selectedTarget.jid);
+        await fetchChats(search);
+      } else {
+        flash(`Erro ao enviar: ${data.error || 'falha desconhecida'}`);
+      }
+    } catch {
+      flash('Erro de conexão com a ponte WhatsApp.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleSendFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selectedTarget) return;
+    if (file.size > 12 * 1024 * 1024) {
+      flash('Arquivo muito grande (máx. 12 MB).');
+      return;
+    }
+    setSending(true);
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const res = String(reader.result || '');
+          resolve(res.includes(',') ? res.split(',')[1] : res);
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      const res = await fetch('/api/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'send-media',
+          to: selectedTarget.jid,
+          base64,
+          mimetype: file.type || 'application/octet-stream',
+          fileName: file.name,
+          caption: composer.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        setComposer('');
+        flash(`Arquivo "${file.name}" enviado!`);
+        await fetchMessages(selectedTarget.jid);
+        await fetchChats(search);
+      } else {
+        flash(`Erro ao enviar arquivo: ${data.error || 'falha'}`);
+      }
+    } catch {
+      flash('Falha ao ler/enviar arquivo.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleMarkRead = async () => {
+    if (!selectedTarget) return;
+    await fetch('/api/whatsapp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'read', to: selectedTarget.jid }),
+    });
+    fetchChats(search);
+    flash('Conversa marcada como lida.');
+  };
+
+  const handleResetAuth = async () => {
+    setLoading(true);
+    await fetch('/api/whatsapp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'reset-auth' }),
+    });
+    setSelectedTarget(null);
+    setMessages([]);
+    setTimeout(fetchStatus, 1200);
+    setLoading(false);
+    flash('Sessão reiniciada. Escaneie o novo QR Code.');
+  };
+
+  const handleAskJarvisReply = async () => {
+    if (!selectedTarget || !room?.localParticipant) return;
+    try {
+      const prompt = `Leia as últimas mensagens do WhatsApp de "${selectedTarget.name}" usando ler_mensagens_whatsapp e me sugira ou envie uma resposta adequada.`;
+      await room.localParticipant.sendText(prompt, { topic: 'lk.chat' });
+      flash(`Pedido enviado ao Jarvis para "${selectedTarget.name}".`);
+    } catch {
+      flash('Conecte-se à sala do Jarvis para usar assistência por IA.');
+    }
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      style={dragStyle}
+      data-no-drag="true"
+      className={cn(
+        'pointer-events-auto fixed top-14 left-1/2 z-40 w-[94vw] max-w-[820px] -translate-x-1/2 rounded-2xl border border-emerald-500/35 bg-zinc-950/92 text-zinc-100 shadow-[0_20px_60px_rgba(0,0,0,0.85)] backdrop-blur-xl transition-shadow',
+        isDragging && 'ring-2 ring-emerald-400/60'
+      )}
+    >
+      {/* Header arrastável */}
+      <div
+        {...dragHandlers}
+        className="flex cursor-grab items-center justify-between border-b border-emerald-500/20 px-4 py-2.5 active:cursor-grabbing"
+      >
+        <div className="flex items-center gap-2.5">
+          <div className="flex size-8 items-center justify-center rounded-xl border border-emerald-400/40 bg-emerald-500/15 text-emerald-300">
+            <MessageCircle className="size-4" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2 text-xs font-bold tracking-wider uppercase text-emerald-300">
+              WhatsApp Command Center
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold',
+                  status.connected
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : 'bg-amber-500/20 text-amber-300'
+                )}
+              >
+                <span
+                  className={cn(
+                    'size-1.5 rounded-full',
+                    status.connected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+                  )}
+                />
+                {status.connected ? 'Online' : 'Desconectado'}
+              </span>
+            </div>
+            <p className="text-[11px] text-zinc-400">
+              {status.connected
+                ? `${status.name || 'Conectado'} (+${status.phone || ''}) • ${status.contactsCount ?? 0} contatos • ${status.chatsCount ?? 0} conversas`
+                : 'Pareamento direto em segundo plano (sem depender de tela)'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5" data-no-drag="true">
+          <button
+            type="button"
+            onClick={refreshAll}
+            title="Atualizar conversas e contatos"
+            className="inline-flex size-7 items-center justify-center rounded-lg border border-zinc-700/70 bg-zinc-900/70 text-zinc-300 hover:border-emerald-500/50 hover:text-emerald-200 cursor-pointer"
+          >
+            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+          </button>
+          <button
+            type="button"
+            onClick={handleResetAuth}
+            title="Desconectar / Gerar novo QR Code"
+            className="inline-flex size-7 items-center justify-center rounded-lg border border-zinc-700/70 bg-zinc-900/70 text-zinc-300 hover:border-amber-500/50 hover:text-amber-200 cursor-pointer"
+          >
+            <LogOut className="size-3.5" />
+          </button>
+          <PanelHeaderControls
+            minimized={minimized}
+            onToggleMinimize={toggleMinimized}
+            onClose={onClose}
+          />
+        </div>
+      </div>
+
+      {!minimized && (
+        <div className="p-3" data-no-drag="true">
+          {!status.connected ? (
+            <div className="flex flex-col items-center justify-center gap-3 py-8 text-center">
+              <div className="flex items-center gap-2 text-sm font-semibold text-emerald-300">
+                <QrCode className="size-4" />
+                Conecte seu WhatsApp ao Jarvis (1 única vez)
+              </div>
+              <p className="max-w-md text-xs text-zinc-400">
+                Abra o WhatsApp no celular → <b>Aparelhos conectados</b> → <b>Conectar aparelho</b> e aponte para o QR Code abaixo:
+              </p>
+              {status.qrDataUrl ? (
+                <img
+                  src={status.qrDataUrl}
+                  alt="QR Code WhatsApp"
+                  className="size-56 rounded-xl bg-white p-2.5 shadow-lg"
+                />
+              ) : (
+                <div className="flex size-56 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900/60 text-xs text-zinc-400">
+                  Gerando QR Code...
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="grid h-[450px] grid-cols-1 gap-3 md:grid-cols-[290px_1fr]">
+              {/* Coluna Esquerda: Conversas & Contatos */}
+              <div className="flex min-h-0 flex-col rounded-xl border border-zinc-800/90 bg-zinc-900/55 p-2.5">
+                <div className="mb-2 grid grid-cols-2 gap-1 rounded-lg bg-zinc-950/80 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setLeftTab('chats')}
+                    className={cn(
+                      'flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-semibold transition cursor-pointer',
+                      leftTab === 'chats'
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    )}
+                  >
+                    <MessageCircle className="size-3.5" />
+                    Conversas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLeftTab('contacts')}
+                    className={cn(
+                      'flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-semibold transition cursor-pointer',
+                      leftTab === 'contacts'
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    )}
+                  >
+                    <Users className="size-3.5" />
+                    Contatos
+                  </button>
+                </div>
+
+                {/* Busca */}
+                <div className="relative mb-2">
+                  <Search className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-zinc-500" />
+                  <input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder={
+                      leftTab === 'chats' ? 'Buscar conversa...' : 'Buscar em 1.800+ contatos...'
+                    }
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950/80 py-1.5 pr-2.5 pl-8 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500/60 focus:outline-none"
+                  />
+                </div>
+
+                {/* Iniciar por número */}
+                <div className="mb-2 flex gap-1">
+                  <div className="relative flex-1">
+                    <Phone className="pointer-events-none absolute top-2 left-2 size-3 text-zinc-500" />
+                    <input
+                      value={newNumber}
+                      onChange={(e) => setNewNumber(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleStartNumberChat();
+                      }}
+                      placeholder="Novo nº com DDD..."
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950/70 py-1 pr-2 pl-6 text-[11px] text-zinc-200 placeholder:text-zinc-500 focus:border-emerald-500/60 focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleStartNumberChat}
+                    title="Abrir conversa com esse número"
+                    className="inline-flex items-center justify-center rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2 text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+                  >
+                    <UserPlus className="size-3.5" />
+                  </button>
+                </div>
+
+                {/* Lista */}
+                <div className="flex-1 space-y-1 overflow-y-auto pr-1">
+                  {leftTab === 'chats' ? (
+                    chats.length === 0 ? (
+                      <p className="py-6 text-center text-xs text-zinc-500">
+                        Nenhuma conversa encontrada.
+                      </p>
+                    ) : (
+                      chats.map((ch) => (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          onClick={() => handleSelectChat(ch.id, ch.name)}
+                          className={cn(
+                            'w-full rounded-lg border px-2.5 py-2 text-left transition cursor-pointer',
+                            selectedTarget?.jid === ch.id
+                              ? 'border-emerald-500/50 bg-emerald-500/15'
+                              : 'border-transparent bg-zinc-950/45 hover:border-zinc-800 hover:bg-zinc-900'
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-xs font-semibold text-zinc-100">
+                              {ch.name}
+                            </span>
+                            <span className="shrink-0 text-[10px] text-zinc-500">
+                              {formatTime(ch.timestamp)}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 flex items-center justify-between gap-2">
+                            <span className="truncate text-[11px] text-zinc-400">
+                              {ch.lastMessage || 'Sem mensagens recentes'}
+                            </span>
+                            {ch.unreadCount > 0 && (
+                              <span className="shrink-0 rounded-full bg-emerald-500 px-1.5 py-0.2 text-[10px] font-bold text-zinc-950">
+                                {ch.unreadCount}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      ))
+                    )
+                  ) : contacts.length === 0 ? (
+                    <p className="py-6 text-center text-xs text-zinc-500">
+                      Nenhum contato encontrado.
+                    </p>
+                  ) : (
+                    contacts.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => handleSelectChat(c.id, c.name)}
+                        className={cn(
+                          'w-full rounded-lg border px-2.5 py-2 text-left transition cursor-pointer',
+                          selectedTarget?.jid === c.id
+                            ? 'border-emerald-500/50 bg-emerald-500/15'
+                            : 'border-transparent bg-zinc-950/45 hover:border-zinc-800 hover:bg-zinc-900'
+                        )}
+                      >
+                        <div className="truncate text-xs font-semibold text-zinc-100">{c.name}</div>
+                        <div className="truncate text-[10px] text-zinc-500">+{c.phone}</div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* Coluna Direita: Chat Ativo + Envio Completo */}
+              <div className="flex min-h-0 flex-col rounded-xl border border-zinc-800/90 bg-zinc-900/55">
+                {!selectedTarget ? (
+                  <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-zinc-400">
+                    <MessageCircle className="size-9 text-emerald-400/50" />
+                    <p className="text-sm font-medium text-zinc-200">
+                      Selecione uma conversa ou contato
+                    </p>
+                    <p className="max-w-xs text-xs text-zinc-500">
+                      Envie textos, imagens, áudios ou documentos direto em segundo plano, ou peça ao Jarvis por voz.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    {/* Topo do Chat */}
+                    <div className="flex items-center justify-between border-b border-zinc-800 px-3.5 py-2.5">
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-bold text-zinc-100">
+                          {selectedTarget.name}
+                        </div>
+                        <div className="truncate text-[10px] text-zinc-500">
+                          {selectedTarget.jid.split('@')[0]}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleAskJarvisReply}
+                          title="Pedir ao Jarvis para ler e sugerir resposta"
+                          className="inline-flex items-center gap-1 rounded-lg border border-orange-500/35 bg-orange-500/15 px-2.5 py-1 text-[11px] font-semibold text-orange-200 hover:bg-orange-500/25 cursor-pointer"
+                        >
+                          <Sparkles className="size-3" />
+                          Jarvis IA
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleMarkRead}
+                          title="Marcar conversa como lida"
+                          className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-950/70 px-2 py-1 text-[11px] text-zinc-300 hover:border-emerald-500/50 hover:text-emerald-200 cursor-pointer"
+                        >
+                          <CheckCheck className="size-3" />
+                          Lida
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Histórico de mensagens */}
+                    <div className="flex-1 space-y-2 overflow-y-auto p-3">
+                      {messages.length === 0 ? (
+                        <p className="py-10 text-center text-xs text-zinc-500">
+                          Nenhuma mensagem em cache ainda nesta conversa. Envie abaixo para iniciar!
+                        </p>
+                      ) : (
+                        messages.map((m) => (
+                          <div
+                            key={m.id}
+                            className={cn(
+                              'flex flex-col max-w-[82%] rounded-xl px-3 py-2 text-xs',
+                              m.fromMe
+                                ? 'ml-auto border border-emerald-500/35 bg-emerald-600/20 text-emerald-50'
+                                : 'mr-auto border border-zinc-700/70 bg-zinc-950/80 text-zinc-100'
+                            )}
+                          >
+                            {!m.fromMe && (
+                              <span className="mb-0.5 text-[10px] font-semibold text-emerald-400">
+                                {m.senderName}
+                              </span>
+                            )}
+                            <span className="whitespace-pre-wrap break-words">{m.text}</span>
+                            <span className="mt-1 self-end text-[9px] text-zinc-400">
+                              {formatTime(m.timestamp)}
+                            </span>
+                          </div>
+                        ))
+                      )}
+                      <div ref={messagesEndRef} />
+                    </div>
+
+                    {/* Respostas rápidas */}
+                    <div className="flex flex-wrap gap-1 border-t border-zinc-800/70 px-3 py-1.5">
+                      {['Oi, tudo bem?', 'Já te respondo!', 'Ok, combinado!'].map((tpl) => (
+                        <button
+                          key={tpl}
+                          type="button"
+                          onClick={() => setComposer(tpl)}
+                          className="rounded-full border border-zinc-800 bg-zinc-950/70 px-2 py-0.5 text-[10px] text-zinc-400 hover:border-emerald-500/40 hover:text-emerald-200 cursor-pointer"
+                        >
+                          {tpl}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Composer */}
+                    <div className="flex items-end gap-2 border-t border-zinc-800 p-2.5">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        className="hidden"
+                        onChange={handleSendFile}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={sending}
+                        title="Enviar imagem, áudio, vídeo ou documento"
+                        className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-950/80 text-zinc-300 hover:border-emerald-500/50 hover:text-emerald-200 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Paperclip className="size-4" />
+                      </button>
+                      <textarea
+                        rows={1}
+                        value={composer}
+                        onChange={(e) => setComposer(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            handleSendText();
+                          }
+                        }}
+                        placeholder={`Mensagem para ${selectedTarget.name}...`}
+                        className="max-h-24 min-h-[36px] flex-1 resize-none rounded-xl border border-zinc-800 bg-zinc-950/85 px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500/60 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSendText}
+                        disabled={sending || !composer.trim()}
+                        className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500 text-zinc-950 hover:bg-emerald-400 disabled:opacity-40 cursor-pointer"
+                      >
+                        <Send className="size-4" />
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {feedback && (
+            <div className="mt-2 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-3 py-1.5 text-center text-xs text-emerald-200">
+              {feedback}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { MessageCircle } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   useRemoteParticipants,
@@ -40,6 +41,7 @@ import { VideoStudioPanel } from '@/components/app/video-studio-panel';
 import { JarvisSidebar } from '@/components/app/jarvis-sidebar';
 import { DataSourcesPanel } from '@/components/app/data-sources-panel';
 import { PowerHubPanel } from '@/components/app/power-hub-panel';
+import { WhatsAppPanel } from '@/components/app/whatsapp-panel';
 import { VoiceSettingsModal } from '@/components/app/voice-selector';
 import type { JarvisVoiceConfig } from '@/lib/jarvis-voices';
 import { useDraggableFloating } from '@/hooks/use-draggable-floating';
@@ -841,6 +843,7 @@ export const SessionView = ({
             files: false,
             antigravity: false,
             powerhub: false,
+            whatsapp: false,
           });
           setDataSourcesOpen(false);
           break;
@@ -1188,6 +1191,10 @@ export const SessionView = ({
         isOpen={!isOrbMode && hudPanels.powerhub}
         onClose={handleClosePowerHub}
       />
+      <WhatsAppPanel
+        isOpen={!isOrbMode && hudPanels.whatsapp}
+        onClose={() => toggleHudPanel('whatsapp')}
+      />
 
       {/* Menu Lateral de Navegação (HUD Completo) */}
       <JarvisSidebar
@@ -1345,25 +1352,43 @@ export const SessionView = ({
               onDisconnect={handleDisconnect}
               onIsChatOpenChange={setChatOpen}
               extraControls={
-                <HudMenu
-                  docked
-                  panels={hudPanels}
-                  onTogglePanel={toggleHudPanel}
-                  onOpenNeuralConfig={handleOpenNeuralConfig}
-                  onResetLayout={handleResetHudLayout}
-                  onOrganizeLayout={handleOrganizeHudLayout}
-                  orbStyle={orbStyle}
-                  onToggleOrbStyle={toggleOrbStyle}
-                  voiceConfig={voiceConfig}
-                  onChangeVoiceConfig={handleChangeVoiceConfig}
-                  onOpenVoiceModal={() => setVoiceModalOpen(true)}
-                  themeHex={themeHex}
-                  onChangeThemeHex={handleChangeThemeHex}
-                  orbMode={isOrbMode}
-                  onToggleOrbMode={toggleOrbMode}
-                  compactMode={isOrbMode}
-                  onToggleCompactMode={toggleOrbMode}
-                />
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-no-drag="true"
+                    title="Abrir/Fechar Painel Completo do WhatsApp"
+                    aria-label="WhatsApp"
+                    onClick={() => toggleHudPanel('whatsapp')}
+                    className={cn(
+                      'inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition cursor-pointer',
+                      hudPanels.whatsapp
+                        ? 'border-emerald-400/70 bg-emerald-500/25 text-emerald-200 shadow-[0_0_16px_rgba(16,185,129,0.28)]'
+                        : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300/90 hover:border-emerald-400/60 hover:bg-emerald-500/20'
+                    )}
+                  >
+                    <MessageCircle className="size-3.5" />
+                    <span className="hidden sm:inline">WhatsApp</span>
+                  </button>
+                  <HudMenu
+                    docked
+                    panels={hudPanels}
+                    onTogglePanel={toggleHudPanel}
+                    onOpenNeuralConfig={handleOpenNeuralConfig}
+                    onResetLayout={handleResetHudLayout}
+                    onOrganizeLayout={handleOrganizeHudLayout}
+                    orbStyle={orbStyle}
+                    onToggleOrbStyle={toggleOrbStyle}
+                    voiceConfig={voiceConfig}
+                    onChangeVoiceConfig={handleChangeVoiceConfig}
+                    onOpenVoiceModal={() => setVoiceModalOpen(true)}
+                    themeHex={themeHex}
+                    onChangeThemeHex={handleChangeThemeHex}
+                    orbMode={isOrbMode}
+                    onToggleOrbMode={toggleOrbMode}
+                    compactMode={isOrbMode}
+                    onToggleCompactMode={toggleOrbMode}
+                  />
+                </div>
               }
             />
           </div>

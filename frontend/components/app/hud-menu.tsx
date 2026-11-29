@@ -13,6 +13,7 @@ import {
   Hand,
   LayoutGrid,
   Mail,
+  MessageCircle,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
@@ -42,7 +43,8 @@ export type HudPanelId =
   | 'neural'
   | 'videos'
   | 'antigravity'
-  | 'powerhub';
+  | 'powerhub'
+  | 'whatsapp';
 
 export type HudPanelsState = Record<HudPanelId, boolean>;
 
@@ -60,6 +62,7 @@ export const DEFAULT_HUD_PANELS: HudPanelsState = {
   videos: false,
   antigravity: false,
   powerhub: false,
+  whatsapp: false,
 };
 
 interface HudMenuProps {
@@ -102,6 +105,7 @@ const MENU_ITEMS: MenuItemDef[] = [
   { id: 'antigravity', label: 'Antigravity Code', icon: Code2 },
   { id: 'videos', label: 'Vídeos', icon: Film },
   { id: 'powerhub', label: 'Power Hub', icon: Zap },
+  { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
 ];
 
 export function HudMenu({

@@ -369,11 +369,12 @@ async function resolveTargetJid(query) {
 
 function readJsonBody(req) {
   return new Promise((resolve) => {
-    let body = '';
-    req.on('data', (chunk) => { body += chunk; });
+    const chunks = [];
+    req.on('data', (chunk) => { chunks.push(chunk); });
     req.on('end', () => {
       try {
-        resolve(body ? JSON.parse(body) : {});
+        const raw = Buffer.concat(chunks).toString('utf8');
+        resolve(raw ? JSON.parse(raw) : {});
       } catch {
         resolve({});
       }
@@ -393,6 +394,10 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://127.0.0.1:${PORT}`);
 
   if (req.method === 'GET' && url.pathname === '/status') {
+    let totalUnread = 0;
+    for (const ch of state.chats.values()) {
+      totalUnread += Number(ch.unreadCount || 0);
+    }
     return sendJson(res, 200, {
       connected: state.connected,
       phone: state.selfJid ? state.selfJid.split('@')[0] : '',
@@ -401,6 +406,7 @@ const server = http.createServer(async (req, res) => {
       qrDataUrl: state.qrDataUrl,
       contactsCount: state.contacts.size,
       chatsCount: state.chats.size,
+      totalUnread,
     });
   }
 
@@ -468,11 +474,102 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'GET' && url.pathname === '/chats') {
-    const limit = Math.min(Number(url.searchParams.get('limit') || 15), 50);
-    const list = Array.from(state.chats.values())
-      .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
-      .slice(0, limit);
+    const limit = Math.min(Number(url.searchParams.get('limit') || 30), 100);
+    const q = normText(url.searchParams.get('q') || '');
+    let list = Array.from(state.chats.values());
+    if (q) {
+      list = list.filter((ch) => normText(ch.name).includes(q) || normText(ch.id).includes(q));
+    }
+    list = list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)).slice(0, limit);
     return sendJson(res, 200, { ok: true, connected: state.connected, chats: list });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/contacts') {
+    const limit = Math.min(Number(url.searchParams.get('limit') || 80), 300);
+    const q = normText(url.searchParams.get('q') || '');
+    let list = [];
+    for (const c of state.contacts.values()) {
+      const name = c.name || c.notify || '';
+      if (!name) continue;
+      if (q && !normText(name).includes(q) && !normText(c.id).includes(q)) continue;
+      list.push({
+        id: c.id,
+        name,
+        phone: c.id.split('@')[0],
+        ts: state.chats.get(c.id)?.timestamp || 0,
+      });
+    }
+    list = list.sort((a, b) => (b.ts - a.ts) || a.name.localeCompare(b.name)).slice(0, limit);
+    return sendJson(res, 200, { ok: true, connected: state.connected, contacts: list, total: state.contacts.size });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/send-media') {
+    if (!state.connected || !state.sock) {
+      return sendJson(res, 503, { ok: false, error: 'NOT_CONNECTED' });
+    }
+    const body = await readJsonBody(req);
+    const to = String(body.to || '').trim();
+    const b64 = String(body.base64 || '').trim();
+    const mimetype = String(body.mimetype || 'application/octet-stream');
+    const fileName = String(body.fileName || 'arquivo');
+    const caption = String(body.caption || '');
+    if (!to || !b64) {
+      return sendJson(res, 400, { ok: false, error: 'MISSING_PARAMS' });
+    }
+    const target = await resolveTargetJid(to);
+    if (!target) {
+      return sendJson(res, 404, { ok: false, error: 'CONTACT_NOT_FOUND' });
+    }
+    try {
+      const buf = Buffer.from(b64, 'base64');
+      let payload;
+      if (mimetype.startsWith('image/')) {
+        payload = { image: buf, caption, mimetype };
+      } else if (mimetype.startsWith('video/')) {
+        payload = { video: buf, caption, mimetype };
+      } else if (mimetype.startsWith('audio/')) {
+        payload = { audio: buf, mimetype, ptt: false };
+      } else {
+        payload = { document: buf, mimetype, fileName, caption };
+      }
+      const sent = await state.sock.sendMessage(target.jid, payload);
+      recordMessages([{
+        key: { id: sent?.key?.id, remoteJid: target.jid, fromMe: true },
+        message: { conversation: caption || `[Arquivo: ${fileName}]` },
+        messageTimestamp: Math.floor(Date.now() / 1000),
+      }]);
+      return sendJson(res, 200, { ok: true, jid: target.jid, name: target.name, messageId: sent?.key?.id || '' });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/read') {
+    const body = await readJsonBody(req);
+    const to = String(body.to || '').trim();
+    const ch = state.chats.get(to);
+    if (ch) {
+      ch.unreadCount = 0;
+      state.chats.set(to, ch);
+      scheduleSaveCache();
+    }
+    return sendJson(res, 200, { ok: true });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/reset-auth') {
+    try {
+      await state.sock?.logout();
+    } catch {}
+    for (const f of fs.readdirSync(AUTH_DIR)) {
+      if (f !== 'store_cache.json') {
+        fs.rmSync(path.join(AUTH_DIR, f), { recursive: true, force: true });
+      }
+    }
+    state.connected = false;
+    state.qrString = '';
+    state.qrDataUrl = '';
+    setTimeout(() => { startSocket(); }, 600);
+    return sendJson(res, 200, { ok: true });
   }
 
   if (req.method === 'GET' && url.pathname === '/messages') {
