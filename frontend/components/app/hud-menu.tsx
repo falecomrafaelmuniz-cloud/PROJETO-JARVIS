@@ -41,7 +41,8 @@ export type HudPanelId =
   | 'files'
   | 'neural'
   | 'videos'
-  | 'antigravity';
+  | 'antigravity'
+  | 'powerhub';
 
 export type HudPanelsState = Record<HudPanelId, boolean>;
 
@@ -58,6 +59,7 @@ export const DEFAULT_HUD_PANELS: HudPanelsState = {
   neural: false,
   videos: false,
   antigravity: false,
+  powerhub: false,
 };
 
 interface HudMenuProps {
@@ -99,6 +101,7 @@ const MENU_ITEMS: MenuItemDef[] = [
   { id: 'neural', label: 'Rede Neural', icon: Sparkles },
   { id: 'antigravity', label: 'Antigravity Code', icon: Code2 },
   { id: 'videos', label: 'Vídeos', icon: Film },
+  { id: 'powerhub', label: 'Power Hub', icon: Zap },
 ];
 
 export function HudMenu({

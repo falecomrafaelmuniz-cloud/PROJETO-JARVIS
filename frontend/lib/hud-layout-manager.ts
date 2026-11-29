@@ -10,7 +10,8 @@ export type HudPanelId =
   | 'files'
   | 'neural'
   | 'videos'
-  | 'antigravity';
+  | 'antigravity'
+  | 'powerhub';
 
 export interface PanelTransform {
   x: number;
@@ -31,6 +32,7 @@ export const HUD_PANEL_STORAGE_KEYS: Record<HudPanelId, string> = {
   neural: 'jarvis-pos-neural-v1',
   videos: 'jarvis-pos-video-studio-v2',
   antigravity: 'jarvis-pos-antigravity-panel-v1',
+  powerhub: 'jarvis-pos-powerhub-v1',
 };
 
 export type LayoutMode = 'side_by_side' | 'grid' | 'unstack' | 'reset' | 'padrao' | 'auto';

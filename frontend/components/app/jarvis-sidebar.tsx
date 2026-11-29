@@ -269,6 +269,27 @@ export function JarvisSidebar({
 
             <button
               type="button"
+              onClick={() => onSelectAction('powerhub')}
+              className={cn(
+                'group flex w-full items-start gap-3 rounded-xl border p-2.5 text-left transition-all cursor-pointer',
+                activePanel === 'powerhub'
+                  ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
+                  : 'border-transparent hover:border-cyan-400/35 hover:bg-cyan-500/10'
+              )}
+            >
+              <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-cyan-500/15 text-cyan-300">
+                <Sparkles className="h-4 w-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="font-mono text-xs font-bold text-zinc-100 group-hover:text-cyan-200 transition">
+                  Power Hub
+                </p>
+                <p className="text-[10px] text-zinc-400">Rotinas, Busca PC, Remoto &amp; Voz</p>
+              </div>
+            </button>
+
+            <button
+              type="button"
               onClick={() => onSelectAction('logs')}
               className={cn(
                 'group flex w-full items-start gap-3 rounded-xl border p-2.5 text-left transition-all cursor-pointer',

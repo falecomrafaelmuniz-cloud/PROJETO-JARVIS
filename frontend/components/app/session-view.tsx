@@ -39,6 +39,7 @@ import { QuantumParticleOrb } from '@/components/app/quantum-particle-orb';
 import { VideoStudioPanel } from '@/components/app/video-studio-panel';
 import { JarvisSidebar } from '@/components/app/jarvis-sidebar';
 import { DataSourcesPanel } from '@/components/app/data-sources-panel';
+import { PowerHubPanel } from '@/components/app/power-hub-panel';
 import { VoiceSettingsModal } from '@/components/app/voice-selector';
 import type { JarvisVoiceConfig } from '@/lib/jarvis-voices';
 import { useDraggableFloating } from '@/hooks/use-draggable-floating';
@@ -633,6 +634,7 @@ export const SessionView = ({
             activity: 'activity', atividades: 'activity',
             email: 'email', emails: 'email',
             clock: 'clock', relogio: 'clock',
+            powerhub: 'powerhub', rotinas: 'powerhub', poderes: 'powerhub',
           };
 
           const targetPanelId = panelMap[targetPanelRaw];
@@ -708,6 +710,7 @@ export const SessionView = ({
           ...(typeof parsed.files === 'boolean' ? { files: parsed.files } : {}),
           ...(typeof parsed.neural === 'boolean' ? { neural: parsed.neural } : {}),
           ...(typeof parsed.videos === 'boolean' ? { videos: parsed.videos } : {}),
+          ...(typeof parsed.powerhub === 'boolean' ? { powerhub: parsed.powerhub } : {}),
         }));
       }
     } catch {
@@ -776,6 +779,7 @@ export const SessionView = ({
   const handleCloseVideos = useCallback(() => setPanelOpen('videos', false), [setPanelOpen]);
   const handleCloseAntigravity = useCallback(() => setPanelOpen('antigravity', false), [setPanelOpen]);
   const handleOpenAntigravity = useCallback(() => setPanelOpen('antigravity', true), [setPanelOpen]);
+  const handleClosePowerHub = useCallback(() => setPanelOpen('powerhub', false), [setPanelOpen]);
 
   const handleOpenNeuralConfig = useCallback(() => {
     setNeuralConfigSignal((prev) => prev + 1);
@@ -836,6 +840,7 @@ export const SessionView = ({
             favorites: false,
             files: false,
             antigravity: false,
+            powerhub: false,
           });
           setDataSourcesOpen(false);
           break;
@@ -853,6 +858,9 @@ export const SessionView = ({
           break;
         case 'finance':
           setHudPanels((p) => ({ ...p, trader: !p.trader }));
+          break;
+        case 'powerhub':
+          setHudPanels((p) => ({ ...p, powerhub: !p.powerhub }));
           break;
         case 'logs':
           setHudPanels((p) => ({ ...p, activity: !p.activity }));
@@ -1121,6 +1129,10 @@ export const SessionView = ({
         isOpen={!isOrbMode && hudPanels.antigravity}
         onClose={handleCloseAntigravity}
         onOpenRequest={handleOpenAntigravity}
+      />
+      <PowerHubPanel
+        isOpen={!isOrbMode && hudPanels.powerhub}
+        onClose={handleClosePowerHub}
       />
 
       {/* Menu Lateral de Navegação (HUD Completo) */}

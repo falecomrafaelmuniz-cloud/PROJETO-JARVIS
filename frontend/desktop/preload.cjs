@@ -11,4 +11,11 @@ contextBridge.exposeInMainWorld('jarvisDesktop', {
     ipcRenderer.on('jarvis:toggle-orb-mode', handler);
     return () => ipcRenderer.removeListener('jarvis:toggle-orb-mode', handler);
   },
+  setGlobalHotkey: (enabled, accelerator = 'Alt+Space') =>
+    ipcRenderer.send('jarvis:set-global-hotkey', { enabled, accelerator }),
+  onGlobalHotkey: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('jarvis:global-hotkey', handler);
+    return () => ipcRenderer.removeListener('jarvis:global-hotkey', handler);
+  },
 });

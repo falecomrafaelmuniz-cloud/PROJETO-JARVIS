@@ -192,6 +192,7 @@ lk_google_realtime.RealtimeSession._main_task = _robust_gemini_main_task
 from google_workspace import GoogleWorkspaceError, google_workspace
 from jarvis_automacoes import gerenciador_automacoes
 from jarvis_browser import JarvisBrowserError, jarvis_chrome
+import jarvis_power_tools as power_tools
 from prompts import (
     AGENT_INSTRUCTION,
     PERFIS_VOZ_JARVIS,
@@ -504,6 +505,8 @@ class Assistant(Agent):
         self._modelo_voz: str = cfg_voz_inicial["model"]
         self._active_agent_session: AgentSession | None = None
         self._troca_voz_lock = asyncio.Lock()
+        self._power_config: dict = power_tools.carregar_power_config()
+        self._ultima_ativacao_wake: float = 0.0
         live_model = os.environ.get("GEMINI_LIVE_MODEL") or self._modelo_voz
         temp_inicial = (
             0.30
@@ -2892,6 +2895,11 @@ class Assistant(Agent):
             try:
                 r = tk.Tk()
                 r.withdraw()
+                if acao_norm in {"capturar_selecao", "selecao", "ler_selecao", "selecionado"}:
+                    texto_sel = power_tools.capturar_texto_selecionado_windows()
+                    if not texto_sel:
+                        return "Nenhum texto estava selecionado na tela atual."
+                    return f"Texto selecionado capturado ({len(texto_sel)} caracteres):\n{texto_sel[:3500]}"
                 if acao_norm in {"copiar", "salvar", "escrever", "set"}:
                     if not texto_para_copiar:
                         return "Aviso: informe o texto que você deseja copiar."
@@ -4722,7 +4730,11 @@ class Assistant(Agent):
         if not termo:
             return "Aviso: informe o que você deseja clicar na tela (ex.: 'botão Concluir', 'foto da geladeira', 'círculo de seleção da foto')."
 
-        loc = await asyncio.to_thread(self._localizar_elemento_tela, termo, qual_tela)
+        loc = None
+        if self._power_config.get("uia_fast_click", True) and qual_tela == "atual":
+            loc = await asyncio.to_thread(power_tools.localizar_elemento_uia_windows, termo, False)
+        if not loc or not loc.get("encontrado"):
+            loc = await asyncio.to_thread(self._localizar_elemento_tela, termo, qual_tela)
         if not loc.get("encontrado"):
             motivo = loc.get("motivo", "não localizado visualmente")
             return f"Não consegui localizar '{termo}' na tela atual ({motivo}). Você pode pedir para rolar a página ou especificar com outros detalhes."
@@ -4734,6 +4746,9 @@ class Assistant(Agent):
 
         print(f"[CLIQUE VISUAL] Clicando em '{desc}' nas coordenadas ({target_x}, {target_y}) na {desc_monitor}")
         await asyncio.to_thread(self._executar_clique_mouse, target_x, target_y, tipo_clique, clique_duplo)
+
+        if loc.get("via") == "uia":
+            return f"Cliquei instantaneamente em '{desc}' ({desc_monitor})."
 
         # Aguarda 0.8s para a ação refletir na tela
         await asyncio.sleep(0.8)
@@ -4806,7 +4821,11 @@ class Assistant(Agent):
         qual_tela: str = "atual",
     ) -> str:
         termo_campo = (alvo_campo or "campo de pesquisa").strip()
-        loc = await asyncio.to_thread(self._localizar_elemento_tela, termo_campo, qual_tela)
+        loc = None
+        if self._power_config.get("uia_fast_click", True) and qual_tela == "atual":
+            loc = await asyncio.to_thread(power_tools.localizar_elemento_uia_windows, termo_campo, True)
+        if not loc or not loc.get("encontrado"):
+            loc = await asyncio.to_thread(self._localizar_elemento_tela, termo_campo, qual_tela)
         if not loc.get("encontrado") and termo_campo != "campo de pesquisa":
             loc = await asyncio.to_thread(self._localizar_elemento_tela, "campo de pesquisa ou barra de busca", qual_tela)
 
@@ -10257,6 +10276,14 @@ def _handle_room_data(
                     falar_confirmacao=True,
                 )
             )
+        elif payload.get("type") == "jarvis_power_config_updated":
+            agent._power_config = power_tools.carregar_power_config()
+        elif payload.get("type") == "jarvis_run_routine":
+            nome_rot = str(payload.get("nome") or payload.get("id") or "Modo Trabalho")
+            asyncio.create_task(agent.executar_rotina_jarvis(nome_rot))
+        elif payload.get("type") == "jarvis_selection_action":
+            modo = str(payload.get("modo") or "resumir")
+            asyncio.create_task(agent.processar_selecao_pelo_painel(modo))
         return
     if data_packet.topic == "jarvis.email":
         try:
@@ -10548,6 +10575,18 @@ async def entrypoint(ctx: agents.JobContext):
         texto = getattr(ev, "transcript", "") or ""
         logger_memoria.info("evento=user_input_transcribed texto=%s", texto)
         _verificar_texto_abrir_rascunho(str(texto), True, assistant)
+        if assistant._power_config.get("wake_word_only"):
+            txt_norm = power_tools._normalizar_texto(texto)
+            wake_words = assistant._power_config.get("wake_words") or ["jarvis"]
+            chamou = any(w in txt_norm for w in wake_words)
+            agora = time.monotonic()
+            if chamou:
+                assistant._ultima_ativacao_wake = agora
+            elif (agora - assistant._ultima_ativacao_wake) > 15.0 and len(txt_norm) > 2:
+                try:
+                    session.interrupt()
+                except Exception:
+                    pass
 
     def _on_item_added(ev):
         item = getattr(ev, "item", None)
@@ -10681,10 +10720,38 @@ async def entrypoint(ctx: agents.JobContext):
         ),
     )
 
+    async def _processar_comando_telegram(texto_cmd: str, _chat_id: str) -> str:
+        low = texto_cmd.lower().strip()
+        if low.startswith("/rotina "):
+            return await assistant.executar_rotina_jarvis(texto_cmd[8:].strip())
+        if low.startswith("/arquivo "):
+            return await assistant.executar_acao_power_pc("buscar_arquivo", texto_cmd[9:].strip())
+        try:
+            resp = await asyncio.to_thread(
+                lambda: genai.Client(
+                    api_key=os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")
+                ).models.generate_content(
+                    model="gemini-2.5-flash-lite",
+                    contents=f"Responda de forma direta em Português do Brasil ao comando remoto enviado pelo usuário ao Jarvis: {texto_cmd}",
+                ).text
+            )
+            return (resp or "Comando recebido no PC.").strip()
+        except Exception as erro:
+            return f"Erro ao processar comando remoto: {erro}"
+
     metrics_task = asyncio.create_task(_publish_system_metrics(ctx.room))
     email_watch_task = asyncio.create_task(_monitorar_chegada_emails(session, assistant))
     automacoes_watch_task = asyncio.create_task(_monitorar_automacoes_agendadas(session, assistant))
-    session.on("close", lambda _: (metrics_task.cancel(), email_watch_task.cancel(), automacoes_watch_task.cancel()))
+    telegram_watch_task = asyncio.create_task(power_tools.loop_ponte_telegram(_processar_comando_telegram))
+    session.on(
+        "close",
+        lambda _: (
+            metrics_task.cancel(),
+            email_watch_task.cancel(),
+            automacoes_watch_task.cancel(),
+            telegram_watch_task.cancel(),
+        ),
+    )
 
     # Aguarda o participante estar conectado com áudio pronto para garantir que a saudação seja ouvida
     try:
@@ -10703,6 +10770,118 @@ async def entrypoint(ctx: agents.JobContext):
         await session.generate_reply(user_input=saudacao_prompt)
     except Exception as erro_saudacao:
         logger_memoria.warning("evento=saudacao_inicial status=erro motivo=%s", erro_saudacao)
+
+    async def _executar_acao_unica_rotina(self, acao: dict) -> str:
+        tipo = str(acao.get("tipo") or "").lower().strip()
+        valor = str(acao.get("valor") or "").strip()
+        if tipo == "abrir_site" and valor:
+            return await self.abrir_site(valor)
+        if tipo == "abrir_programa" and valor:
+            return await self.abrir_programa(valor)
+        if tipo == "volume" and valor.isdigit():
+            return await self.ajustar_volume_porcentagem(volume=int(valor))
+        if tipo == "hud_organizar":
+            return await self.organizar_layout_paineis(modo=valor or "lado_a_lado")
+        if tipo == "hud_orb":
+            return await self.alternar_modo_orb_hud(ativar=(valor.lower() == "true"))
+        if tipo == "hud_reset":
+            return await self.resetar_layout_paineis()
+        if tipo == "minimizar_tudo":
+            return await self.controlar_sistema_windows(comando="mostrar_area_trabalho")
+        return ""
+
+    @function_tool(
+        description=(
+            "Executa uma rotina composta em paralelo (ex.: 'Modo Trabalho', 'Modo Foco', 'Encerrar o Dia' ou qualquer rotina criada no Power Hub). "
+            "Dispara todas as ações da rotina ao mesmo tempo para máxima velocidade."
+        )
+    )
+    async def executar_rotina_jarvis(self, nome_rotina: str = "Modo Trabalho") -> str:
+        rotinas = await asyncio.to_thread(power_tools.carregar_rotinas)
+        alvo_norm = power_tools._normalizar_texto(nome_rotina)
+        escolhida = None
+        for r in rotinas:
+            if alvo_norm in power_tools._normalizar_texto(r.get("nome", "")) or alvo_norm == r.get("id", ""):
+                escolhida = r
+                break
+        if not escolhida:
+            nomes = ", ".join(r.get("nome", "") for r in rotinas)
+            return f"Rotina '{nome_rotina}' não encontrada. Rotinas disponíveis: {nomes}."
+        acoes = escolhida.get("acoes") or []
+        if not acoes:
+            return f"A rotina '{escolhida['nome']}' não possui ações configuradas."
+        resultados = await asyncio.gather(
+            *(self._executar_acao_unica_rotina(a) for a in acoes),
+            return_exceptions=True,
+        )
+        ok_count = sum(1 for r in resultados if isinstance(r, str) and r)
+        return f"Rotina '{escolhida['nome']}' executada em paralelo ({ok_count}/{len(acoes)} ações concluídas)."
+
+    @function_tool(
+        description=(
+            "Executa superpoderes locais rápidos no PC e celular: "
+            "acao='buscar_arquivo' (busca arquivos no PC por nome), "
+            "'buscar_conteudo' (busca texto DENTRO de Word, Excel, PDF e TXT no PC), "
+            "'ler_office' (lê texto de arquivo Word/Excel/PDF), "
+            "'criar_docx' (cria e abre arquivo Word .docx em Documentos usando parametro=nome e conteudo=texto), "
+            "'ler_pagina_stealth' (lê conteúdo web sem bloqueios simples), "
+            "'enviar_telegram' (envia mensagem para o Telegram configurado), "
+            "'enviar_arquivo_telegram' (envia arquivo local para o Telegram), "
+            "'abrir_whatsapp' (abre conversa no WhatsApp Web/Desktop com parametro=numero_ou_nome e conteudo=mensagem)."
+        )
+    )
+    async def executar_acao_power_pc(
+        self,
+        acao: str,
+        parametro: str = "",
+        conteudo: str = "",
+    ) -> str:
+        cmd = (acao or "").strip().lower()
+        if cmd in {"buscar_arquivo", "buscar_conteudo"}:
+            res = await asyncio.to_thread(
+                power_tools.buscar_arquivos_ou_conteudo_pc,
+                parametro,
+                "",
+                cmd == "buscar_conteudo",
+            )
+            itens = res.get("resultados") or []
+            if not itens:
+                return f"Nenhum arquivo encontrado para '{parametro}'."
+            linhas = [f"- {i['nome']} ({i['caminho']})" + (f" | Trecho: {i['trecho']}" if i.get("trecho") else "") for i in itens[:6]]
+            return "\n".join(linhas)
+        if cmd == "ler_office":
+            return await asyncio.to_thread(power_tools.ler_documento_office_local, parametro)
+        if cmd == "criar_docx":
+            destino = await asyncio.to_thread(power_tools.criar_documento_docx_local, parametro, parametro, conteudo)
+            return f"Documento Word criado e aberto com sucesso em: {destino}"
+        if cmd == "ler_pagina_stealth":
+            return await asyncio.to_thread(power_tools.ler_pagina_stealth, parametro)
+        if cmd == "enviar_telegram":
+            return await power_tools.enviar_mensagem_telegram(conteudo or parametro)
+        if cmd == "enviar_arquivo_telegram":
+            return await power_tools.enviar_arquivo_telegram(parametro)
+        if cmd == "abrir_whatsapp":
+            num = re.sub(r"\D+", "", parametro)
+            msg_q = url_quote(conteudo or "")
+            url = f"https://wa.me/{num}?text={msg_q}" if num else f"https://web.whatsapp.com"
+            return await self.abrir_site(url, nome_site="WhatsApp")
+        return f"Ação '{acao}' não reconhecida."
+
+    async def processar_selecao_pelo_painel(self, modo: str = "resumir") -> None:
+        texto = await asyncio.to_thread(power_tools.capturar_texto_selecionado_windows)
+        if not texto:
+            if self._active_agent_session:
+                await self._active_agent_session.generate_reply(
+                    user_input="Avise brevemente que nenhum texto estava selecionado no computador."
+                )
+            return
+        if self._active_agent_session:
+            await self._active_agent_session.generate_reply(
+                user_input=(
+                    f"O usuário selecionou o seguinte texto na tela e pediu para '{modo}' em Português do Brasil:\n\n"
+                    f"{texto[:2500]}"
+                )
+            )
 
 if __name__ == "__main__":
     agents.cli.run_app(agents.WorkerOptions(entrypoint_fnc=entrypoint, num_idle_processes=0))

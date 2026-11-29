@@ -1,5 +1,6 @@
-const { app, BrowserWindow, shell, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, shell, ipcMain, screen, globalShortcut } = require('electron');
 const path = require('path');
+const fs = require('fs');
 const { spawn, exec } = require('child_process');
 const http = require('http');
 
@@ -220,7 +221,44 @@ if (!gotTheLock) {
     }
   });
 
+  function registerJarvisGlobalHotkey(enabled = true, accelerator = 'Alt+Space') {
+    try {
+      globalShortcut.unregisterAll();
+      if (!enabled) return true;
+      const keyCombo = accelerator || 'Alt+Space';
+      return globalShortcut.register(keyCombo, () => {
+        if (!mainWindow) return;
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+        mainWindow.webContents.send('jarvis:global-hotkey');
+      });
+    } catch {
+      return false;
+    }
+  }
+
   app.whenReady().then(() => {
+    // Carrega preferência de atalho global (padrão: Alt+Space ativo)
+    let hotkeyEnabled = true;
+    let hotkeyKey = 'Alt+Space';
+    try {
+      const cfgPath = path.join(projectRoot, 'backend', 'jarvis_power_config.json');
+      if (fs.existsSync(cfgPath)) {
+        const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+        if (typeof cfg.global_hotkey_enabled === 'boolean') hotkeyEnabled = cfg.global_hotkey_enabled;
+        if (cfg.global_hotkey) hotkeyKey = String(cfg.global_hotkey);
+      }
+    } catch {}
+    registerJarvisGlobalHotkey(hotkeyEnabled, hotkeyKey);
+
+    ipcMain.removeAllListeners('jarvis:set-global-hotkey');
+    ipcMain.on('jarvis:set-global-hotkey', (_event, payload) => {
+      const enabled = payload?.enabled !== false;
+      const key = payload?.accelerator || 'Alt+Space';
+      registerJarvisGlobalHotkey(enabled, key);
+    });
+
     // Verifica se os serviços já estão rodando
     http.get('http://localhost:3000', () => {
       createWindow();
@@ -232,6 +270,12 @@ if (!gotTheLock) {
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
+  });
+
+  app.on('will-quit', () => {
+    try {
+      globalShortcut.unregisterAll();
+    } catch {}
   });
 
   app.on('before-quit', () => {
