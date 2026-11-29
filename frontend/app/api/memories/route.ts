@@ -13,6 +13,13 @@ export interface JarvisMemoryItem {
   texto: string;
 }
 
+interface RawMemoryBlock {
+  id: string;
+  numero: string;
+  dataUtc: string;
+  paragraphs: string[];
+}
+
 function getRepoRoot(): string {
   if (fs.existsSync(path.join(process.cwd(), 'backend'))) {
     return process.cwd();
@@ -24,13 +31,13 @@ function getMemoriesFilePath(): string {
   return path.join(getRepoRoot(), 'Memorias_do_Jarvis.txt');
 }
 
-function parseMemories(raw: string): JarvisMemoryItem[] {
+function parseRawBlocks(raw: string): RawMemoryBlock[] {
   const blocks = raw
     .split(/\n-{20,}\s*\n?/)
     .map((b) => b.trim())
     .filter(Boolean);
 
-  const items: JarvisMemoryItem[] = [];
+  const parsed: RawMemoryBlock[] = [];
 
   for (let i = 0; i < blocks.length; i++) {
     const block = blocks[i];
@@ -60,21 +67,54 @@ function parseMemories(raw: string): JarvisMemoryItem[] {
       bodyLines.push(line);
     }
 
-    const texto = bodyLines.join('\n').trim();
-    if (texto) {
-      items.push({ id, numero, dataUtc, texto });
+    const bodyText = bodyLines.join('\n').trim();
+    if (!bodyText) continue;
+
+    const paragraphs = bodyText
+      .split(/\n\s*\n+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+
+    if (paragraphs.length > 0) {
+      parsed.push({ id, numero, dataUtc, paragraphs });
+    }
+  }
+
+  return parsed;
+}
+
+function flattenForUi(rawBlocks: RawMemoryBlock[]): JarvisMemoryItem[] {
+  const items: JarvisMemoryItem[] = [];
+
+  for (const block of rawBlocks) {
+    if (block.paragraphs.length === 1) {
+      items.push({
+        id: block.id,
+        numero: block.numero,
+        dataUtc: block.dataUtc,
+        texto: block.paragraphs[0],
+      });
+    } else {
+      block.paragraphs.forEach((p, idx) => {
+        items.push({
+          id: `${block.id}::${idx}`,
+          numero: `${block.numero}.${idx + 1}`,
+          dataUtc: block.dataUtc,
+          texto: p,
+        });
+      });
     }
   }
 
   return items.reverse();
 }
 
-function serializeMemories(itemsNewestFirst: JarvisMemoryItem[]): string {
-  const chronological = [...itemsNewestFirst].reverse();
-  return chronological
+function serializeBlocks(rawBlocks: RawMemoryBlock[]): string {
+  return rawBlocks
+    .filter((b) => b.paragraphs.length > 0)
     .map(
-      (m) =>
-        `Memória ${m.numero}\nData de gravação (UTC): ${m.dataUtc || new Date().toISOString()}\nID local: ${m.id}\n\n${m.texto}\n\n----------------------------------------`
+      (b) =>
+        `Memória ${b.numero}\nData de gravação (UTC): ${b.dataUtc || new Date().toISOString()}\nID local: ${b.id}\n\n${b.paragraphs.join('\n\n')}\n\n----------------------------------------`
     )
     .join('\n\n');
 }
@@ -86,7 +126,8 @@ export async function GET() {
       return NextResponse.json({ ok: true, memories: [], total: 0 });
     }
     const raw = fs.readFileSync(filePath, 'utf-8');
-    const memories = parseMemories(raw);
+    const blocks = parseRawBlocks(raw);
+    const memories = flattenForUi(blocks);
     return NextResponse.json({ ok: true, memories, total: memories.length });
   } catch (error) {
     return NextResponse.json(
@@ -105,26 +146,26 @@ export async function POST(req: NextRequest) {
     }
 
     const filePath = getMemoriesFilePath();
-    const existing = fs.existsSync(filePath)
-      ? parseMemories(fs.readFileSync(filePath, 'utf-8'))
+    const blocks = fs.existsSync(filePath)
+      ? parseRawBlocks(fs.readFileSync(filePath, 'utf-8'))
       : [];
 
-    const maxNum = existing.reduce((acc, m) => {
+    const maxNum = blocks.reduce((acc, m) => {
       const n = parseInt(m.numero, 10);
       return Number.isFinite(n) && n > acc ? n : acc;
     }, 0);
 
-    const newItem: JarvisMemoryItem = {
+    blocks.push({
       id: crypto.randomUUID(),
       numero: String(maxNum + 1).padStart(4, '0'),
       dataUtc: new Date().toISOString(),
-      texto,
-    };
+      paragraphs: [texto],
+    });
 
-    const next = [newItem, ...existing];
-    fs.writeFileSync(filePath, serializeMemories(next) + '\n', 'utf-8');
+    fs.writeFileSync(filePath, serializeBlocks(blocks) + '\n', 'utf-8');
+    const memories = flattenForUi(blocks);
 
-    return NextResponse.json({ ok: true, memory: newItem, memories: next, total: next.length });
+    return NextResponse.json({ ok: true, memories, total: memories.length });
   } catch (error) {
     return NextResponse.json(
       { ok: false, error: error instanceof Error ? error.message : 'Erro ao salvar memória.' },
@@ -146,11 +187,28 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ ok: true, memories: [], total: 0 });
     }
 
-    const existing = parseMemories(fs.readFileSync(filePath, 'utf-8'));
-    const next = existing.filter((m) => m.id !== id);
-    fs.writeFileSync(filePath, next.length > 0 ? serializeMemories(next) + '\n' : '', 'utf-8');
+    const blocks = parseRawBlocks(fs.readFileSync(filePath, 'utf-8'));
+    const [baseId, subIdxStr] = id.split('::');
+    const subIdx = subIdxStr !== undefined ? parseInt(subIdxStr, 10) : null;
 
-    return NextResponse.json({ ok: true, memories: next, total: next.length });
+    const nextBlocks = blocks
+      .map((b) => {
+        if (b.id !== baseId) return b;
+        if (subIdx === null || Number.isNaN(subIdx)) {
+          return { ...b, paragraphs: [] };
+        }
+        return {
+          ...b,
+          paragraphs: b.paragraphs.filter((_, idx) => idx !== subIdx),
+        };
+      })
+      .filter((b) => b.paragraphs.length > 0);
+
+    const serialized = serializeBlocks(nextBlocks);
+    fs.writeFileSync(filePath, serialized ? serialized + '\n' : '', 'utf-8');
+
+    const memories = flattenForUi(nextBlocks);
+    return NextResponse.json({ ok: true, memories, total: memories.length });
   } catch (error) {
     return NextResponse.json(
       { ok: false, error: error instanceof Error ? error.message : 'Erro ao apagar memória.' },
