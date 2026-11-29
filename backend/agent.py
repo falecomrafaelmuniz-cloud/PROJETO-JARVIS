@@ -2428,8 +2428,8 @@ class Assistant(Agent):
             f"como {arquivo_drive['nome']}."
         )
 
-    @function_tool(description="Retorna a quantidade exata e a lista completa de todas as memórias de longo prazo salvas. Chame SEMPRE que o usuário perguntar quantas memórias existem, quantas memórias você tem ou pedir para listar todas as memórias.")
-    async def contar_ou_listar_memorias(self):
+    @function_tool(description="Retorna a quantidade exata (ou a lista completa, se incluir_lista=True) das memórias de longo prazo salvas. Use incluir_lista=False quando o usuário perguntar apenas QUANTAS memórias existem, e incluir_lista=True apenas quando pedir para LISTAR ou dizer QUAIS são.")
+    async def contar_ou_listar_memorias(self, incluir_lista: bool = False):
         try:
             import sync_memoria_chroma
             raiz_mem = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -2444,6 +2444,11 @@ class Assistant(Agent):
                     if p.strip()
                 ]
                 total = len(itens)
+                if not incluir_lista:
+                    return (
+                        f"Total exato de memórias de longo prazo salvas: {total}. "
+                        "Informe apenas essa quantidade ao usuário, sem listar as memórias."
+                    )
                 lista_fmt = "\n".join(
                     f"#{idx:03d}: {txt}" for idx, txt in enumerate(itens, start=1)
                 )
@@ -2463,15 +2468,15 @@ class Assistant(Agent):
         try:
             pergunta_lower = (assunto_ou_pergunta or "").strip().lower()
             palavras = pergunta_lower.split()
-            pediu_contagem_ou_lista = any(
+            pediu_lista = any(
+                p in pergunta_lower for p in ("listar", "liste", "quais são", "quais sao", "todas")
+            )
+            pediu_contagem = any(
                 p in pergunta_lower
                 for p in (
                     "quanta",
                     "quantos",
                     "total",
-                    "todas",
-                    "listar",
-                    "liste",
                     "contar",
                     "número de mem",
                     "numero de mem",
@@ -2483,8 +2488,8 @@ class Assistant(Agent):
                     for w in ("memória", "memoria", "lembrança", "lembranca")
                 )
             )
-            if pediu_contagem_ou_lista:
-                return await self.contar_ou_listar_memorias()
+            if pediu_lista or pediu_contagem:
+                return await self.contar_ou_listar_memorias(incluir_lista=pediu_lista)
 
             quantidade_memorias = await asyncio.to_thread(colecao_memoria.count)
             if quantidade_memorias == 0:
