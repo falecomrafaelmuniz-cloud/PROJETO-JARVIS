@@ -237,7 +237,7 @@ export function ActivityPanel({ isOpen = true, onClose }: ActivityPanelProps = {
           <p className="mt-0.5 text-[9px] text-white/50">Em execução primeiro; recentes abaixo</p>
         </div>
         <div className="flex items-center gap-1.5">
-          <span className="rounded-full border border-cyan-300/20 px-1.5 py-0.5 text-[8px] tracking-wider text-cyan-200/80 uppercase">
+          <span className="inline-flex items-center justify-center rounded-full border border-cyan-300/20 px-2 py-0.5 text-center text-[8px] tracking-wider text-cyan-200/80 uppercase whitespace-nowrap">
             {totalActions} {totalActions === 1 ? 'ação' : 'ações'}
           </span>
           <PanelHeaderControls
