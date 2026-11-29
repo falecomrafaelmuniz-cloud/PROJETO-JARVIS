@@ -167,7 +167,7 @@ async function startSocket() {
       logger,
       printQRInTerminal: false,
       browser: ['Jarvis', 'Desktop', '3.0.0'],
-      syncFullHistory: false,
+      syncFullHistory: true,
     });
     state.sock = sock;
 
@@ -249,6 +249,16 @@ async function startSocket() {
       scheduleSaveCache();
     });
 
+    sock.ev.on('contacts.update', (updates) => {
+      for (const c of updates || []) {
+        if (!c?.id) continue;
+        const clean = jidNormalizedUser(c.id);
+        const prev = state.contacts.get(clean) || {};
+        state.contacts.set(clean, { ...prev, ...c, id: clean });
+      }
+      scheduleSaveCache();
+    });
+
     sock.ev.on('chats.upsert', (chats) => {
       for (const ch of chats || []) {
         if (!ch?.id || ch.id === 'status@broadcast') continue;
@@ -261,6 +271,22 @@ async function startSocket() {
           unreadCount: ch.unreadCount ?? prev.unreadCount ?? 0,
           timestamp: Number(ch.conversationTimestamp || prev.timestamp || 0),
           lastMessage: prev.lastMessage || '',
+        });
+      }
+      scheduleSaveCache();
+    });
+
+    sock.ev.on('chats.update', (updates) => {
+      for (const ch of updates || []) {
+        if (!ch?.id || ch.id === 'status@broadcast') continue;
+        const clean = jidNormalizedUser(ch.id);
+        const prev = state.chats.get(clean) || {};
+        state.chats.set(clean, {
+          ...prev,
+          id: clean,
+          name: ch.name || prev.name || displayNameForJid(clean),
+          unreadCount: ch.unreadCount ?? prev.unreadCount ?? 0,
+          timestamp: Number(ch.conversationTimestamp || prev.timestamp || 0),
         });
       }
       scheduleSaveCache();
@@ -325,6 +351,18 @@ async function resolveTargetJid(query) {
 
   const partial = candidates.filter((c) => normText(c.name).includes(qNorm));
   if (partial.length) return partial.sort((a, b) => b.ts - a.ts)[0];
+
+  const tokens = qNorm.split(/\s+/).filter((t) => t.length >= 2);
+  if (tokens.length > 1) {
+    const allTokens = candidates.filter((c) => {
+      const cn = normText(c.name);
+      return tokens.every((t) => cn.includes(t));
+    });
+    if (allTokens.length) return allTokens.sort((a, b) => b.ts - a.ts)[0];
+
+    const firstTok = candidates.filter((c) => normText(c.name).includes(tokens[0]));
+    if (firstTok.length === 1) return firstTok[0];
+  }
 
   return null;
 }
