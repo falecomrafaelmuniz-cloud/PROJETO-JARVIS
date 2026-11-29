@@ -26,8 +26,9 @@ const state = {
   qrDataUrl: '',
   selfJid: '',
   selfName: '',
-  contacts: new Map(), // jid -> { id, name, notify }
-  chats: new Map(), // jid -> { id, name, unreadCount, timestamp, lastMessage }
+  contacts: new Map(), // jid -> { id, name, notify, lid }
+  lidToJid: new Map(), // lid -> s.whatsapp.net jid
+  chats: new Map(), // jid -> { id, name, subject, unreadCount, timestamp, lastMessage }
   messages: [], // { id, jid, fromMe, senderName, text, timestamp }
   reconnecting: false,
 };
@@ -40,12 +41,23 @@ function normText(v) {
     .trim();
 }
 
+function registerContact(c) {
+  if (!c?.id) return;
+  const clean = jidNormalizedUser(c.id);
+  const prev = state.contacts.get(clean) || {};
+  const merged = { ...prev, ...c, id: clean };
+  state.contacts.set(clean, merged);
+  if (merged.lid) {
+    state.lidToJid.set(jidNormalizedUser(merged.lid), clean);
+  }
+}
+
 function loadCache() {
   try {
     if (!fs.existsSync(CACHE_FILE)) return;
     const raw = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
     for (const c of raw.contacts || []) {
-      if (c?.id) state.contacts.set(c.id, c);
+      registerContact(c);
     }
     for (const ch of raw.chats || []) {
       if (ch?.id) state.chats.set(ch.id, ch);
@@ -97,14 +109,24 @@ function isFallbackName(name, jid) {
 
 function displayNameForJid(jid) {
   const clean = jidNormalizedUser(jid);
-  const c = state.contacts.get(clean) || state.contacts.get(jid);
-  const ch = state.chats.get(clean) || state.chats.get(jid);
   const rawId = clean.split('@')[0];
-  const contactName = c?.name || c?.notify || c?.verifiedName || '';
-  const chatName =
-    (ch?.subject && !isFallbackName(ch.subject, clean) ? ch.subject : '') ||
-    (ch?.name && !isFallbackName(ch.name, clean) ? ch.name : '');
-  return contactName || chatName || rawId;
+  const ch = state.chats.get(clean) || state.chats.get(jid);
+
+  if (clean.endsWith('@g.us')) {
+    const subject = ch?.subject && !isFallbackName(ch.subject, clean) ? ch.subject : '';
+    const chName = ch?.name && !isFallbackName(ch.name, clean) ? ch.name : '';
+    return subject || chName || rawId;
+  }
+
+  const c = state.contacts.get(clean) || state.contacts.get(jid);
+  const linkedJid = clean.endsWith('@lid') ? state.lidToJid.get(clean) : '';
+  const linked = linkedJid ? state.contacts.get(linkedJid) : null;
+
+  // Prioriza o nome salvo na agenda (name) antes do pushName/notify
+  const savedName = linked?.name || c?.name || '';
+  const notifyName = c?.notify || linked?.notify || c?.verifiedName || linked?.verifiedName || '';
+  const chName = ch?.name && !isFallbackName(ch.name, clean) ? ch.name : '';
+  return savedName || notifyName || chName || rawId;
 }
 
 function pickChatName(jid, incomingName, prevName) {
@@ -121,9 +143,11 @@ function recordMessages(msgs) {
     const text = extractMessageText(msg);
     const ts = Number(msg.messageTimestamp || Math.floor(Date.now() / 1000));
     const cleanJid = jidNormalizedUser(jid);
-    const senderName = msg.pushName || displayNameForJid(cleanJid);
+    const isGroup = cleanJid.endsWith('@g.us');
+    const participantJid = msg.key?.participant ? jidNormalizedUser(msg.key.participant) : cleanJid;
+    const senderName = msg.pushName || displayNameForJid(participantJid);
 
-    if (msg.pushName && !msg.key?.fromMe && !cleanJid.endsWith('@g.us')) {
+    if (msg.pushName && !msg.key?.fromMe && !isGroup) {
       const prev = state.contacts.get(cleanJid) || { id: cleanJid };
       if (!prev.notify) {
         state.contacts.set(cleanJid, { ...prev, notify: msg.pushName });
@@ -139,7 +163,9 @@ function recordMessages(msgs) {
     };
     state.chats.set(cleanJid, {
       ...existingChat,
-      name: pickChatName(cleanJid, senderName, existingChat.name),
+      name: isGroup
+        ? displayNameForJid(cleanJid)
+        : pickChatName(cleanJid, senderName, existingChat.name),
       timestamp: Math.max(existingChat.timestamp || 0, ts),
       lastMessage: text || existingChat.lastMessage,
     });
@@ -230,7 +256,8 @@ async function startSocket() {
               state.chats.set(clean, {
                 ...prev,
                 id: clean,
-                name: pickChatName(clean, subject, prev.name),
+                subject,
+                name: subject,
               });
             }
             scheduleSaveCache();
@@ -257,10 +284,7 @@ async function startSocket() {
 
     sock.ev.on('messaging-history.set', ({ chats, contacts, messages }) => {
       for (const c of contacts || []) {
-        if (!c?.id) continue;
-        const clean = jidNormalizedUser(c.id);
-        const prev = state.contacts.get(clean) || {};
-        state.contacts.set(clean, { ...prev, ...c, id: clean });
+        registerContact(c);
       }
       for (const ch of chats || []) {
         if (!ch?.id || ch.id === 'status@broadcast') continue;
@@ -269,7 +293,8 @@ async function startSocket() {
         state.chats.set(clean, {
           ...prev,
           id: clean,
-          name: pickChatName(clean, ch.name || ch.subject, prev.name),
+          subject: ch.subject || prev.subject || '',
+          name: pickChatName(clean, ch.subject || ch.name, prev.name),
           unreadCount: ch.unreadCount ?? prev.unreadCount ?? 0,
           timestamp: Number(ch.conversationTimestamp || prev.timestamp || 0),
           lastMessage: prev.lastMessage || '',
@@ -281,20 +306,14 @@ async function startSocket() {
 
     sock.ev.on('contacts.upsert', (contacts) => {
       for (const c of contacts || []) {
-        if (!c?.id) continue;
-        const clean = jidNormalizedUser(c.id);
-        const prev = state.contacts.get(clean) || {};
-        state.contacts.set(clean, { ...prev, ...c, id: clean });
+        registerContact(c);
       }
       scheduleSaveCache();
     });
 
     sock.ev.on('contacts.update', (updates) => {
       for (const c of updates || []) {
-        if (!c?.id) continue;
-        const clean = jidNormalizedUser(c.id);
-        const prev = state.contacts.get(clean) || {};
-        state.contacts.set(clean, { ...prev, ...c, id: clean });
+        registerContact(c);
       }
       scheduleSaveCache();
     });
@@ -307,7 +326,8 @@ async function startSocket() {
         state.chats.set(clean, {
           ...prev,
           id: clean,
-          name: pickChatName(clean, ch.name || ch.subject, prev.name),
+          subject: ch.subject || prev.subject || '',
+          name: pickChatName(clean, ch.subject || ch.name, prev.name),
           unreadCount: ch.unreadCount ?? prev.unreadCount ?? 0,
           timestamp: Number(ch.conversationTimestamp || prev.timestamp || 0),
           lastMessage: prev.lastMessage || '',
@@ -324,7 +344,8 @@ async function startSocket() {
         state.chats.set(clean, {
           ...prev,
           id: clean,
-          name: pickChatName(clean, ch.name || ch.subject, prev.name),
+          subject: ch.subject || prev.subject || '',
+          name: pickChatName(clean, ch.subject || ch.name, prev.name),
           unreadCount: ch.unreadCount ?? prev.unreadCount ?? 0,
           timestamp: Number(ch.conversationTimestamp || prev.timestamp || 0),
         });
@@ -532,14 +553,16 @@ const server = http.createServer(async (req, res) => {
     const q = normText(url.searchParams.get('q') || '');
     let list = [];
     for (const c of state.contacts.values()) {
+      if (c.id.endsWith('@lid') && state.lidToJid.has(c.id)) continue;
       const name = c.name || c.notify || '';
       if (!name) continue;
       if (q && !normText(name).includes(q) && !normText(c.id).includes(q)) continue;
+      const lidTs = c.lid ? state.chats.get(jidNormalizedUser(c.lid))?.timestamp || 0 : 0;
       list.push({
         id: c.id,
         name,
         phone: c.id.split('@')[0],
-        ts: state.chats.get(c.id)?.timestamp || 0,
+        ts: Math.max(state.chats.get(c.id)?.timestamp || 0, lidTs),
       });
     }
     list = list.sort((a, b) => (b.ts - a.ts) || a.name.localeCompare(b.name)).slice(0, limit);
