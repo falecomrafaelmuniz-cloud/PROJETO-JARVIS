@@ -50,6 +50,7 @@ export function App({ appConfig }: AppProps) {
   const sessionOptions = useMemo(() => {
     return {
       room,
+      agentConnectTimeoutMilliseconds: 30_000,
       ...(appConfig.agentName ? { agentName: appConfig.agentName } : {}),
     };
   }, [room, appConfig.agentName]);

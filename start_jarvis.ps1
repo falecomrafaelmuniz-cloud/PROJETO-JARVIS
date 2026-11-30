@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$SkipElectron,
     [switch]$SkipAutoUpdate
 )
@@ -24,6 +24,20 @@ function Get-JarvisWorkers {
     $pyIds = $allPy | ForEach-Object { $_.ProcessId }
     # Retorna apenas os processos-raiz (ignora o subprocesso filho criado pelo lançador do .venv no Windows)
     return @($allPy | Where-Object { $pyIds -notcontains $_.ParentProcessId })
+}
+
+function Test-JarvisWorkerReady {
+    try {
+        $allPyIds = @(Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -match 'agent\.py' } |
+            ForEach-Object { $_.ProcessId })
+        if ($allPyIds.Count -eq 0) { return $false }
+        $conns = @(Get-NetTCPConnection -RemotePort 7880 -State Established -ErrorAction SilentlyContinue |
+            Where-Object { $allPyIds -contains $_.OwningProcess })
+        return ($conns.Count -gt 0)
+    } catch {
+        return $false
+    }
 }
 
 function Get-LiveKitProcesses {
@@ -198,12 +212,24 @@ try {
         -ArgumentList 'backend\agent.py dev' `
         -WorkingDirectory $agentDirectory `
         -WindowStyle Hidden | Out-Null
-    Start-Sleep -Seconds 3
 
-    if (-not (Get-JarvisWorkers)) {
-        Write-Warning "O worker do Jarvis está iniciando..."
+    # Aguarda o agente Python importar as bibliotecas e registrar conexão ativa na porta 7880 do LiveKit
+    $workerDeadline = (Get-Date).AddSeconds(35)
+    $workerReady = $false
+    while ((Get-Date) -lt $workerDeadline) {
+        Start-Sleep -Milliseconds 500
+        if (Test-JarvisWorkerReady) {
+            $workerReady = $true
+            break
+        }
+    }
+
+    if ($workerReady) {
+        Write-Host "  -> Cérebro registrado e pronto no LiveKit!" -ForegroundColor Green
+    } elseif (Get-JarvisWorkers) {
+        Write-Warning "O worker do Jarvis ainda está concluindo a inicialização..."
     } else {
-        Write-Host "  -> Cérebro conectado com sucesso!" -ForegroundColor Green
+        Write-Warning "O worker do Jarvis está iniciando..."
     }
 
     # Se o frontend estiver rodando com configuração antiga ou se atualizou agora, reinicia o node

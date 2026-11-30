@@ -33,32 +33,21 @@ export function useAgentErrors() {
       const reasons = agent.failureReasons;
 
       toastAlert({
-        title: 'Session ended',
+        title: 'Reconectando ao cérebro do Jarvis...',
         description: (
           <>
-            {reasons.length > 1 && (
-              <ul className="list-inside list-disc">
-                {reasons.map((reason) => (
-                  <li key={reason}>{reason}</li>
-                ))}
-              </ul>
+            {reasons.length > 0 ? (
+              <p className="w-full">O agente ainda estava inicializando. Tentando nova conexão automaticamente...</p>
+            ) : (
+              <p className="w-full">Restabelecendo conexão neural...</p>
             )}
-            {reasons.length === 1 && <p className="w-full">{reasons[0]}</p>}
-            <p className="w-full">
-              <a
-                target="_blank"
-                rel="noopener noreferrer"
-                href="https://docs.livekit.io/agents/start/voice-ai/"
-                className="whitespace-nowrap underline"
-              >
-                See quickstart guide
-              </a>
-              .
-            </p>
           </>
         ),
       });
 
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('jarvis:agent-timeout'));
+      }
       end();
     }
   }, [agent, isConnected, end]);

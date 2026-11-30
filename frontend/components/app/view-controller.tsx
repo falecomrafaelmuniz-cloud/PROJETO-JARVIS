@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useSessionContext } from '@livekit/components-react';
 import type { AppConfig } from '@/app-config';
@@ -35,10 +35,14 @@ interface ViewControllerProps {
 export function ViewController({ appConfig }: ViewControllerProps) {
   const { isConnected, start } = useSessionContext();
   const [isActive, setIsActive] = useState(false);
+  const manuallyDisconnectedRef = useRef(false);
 
   // Ativa a sessão quando a conexão é estabelecida ou quando start é chamado
   useEffect(() => {
-    if (isConnected) setIsActive(true);
+    if (isConnected) {
+      manuallyDisconnectedRef.current = false;
+      setIsActive(true);
+    }
   }, [isConnected]);
 
   // Se estiver no Electron Desktop, inicia a conexão automaticamente sem exigir clique manual
@@ -46,7 +50,7 @@ export function ViewController({ appConfig }: ViewControllerProps) {
     const isElectron =
       typeof window !== 'undefined' &&
       Boolean((window as unknown as { jarvisDesktop?: unknown }).jarvisDesktop);
-    if (isElectron && !isActive && !isConnected) {
+    if (isElectron && !isActive && !isConnected && !manuallyDisconnectedRef.current) {
       const timer = setTimeout(() => {
         handleStart();
       }, 300);
@@ -55,11 +59,16 @@ export function ViewController({ appConfig }: ViewControllerProps) {
   }, [isActive, isConnected]);
 
   const handleStart = async () => {
+    manuallyDisconnectedRef.current = false;
     setIsActive(true);
     await start();
   };
 
   const handleDisconnect = () => {
+    manuallyDisconnectedRef.current = true;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('jarvis:manual-disconnect'));
+    }
     setIsActive(false);
   };
 
