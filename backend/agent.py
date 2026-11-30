@@ -1,5 +1,22 @@
 import sys
 import os
+import socket
+
+# Prioriza IPv4 (AF_INET) sobre IPv6 (AF_INET6) mantendo IPv6 como fallback:
+# evita TimeoutError ("timed out during opening handshake") no WebSocket do Gemini Live
+# em redes Windows onde o DNS retorna registros AAAA antes de IPv4 mas o roteamento IPv6 falha.
+if not getattr(socket, "_jarvis_ipv4_first_patched", False):
+    _orig_socket_getaddrinfo = socket.getaddrinfo
+
+    def _jarvis_ipv4_first_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+        res = _orig_socket_getaddrinfo(host, port, family, type, proto, flags)
+        if family in (0, socket.AF_UNSPEC):
+            res = sorted(res, key=lambda item: 0 if item[0] == socket.AF_INET else 1)
+        return res
+
+    socket.getaddrinfo = _jarvis_ipv4_first_getaddrinfo
+    socket._jarvis_ipv4_first_patched = True
+
 _backend_dir = os.path.dirname(os.path.abspath(__file__))
 if _backend_dir not in sys.path:
     sys.path.insert(0, _backend_dir)
