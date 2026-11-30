@@ -565,6 +565,18 @@ export const SessionView = ({
             desenvolvimento: 'antigravity',
             dev: 'antigravity',
             programacao: 'antigravity',
+            whatsapp: 'whatsapp',
+            whats: 'whatsapp',
+            zap: 'whatsapp',
+            whatsapp_panel: 'whatsapp',
+            clinica: 'clinica',
+            odonto: 'clinica',
+            clinica_odonto: 'clinica',
+            powerhub: 'powerhub',
+            power_hub: 'powerhub',
+            rotinas: 'powerhub',
+            videos: 'videos',
+            estudio: 'videos',
           };
 
           if (target === 'all' || target === 'todos' || target === 'tudo') {
@@ -596,6 +608,19 @@ export const SessionView = ({
 
           const panelId = panelMap[target];
           if (panelId) {
+            if (action === 'open') {
+              setIsOrbMode((prevOrb) => {
+                if (prevOrb) {
+                  try {
+                    localStorage.setItem('jarvis-orb-mode-v1', 'false');
+                    if (typeof window !== 'undefined' && (window as unknown as { jarvisDesktop?: { setOrbMode: (b: boolean) => void } }).jarvisDesktop) {
+                      (window as unknown as { jarvisDesktop: { setOrbMode: (b: boolean) => void } }).jarvisDesktop.setOrbMode(false);
+                    }
+                  } catch {}
+                }
+                return false;
+              });
+            }
             setHudPanels((prev) => {
               const current = prev[panelId];
               const nextVal = action === 'open' ? true : action === 'close' ? false : !current;
@@ -639,6 +664,9 @@ export const SessionView = ({
             email: 'email', emails: 'email',
             clock: 'clock', relogio: 'clock',
             powerhub: 'powerhub', rotinas: 'powerhub', poderes: 'powerhub',
+            whatsapp: 'whatsapp', whats: 'whatsapp', zap: 'whatsapp',
+            clinica: 'clinica', odonto: 'clinica',
+            videos: 'videos', estudio: 'videos',
           };
 
           const targetPanelId = panelMap[targetPanelRaw];

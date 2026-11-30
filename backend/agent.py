@@ -3755,6 +3755,8 @@ class Assistant(Agent):
     async def abrir_site(self, url: str, nome_site: str = "", nova_aba: bool = True, tela_destino: str = ""):
         url_final = (url or nome_site or "").strip()
         url_low = url_final.lower()
+        if url_low in ("whatsapp", "zap", "whats", "painel whatsapp", "painel do whatsapp"):
+            return await self.controlar_painel_hud("whatsapp", "abrir")
         mapa_sites_rapidos = {
             "youtube": "https://www.youtube.com",
             "yt": "https://www.youtube.com",
@@ -3834,7 +3836,13 @@ class Assistant(Agent):
         )
         print(f"[AÇÃO] O Jarvis está tentando abrir o programa: '{nome_limpo}'")
 
-        # Se o usuário pediu para abrir o Painel de Automações ou Painel de Lembretes do Jarvis
+        # Se o usuário pediu para abrir painéis nativos do HUD do Jarvis (WhatsApp, Automações, Lembretes, Clínica, Power Hub)
+        if any(p in nome_limpo for p in ("whatsapp", "whats", "zap")) and "web" not in nome_limpo:
+            return await self.controlar_painel_hud("whatsapp", "abrir")
+        if any(p in nome_limpo for p in ("clinica", "clínica", "odonto")):
+            return await self.controlar_painel_hud("clinica", "abrir")
+        if any(p in nome_limpo for p in ("power hub", "powerhub", "rotinas")):
+            return await self.controlar_painel_hud("powerhub", "abrir")
         if any(p in nome_limpo for p in ("automacoes", "automações", "automacao", "automação")):
             return await self.listar_automacoes_agendadas()
         if any(p in nome_limpo for p in ("lembretes", "lembrete")):
@@ -6253,7 +6261,9 @@ class Assistant(Agent):
             "'fecha o painel de arquivos', 'abra a central de arquivos', 'abre o painel de sistema', "
             "'mostre o relógio', 'abre o trader', 'fecha todos os painéis', 'mostra as automações', "
             "'abre as atividades', 'abre o compositor de e-mail', 'modo orb', 'ativar orb', 'recolhe os painéis', 'expandir tela'. "
-            "`painel`: nome do painel a controlar: 'arquivos' (Central de Arquivos / Notebooks), 'lembretes' (Painel de Lembretes), "
+            "`painel`: nome do painel a controlar: 'whatsapp' (WhatsApp Command Center — use sempre para 'abre/mostra/fecha o WhatsApp'!), "
+            "'clinica' (Clínica Odonto), 'powerhub' (Power Hub / Rotinas / Telegram), 'videos' (Estúdio de Vídeos), 'antigravity' (Antigravity Code), "
+            "'arquivos' (Central de Arquivos / Notebooks), 'lembretes' (Painel de Lembretes), "
             "'automacoes' (Painel de Automações Gmail/Drive), 'email' (Compositor de E-mails), 'sistema' (Dashboard de CPU/RAM/Rede), "
             "'atividades' (Painel de Ações e Tarefas em Andamento), 'trader' (Painel Quant / Cripto / Mercado), "
             "'atalhos' (Painel de Atalhos do Jarvis para sites e apps — NÃO é o navegador), "
@@ -6340,6 +6350,20 @@ class Assistant(Agent):
             return f"Caderno '{nb_nome}' aberto na tela com sucesso."
 
         mapa = {
+            "whatsapp": ("whatsapp", "WhatsApp Command Center"),
+            "whats": ("whatsapp", "WhatsApp Command Center"),
+            "zap": ("whatsapp", "WhatsApp Command Center"),
+            "clinica": ("clinica", "Clínica Odonto"),
+            "clínica": ("clinica", "Clínica Odonto"),
+            "odonto": ("clinica", "Clínica Odonto"),
+            "powerhub": ("powerhub", "Power Hub"),
+            "power hub": ("powerhub", "Power Hub"),
+            "rotinas": ("powerhub", "Power Hub"),
+            "videos": ("videos", "Estúdio de Vídeos"),
+            "vídeos": ("videos", "Estúdio de Vídeos"),
+            "estudio": ("videos", "Estúdio de Vídeos"),
+            "estúdio": ("videos", "Estúdio de Vídeos"),
+            "antigravity": ("antigravity", "Antigravity Code"),
             "arquivos": ("files", "Central de Arquivos"),
             "arquivo": ("files", "Central de Arquivos"),
             "central": ("files", "Central de Arquivos"),
@@ -11889,6 +11913,8 @@ async def entrypoint(ctx: agents.JobContext):
                     conteudo,
                     True,
                 )
+            if not parametro.strip() and not conteudo.strip():
+                return await self.controlar_painel_hud("whatsapp", "abrir")
             num = re.sub(r"\D+", "", parametro)
             msg_q = url_quote(conteudo or "")
             url = f"https://web.whatsapp.com/send?phone={num}&text={msg_q}" if num else "https://web.whatsapp.com"
