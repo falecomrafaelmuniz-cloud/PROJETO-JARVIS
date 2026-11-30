@@ -502,6 +502,7 @@ class Assistant(Agent):
             "etapa": "",
             "tipo": "texto",
             "destinatario": "",
+            "mensagem": "",
             "arquivo": "",
             "legenda": "",
             "texto_origem": "",
@@ -680,6 +681,7 @@ class Assistant(Agent):
         etapa: str,
         destinatario: str = "",
         tipo: str = "texto",
+        mensagem: str = "",
         arquivo: str = "",
         legenda: str = "",
         texto_origem: str = "",
@@ -690,6 +692,7 @@ class Assistant(Agent):
                 "etapa": etapa,
                 "tipo": tipo or "texto",
                 "destinatario": destinatario.strip(),
+                "mensagem": mensagem.strip(),
                 "arquivo": arquivo.strip(),
                 "legenda": legenda.strip(),
                 "texto_origem": power_tools._normalizar_texto(texto_origem) if texto_origem else self._rascunho_whatsapp.get("texto_origem", ""),
@@ -698,10 +701,11 @@ class Assistant(Agent):
             }
         )
         logger_memoria.info(
-            "evento=whatsapp_rascunho_armado etapa=%s tipo=%s dest=%s",
+            "evento=whatsapp_rascunho_armado etapa=%s tipo=%s dest=%s msg=%s",
             etapa,
             tipo,
             destinatario.strip(),
+            mensagem.strip()[:80],
         )
 
     def _limpar_rascunho_whatsapp(self) -> None:
@@ -711,6 +715,7 @@ class Assistant(Agent):
                 "etapa": "",
                 "tipo": "texto",
                 "destinatario": "",
+                "mensagem": "",
                 "arquivo": "",
                 "legenda": "",
                 "texto_origem": "",
@@ -743,21 +748,41 @@ class Assistant(Agent):
 
     @function_tool(
         description=(
-            "Envia automaticamente uma mensagem no WhatsApp em segundo plano (sem precisar abrir janela ou tela) "
-            "para qualquer contato por NOME (ex.: 'Rafael Muniz', 'Camille', 'Você') ou NÚMERO com DDD. "
-            "SEMPRE chame esta ferramenta assim que o usuário pedir para mandar mensagem no WhatsApp, MESMO SE ainda faltar "
-            "o texto da mensagem ou o destinatário (passe '' nos campos faltantes para travar o rascunho no sistema)."
+            "Prepara e envia uma mensagem de TEXTO no WhatsApp em segundo plano para qualquer contato por NOME ou NÚMERO com DDD. "
+            "SEGURANÇA OBRIGATÓRIA: NUNCA envia texto sem confirmação explícita do usuário. "
+            "Na primeira chamada (confirmado=False), o sistema trava o rascunho e pede para você perguntar 'Para <destinatario>: \"<mensagem>\". Confirma o envio?'. "
+            "Somente após o usuário dizer 'sim/confirma/pode mandar' chame novamente com confirmado=True (ou o sistema envia automaticamente)."
         )
     )
     async def enviar_whatsapp(
         self,
         destinatario: str = "",
         mensagem: str = "",
+        confirmado: bool = False,
     ) -> str:
-        dest = (destinatario or "").strip()
-        msg = (mensagem or "").strip()
+        dest = (destinatario or "").strip() or (self._rascunho_whatsapp.get("destinatario") or "").strip()
+        msg = (mensagem or "").strip() or (self._rascunho_whatsapp.get("mensagem") or "").strip()
+        rasc = self._rascunho_whatsapp
+        ja_aguardando_confirmacao = (
+            bool(rasc.get("ativo"))
+            and rasc.get("etapa") == "aguardando_confirmacao"
+            and (time.monotonic() - float(rasc.get("atualizado_em") or 0.0)) >= 0.8
+        )
         if dest and msg:
-            return await self._enviar_whatsapp_com_dedup(dest, msg)
+            if confirmado and ja_aguardando_confirmacao:
+                return await self._enviar_whatsapp_com_dedup(dest, msg)
+            self._armar_rascunho_whatsapp(
+                "aguardando_confirmacao",
+                destinatario=dest,
+                mensagem=msg,
+                tipo="texto",
+            )
+            return (
+                f"RASCUNHO PRONTO — AINDA NÃO ENVIADO! "
+                f"Pergunte ao usuário em 1 frase curta e objetiva: "
+                f"'Para {dest}: \"{msg}\". Confirma o envio?' "
+                f"Aguarde o usuário confirmar antes de enviar."
+            )
         if dest and not msg:
             self._armar_rascunho_whatsapp("aguardando_mensagem", destinatario=dest, tipo="texto")
             return (
@@ -11201,7 +11226,22 @@ _PADRAO_WA_ASSISTANT_PERGUNTA_DEST = re.compile(
 )
 
 _PADRAO_WA_CANCELAR = re.compile(
-    r"\b(?:cancela|cancelar|esquece|esquecer|deixa\s+pra\s+l[aá]|n[aã]o\s+manda|n[aã]o\s+envia|desiste|desistir|para\s+de\s+falar)\b",
+    r"\b(?:cancela|cancelar|esquece|esquecer|deixa\s+pra\s+l[aá]|n[aã]o\s+manda|n[aã]o\s+envia|desiste|desistir|para\s+de\s+falar|aborta|abortar)\b",
+    re.IGNORECASE,
+)
+
+_PADRAO_WA_NEGAR = re.compile(
+    r"(?:^\s*n[aã]o\b|\bn[aã]o\s+(?:manda|envia|confirmo|quero)\b|\bnegativo\b|\bcancela(?:r)?\b|\besquece\b|\bdeixa\s+pra\s+l[aá]\b|\bdesiste\b)",
+    re.IGNORECASE,
+)
+
+_PADRAO_WA_CONFIRMAR = re.compile(
+    r"\b(?:sim|confirma|confirmo|confirmado|pode\s+mandar|pode\s+enviar|pode\s+ir|manda\s+ver|manda|envia|positivo|ok|beleza|certo|isso\s+mesmo|fechado|perfeito|bora|vai\s+l[aá])\b",
+    re.IGNORECASE,
+)
+
+_PADRAO_WA_EDITAR = re.compile(
+    r"^(?:n[aã]o[,\s]+)?(?:muda|mudar|altera|alterar|troca|trocar|corrige|corrigir|substitui|escreve|coloca)\s+(?:o\s+texto\s+|a\s+mensagem\s+)?(?:para|pra|por)?\s*(?P<novo>.+)$",
     re.IGNORECASE,
 )
 
@@ -11328,42 +11368,101 @@ async def entrypoint(ctx: agents.JobContext):
         if origem and (norm == origem or norm in origem or origem in norm):
             return
 
+        etapa = rasc.get("etapa") or ""
+        tipo = rasc.get("tipo") or "texto"
+        dest_salvo = (rasc.get("destinatario") or "").strip()
+        msg_salva = (rasc.get("mensagem") or "").strip()
+        arq_salvo = (rasc.get("arquivo") or "").strip()
+        leg_salva = (rasc.get("legenda") or "").strip()
+
+        if etapa == "aguardando_confirmacao" and dest_salvo and msg_salva:
+            m_edit = _PADRAO_WA_EDITAR.match(limpo)
+            if m_edit and m_edit.group("novo").strip():
+                novo_texto = m_edit.group("novo").strip()
+                assistant._armar_rascunho_whatsapp(
+                    "aguardando_confirmacao",
+                    destinatario=dest_salvo,
+                    mensagem=novo_texto,
+                    tipo="texto",
+                    texto_origem=limpo,
+                )
+                try:
+                    session.interrupt()
+                    await session.generate_reply(
+                        user_input=(
+                            f"[SISTEMA INTERNO — RASCUNHO ALTERADO, AINDA NÃO ENVIADO] "
+                            f"Pergunte em 1 frase curta: 'Alterei. Para {dest_salvo}: \"{novo_texto}\". Confirma o envio?'"
+                        )
+                    )
+                except Exception:
+                    pass
+                return
+
+            if _PADRAO_WA_NEGAR.search(limpo):
+                assistant._limpar_rascunho_whatsapp()
+                logger_memoria.info("evento=whatsapp_envio_cancelado_na_confirmacao dest=%s", dest_salvo)
+                try:
+                    session.interrupt()
+                    await session.generate_reply(
+                        user_input="[SISTEMA INTERNO] O envio no WhatsApp foi cancelado pelo usuário. Responda apenas: 'Beleza, envio cancelado.'"
+                    )
+                except Exception:
+                    pass
+                return
+
+            if _PADRAO_WA_CONFIRMAR.search(limpo):
+                rasc["enviando"] = True
+                rasc["ativo"] = False
+                try:
+                    session.interrupt()
+                except Exception:
+                    pass
+                logger_memoria.info(
+                    "evento=whatsapp_envio_confirmado dest=%s msg=%s",
+                    dest_salvo,
+                    msg_salva,
+                )
+                resultado = await assistant._enviar_whatsapp_com_dedup(dest_salvo, msg_salva)
+                logger_memoria.info("evento=whatsapp_envio_confirmado_resultado res=%s", resultado)
+                try:
+                    await session.generate_reply(
+                        user_input=(
+                            f"[SISTEMA INTERNO — AÇÃO CONCLUÍDA] A mensagem '{msg_salva}' foi enviada no WhatsApp para {dest_salvo}. "
+                            f"Resultado técnico: {resultado}. Confirme em 1 frase bem curta em Português do Brasil (ex.: 'Pronto, chefe! Enviado para {dest_salvo}.')."
+                        )
+                    )
+                except Exception as err_rep:
+                    logger_memoria.warning("evento=whatsapp_confirmacao_erro motivo=%s", err_rep)
+                return
+
+            # Fala não é confirmação nem cancelamento — mantém aguardando para nunca disparar por acidente
+            return
+
         if _PADRAO_WA_CANCELAR.search(limpo):
             assistant._limpar_rascunho_whatsapp()
             logger_memoria.info("evento=whatsapp_rascunho_cancelado texto=%s", limpo)
             return
 
-        etapa = rasc.get("etapa") or ""
-        tipo = rasc.get("tipo") or "texto"
-        dest_salvo = (rasc.get("destinatario") or "").strip()
-        arq_salvo = (rasc.get("arquivo") or "").strip()
-        leg_salva = (rasc.get("legenda") or "").strip()
-
         if etapa == "aguardando_mensagem" and dest_salvo:
-            rasc["enviando"] = True
-            rasc["ativo"] = False
+            assistant._armar_rascunho_whatsapp(
+                "aguardando_confirmacao",
+                destinatario=dest_salvo,
+                mensagem=limpo,
+                tipo="texto",
+                texto_origem=limpo,
+            )
             try:
                 session.interrupt()
-            except Exception:
-                pass
-            logger_memoria.info(
-                "evento=whatsapp_envio_deterministico dest=%s msg=%s",
-                dest_salvo,
-                limpo,
-            )
-            resultado = await assistant._enviar_whatsapp_com_dedup(dest_salvo, limpo)
-            logger_memoria.info("evento=whatsapp_envio_deterministico_resultado res=%s", resultado)
-            try:
                 await session.generate_reply(
                     user_input=(
-                        f"[SISTEMA INTERNO — AÇÃO JÁ CONCLUÍDA] A mensagem de WhatsApp '{limpo}' JÁ FOI ENVIADA para {dest_salvo}. "
-                        f"Resultado técnico: {resultado}. "
-                        f"Apenas confirme ao usuário em 1 frase curta e natural em Português do Brasil (ex.: 'Pronto, chefe! Mandei para {dest_salvo}.'). "
-                        f"PROIBIDO responder ao texto '{limpo}' como se fosse conversa com você."
+                        f"[SISTEMA INTERNO — RASCUNHO PRONTO, AINDA NÃO ENVIADO] "
+                        f"Leia e peça confirmação em 1 frase curta em Português do Brasil: "
+                        f"'Para {dest_salvo}: \"{limpo}\". Confirma o envio?' "
+                        f"PROIBIDO enviar agora e PROIBIDO responder ao texto '{limpo}' como se fosse conversa com você."
                     )
                 )
             except Exception as err_rep:
-                logger_memoria.warning("evento=whatsapp_confirmacao_erro motivo=%s", err_rep)
+                logger_memoria.warning("evento=whatsapp_pedir_confirmacao_erro motivo=%s", err_rep)
             return
 
         if etapa == "aguardando_destinatario":
@@ -11377,18 +11476,20 @@ async def entrypoint(ctx: agents.JobContext):
                 dest_c = _limpar_destinatario_wa(m_combo.group("dest"))
                 msg_c = m_combo.group("msg").strip()
                 if dest_c and msg_c:
-                    rasc["enviando"] = True
-                    rasc["ativo"] = False
+                    assistant._armar_rascunho_whatsapp(
+                        "aguardando_confirmacao",
+                        destinatario=dest_c,
+                        mensagem=msg_c,
+                        tipo="texto",
+                        texto_origem=limpo,
+                    )
                     try:
                         session.interrupt()
-                    except Exception:
-                        pass
-                    resultado = await assistant._enviar_whatsapp_com_dedup(dest_c, msg_c)
-                    try:
                         await session.generate_reply(
                             user_input=(
-                                f"[SISTEMA INTERNO — AÇÃO JÁ CONCLUÍDA] Mensagem '{msg_c}' enviada no WhatsApp para {dest_c}. "
-                                f"Resultado: {resultado}. Confirme em 1 frase curta em Português do Brasil."
+                                f"[SISTEMA INTERNO — RASCUNHO PRONTO, AINDA NÃO ENVIADO] "
+                                f"Peça confirmação em 1 frase curta em Português do Brasil: "
+                                f"'Para {dest_c}: \"{msg_c}\". Confirma o envio?'"
                             )
                         )
                     except Exception:
@@ -11461,7 +11562,8 @@ async def entrypoint(ctx: agents.JobContext):
         async def _disparar():
             try:
                 if not imediato:
-                    await asyncio.sleep(0.65)
+                    espera = 0.45 if rasc.get("etapa") == "aguardando_confirmacao" else 1.1
+                    await asyncio.sleep(espera)
                 await _executar_turno_rascunho_whatsapp(limpo)
             except asyncio.CancelledError:
                 pass
