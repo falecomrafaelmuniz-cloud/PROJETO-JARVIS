@@ -47,6 +47,36 @@ function normText(v) {
     .trim();
 }
 
+function phoneticPt(v) {
+  return normText(v)
+    .replace(/ph/g, 'f')
+    .replace(/th/g, 't')
+    .replace(/ch/g, 'x')
+    .replace(/y/g, 'i')
+    .replace(/k/g, 'c')
+    .replace(/w/g, 'v')
+    .replace(/\bh/g, '')
+    .replace(/z\b/g, 's')
+    .replace(/([a-z])\1+/g, '$1');
+}
+
+function levenshtein(a, b) {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  const curr = new Array(b.length + 1);
+  for (let i = 1; i <= a.length; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= b.length; j++) prev[j] = curr[j];
+  }
+  return prev[b.length];
+}
+
 function registerContact(c) {
   if (!c?.id) return;
   const clean = jidNormalizedUser(c.id);
@@ -61,6 +91,44 @@ function registerContact(c) {
     if (linkedPhoneJid && linkedPhoneJid.endsWith('@s.whatsapp.net')) {
       state.lidToJid.set(clean, linkedPhoneJid);
     }
+  }
+  // Atualiza o nome nos chats existentes caso o nome da agenda tenha chegado agora
+  const resolvedName = merged.name || merged.notify || '';
+  if (resolvedName) {
+    const chatIdsToUpdate = [clean];
+    if (merged.lid) chatIdsToUpdate.push(jidNormalizedUser(merged.lid));
+    for (const cid of chatIdsToUpdate) {
+      const existing = state.chats.get(cid);
+      if (existing && (isFallbackName(existing.name, cid) || merged.name)) {
+        state.chats.set(cid, { ...existing, name: merged.name || existing.name });
+      }
+    }
+  }
+}
+
+async function syncPhonebookContacts(sock, forceFromScratch = false) {
+  if (!sock?.resyncAppState) return { ok: false, namedCount: 0 };
+  try {
+    let namedCount = 0;
+    for (const c of state.contacts.values()) {
+      if (c.name && c.id !== state.selfJid) namedCount++;
+    }
+    if (forceFromScratch || namedCount < 5) {
+      const verFile = path.join(AUTH_DIR, 'app-state-sync-version-critical_unblock_low.json');
+      try {
+        if (fs.existsSync(verFile)) fs.rmSync(verFile, { force: true });
+      } catch {}
+      await sock.resyncAppState(['critical_unblock_low'], false);
+      let afterCount = 0;
+      for (const c of state.contacts.values()) {
+        if (c.name && c.id !== state.selfJid) afterCount++;
+      }
+      scheduleSaveCache();
+      return { ok: true, before: namedCount, after: afterCount };
+    }
+    return { ok: true, before: namedCount, after: namedCount };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
   }
 }
 
@@ -105,9 +173,12 @@ function scheduleSaveCache() {
   saveTimer = setTimeout(() => {
     saveTimer = null;
     try {
+      const sortedContacts = Array.from(state.contacts.values()).sort(
+        (a, b) => (b.name ? 1 : 0) - (a.name ? 1 : 0)
+      );
       const payload = {
-        contacts: Array.from(state.contacts.values()).slice(0, 2000),
-        chats: Array.from(state.chats.values()).slice(0, 500),
+        contacts: sortedContacts.slice(0, 5000),
+        chats: Array.from(state.chats.values()).slice(0, 800),
         messages: state.messages.slice(-2000),
       };
       fs.writeFileSync(CACHE_FILE, JSON.stringify(payload), 'utf8');
@@ -323,6 +394,10 @@ async function startSocket() {
           });
           scheduleSaveCache();
         }
+        // Sincroniza nomes reais da agenda do celular + mapeamento LID via App State (critical_unblock_low)
+        setTimeout(() => {
+          syncPhonebookContacts(sock, false).catch(() => {});
+        }, 1200);
         // Popula nomes reais dos grupos em segundo plano
         sock.groupFetchAllParticipating?.()
           .then((groups) => {
@@ -512,6 +587,34 @@ async function resolveTargetJid(query) {
 
     const firstTok = candidates.filter((c) => normText(c.name).includes(tokens[0]));
     if (firstTok.length === 1) return firstTok[0];
+  }
+
+  // Fallback fonético para variações de transcrição de voz (ex.: Camille ↔ Camile, Raphael ↔ Rafael, Thiago ↔ Tiago)
+  const qPhon = phoneticPt(raw);
+  if (qPhon.length >= 3) {
+    const phonExact = candidates.filter((c) => phoneticPt(c.name) === qPhon);
+    if (phonExact.length) return phonExact.sort((a, b) => b.ts - a.ts)[0];
+
+    const phonStarts = candidates.filter((c) => phoneticPt(c.name).startsWith(qPhon));
+    if (phonStarts.length) return phonStarts.sort((a, b) => b.ts - a.ts)[0];
+
+    const phonPartial = candidates.filter((c) => phoneticPt(c.name).includes(qPhon));
+    if (phonPartial.length) return phonPartial.sort((a, b) => b.ts - a.ts)[0];
+
+    const maxDist = qPhon.length <= 6 ? 1 : 2;
+    let bestFuzzy = null;
+    let bestDist = maxDist + 1;
+    for (const c of candidates) {
+      const words = phoneticPt(c.name).split(/\s+/).filter((w) => w.length >= 3);
+      for (const w of words) {
+        const d = levenshtein(qPhon, w);
+        if (d <= maxDist && (d < bestDist || (d === bestDist && c.ts > (bestFuzzy?.ts || 0)))) {
+          bestDist = d;
+          bestFuzzy = c;
+        }
+      }
+    }
+    if (bestFuzzy) return bestFuzzy;
   }
 
   return null;
@@ -785,11 +888,13 @@ const server = http.createServer(async (req, res) => {
     }
     let list = Array.from(mergedByCanonical.values());
     if (q) {
+      const qPhon = phoneticPt(q);
       list = list.filter(
         (ch) =>
           normText(ch.name).includes(q) ||
           normText(ch.id).includes(q) ||
-          normText(ch.phone).includes(q)
+          normText(ch.phone).includes(q) ||
+          (qPhon.length >= 3 && phoneticPt(ch.name).includes(qPhon))
       );
     }
     list = list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)).slice(0, limit);
@@ -804,7 +909,12 @@ const server = http.createServer(async (req, res) => {
       if (c.id.endsWith('@lid') && state.lidToJid.has(c.id)) continue;
       const name = c.name || c.notify || '';
       if (!name) continue;
-      if (q && !normText(name).includes(q) && !normText(c.id).includes(q)) continue;
+      if (
+        q &&
+        !normText(name).includes(q) &&
+        !normText(c.id).includes(q) &&
+        !(phoneticPt(q).length >= 3 && phoneticPt(name).includes(phoneticPt(q)))
+      ) continue;
       const lidTs = c.lid ? state.chats.get(jidNormalizedUser(c.lid))?.timestamp || 0 : 0;
       list.push({
         id: c.id,
@@ -918,6 +1028,14 @@ const server = http.createServer(async (req, res) => {
       connected: state.connected,
       messages: list.slice(-limit),
     });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/sync-contacts') {
+    if (!state.connected || !state.sock) {
+      return sendJson(res, 503, { ok: false, error: 'NOT_CONNECTED' });
+    }
+    const r = await syncPhonebookContacts(state.sock, true);
+    return sendJson(res, 200, { ...r, totalContacts: state.contacts.size, lidMappings: state.lidToJid.size });
   }
 
   if (req.method === 'POST' && url.pathname === '/logout') {
