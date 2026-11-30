@@ -844,6 +844,97 @@ class Assistant(Agent):
 
     @function_tool(
         description=(
+            "Pesquisa na AGENDA COMPLETA de contatos do WhatsApp (mais de 1.700 contatos salvos no celular, com busca fonética) "
+            "para descobrir telefone, confirmar como um nome está salvo ou listar contatos. "
+            "Use SEMPRE que o usuário perguntar 'qual o número de X?', 'você tem o contato do Y?', 'procura fulano na agenda/WhatsApp'."
+        )
+    )
+    async def buscar_contato_whatsapp(
+        self,
+        consulta: str = "",
+        limite: int = 15,
+    ) -> str:
+        return await asyncio.to_thread(
+            power_tools.buscar_contato_whatsapp,
+            consulta,
+            limite,
+        )
+
+    @function_tool(
+        description=(
+            "Pesquisa DENTRO do histórico de mensagens do WhatsApp por qualquer palavra-chave ou assunto "
+            "(ex.: 'pix', 'contrato', 'endereço', 'boleto', 'orçamento'), opcionalmente filtrando por um contato ou grupo."
+        )
+    )
+    async def buscar_mensagens_whatsapp(
+        self,
+        termo: str,
+        contato: str = "",
+        limite: int = 15,
+    ) -> str:
+        return await asyncio.to_thread(
+            power_tools.buscar_mensagens_whatsapp,
+            termo,
+            contato,
+            limite,
+        )
+
+    @function_tool(
+        description=(
+            "Lista e resume APENAS as conversas com mensagens NÃO LIDAS no WhatsApp. "
+            "Use quando o usuário perguntar 'tenho mensagem nova no WhatsApp?', 'quem me mandou mensagem?', 'quais não lidas eu tenho?'."
+        )
+    )
+    async def resumir_nao_lidas_whatsapp(
+        self,
+        limite: int = 15,
+    ) -> str:
+        return await asyncio.to_thread(
+            power_tools.resumir_nao_lidas_whatsapp,
+            limite,
+        )
+
+    @function_tool(
+        description=(
+            "Marca uma conversa específica do WhatsApp (por nome ou número) ou TODAS as conversas ('todas') como lidas."
+        )
+    )
+    async def marcar_conversa_whatsapp_lida(
+        self,
+        contato: str = "todas",
+    ) -> str:
+        return await asyncio.to_thread(
+            power_tools.marcar_conversa_whatsapp_lida,
+            contato,
+        )
+
+    @function_tool(
+        description=(
+            "Lista ou pesquisa GRUPOS do WhatsApp pelo nome (ex.: 'condomínio', 'Porto Panorama', 'Vitality', 'família')."
+        )
+    )
+    async def listar_grupos_whatsapp(
+        self,
+        filtro: str = "",
+        limite: int = 20,
+    ) -> str:
+        return await asyncio.to_thread(
+            power_tools.listar_grupos_whatsapp,
+            filtro,
+            limite,
+        )
+
+    @function_tool(
+        description=(
+            "Força a ressincronização da agenda completa de contatos do celular e mapeamentos LID no WhatsApp "
+            "(útil se o usuário acabou de salvar um contato novo no celular)."
+        )
+    )
+    async def sincronizar_agenda_whatsapp(self) -> str:
+        return await asyncio.to_thread(power_tools.sincronizar_agenda_whatsapp)
+
+    @function_tool(
+        description=(
             "Cadastra um paciente na Clínica Odontológica usando o CPF como ID principal (valida CPF e consulta nome oficial se configurado)."
         )
     )

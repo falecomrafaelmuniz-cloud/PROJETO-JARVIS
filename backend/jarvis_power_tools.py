@@ -904,6 +904,182 @@ def listar_conversas_whatsapp(limite: int = 15) -> str:
         return f"Erro ao listar conversas do WhatsApp: {erro}"
 
 
+def buscar_contato_whatsapp(consulta: str = "", limite: int = 15) -> str:
+    """Pesquisa contatos na agenda completa do WhatsApp (com busca fonética) retornando nome e telefone."""
+    ok, st = _ensure_whatsapp_bridge()
+    if not ok:
+        return f"Erro na ponte do WhatsApp: {st.get('error', 'indisponível')}"
+    if not st.get("connected"):
+        _abrir_qr_whatsapp()
+        return "O WhatsApp do Jarvis ainda não foi pareado. Abri o QR Code na tela para conectar."
+
+    try:
+        params: dict[str, Any] = {"limit": max(1, min(int(limite or 15), 50))}
+        if (consulta or "").strip():
+            params["q"] = consulta.strip()
+        resp = httpx.get(f"{_WA_BRIDGE_URL}/contacts", params=params, timeout=8.0)
+        data = resp.json()
+        contatos = data.get("contacts") or []
+        total = int(data.get("total") or len(contatos))
+        if not contatos:
+            if (consulta or "").strip():
+                return (
+                    f"Nenhum contato encontrado na agenda do WhatsApp para '{consulta.strip()}' "
+                    f"(total de {total} contatos sincronizados)."
+                )
+            return f"Agenda do WhatsApp vazia ou ainda sincronizando ({total} registros)."
+        linhas = [f"Contatos encontrados no WhatsApp (total sincronizado: {total}):"]
+        for c in contatos:
+            nome = c.get("name") or "Sem nome"
+            tel = c.get("phone") or ""
+            tel_fmt = f"+{tel}" if tel and not str(tel).startswith("+") else tel
+            linhas.append(f"- {nome}: {tel_fmt}" if tel_fmt else f"- {nome}")
+        return "\n".join(linhas)
+    except Exception as erro:
+        return f"Erro ao buscar contatos no WhatsApp: {erro}"
+
+
+def buscar_mensagens_whatsapp(termo: str, contato: str = "", limite: int = 15) -> str:
+    """Pesquisa mensagens no histórico do WhatsApp por palavra-chave/assunto (opcionalmente filtrando por contato)."""
+    q = (termo or "").strip()
+    if not q:
+        return "Informe uma palavra-chave ou assunto para pesquisar nas mensagens do WhatsApp."
+    ok, st = _ensure_whatsapp_bridge()
+    if not ok:
+        return f"Erro na ponte do WhatsApp: {st.get('error', 'indisponível')}"
+    if not st.get("connected"):
+        _abrir_qr_whatsapp()
+        return "O WhatsApp do Jarvis ainda não foi pareado. Abri o QR Code na tela para conectar."
+
+    try:
+        params: dict[str, Any] = {"q": q, "limit": max(1, min(int(limite or 15), 40))}
+        if (contato or "").strip():
+            params["to"] = contato.strip()
+        resp = httpx.get(f"{_WA_BRIDGE_URL}/search-messages", params=params, timeout=10.0)
+        data = resp.json()
+        msgs = data.get("messages") or []
+        if not msgs:
+            return f"Nenhuma mensagem encontrada no WhatsApp contendo '{q}'{' em ' + contato if contato.strip() else ''}."
+        linhas = [f"Mensagens encontradas com '{q}':"]
+        for m in msgs:
+            hora = ""
+            try:
+                ts = int(m.get("timestamp") or 0)
+                if ts > 0:
+                    hora = datetime.fromtimestamp(ts, tz=ZoneInfo("America/Sao_Paulo")).strftime("%d/%m %H:%M")
+            except Exception:
+                pass
+            chat = m.get("chatName") or m.get("jid") or ""
+            quem = "Você" if m.get("fromMe") else (m.get("senderName") or chat)
+            texto = (m.get("text") or "").replace("\n", " ")[:180]
+            linhas.append(f"[{hora}] ({chat}) {quem}: {texto}")
+        return "\n".join(linhas)
+    except Exception as erro:
+        return f"Erro ao pesquisar mensagens no WhatsApp: {erro}"
+
+
+def resumir_nao_lidas_whatsapp(limite: int = 15) -> str:
+    """Lista apenas as conversas do WhatsApp que possuem mensagens não lidas."""
+    ok, st = _ensure_whatsapp_bridge()
+    if not ok:
+        return f"Erro na ponte do WhatsApp: {st.get('error', 'indisponível')}"
+    if not st.get("connected"):
+        _abrir_qr_whatsapp()
+        return "O WhatsApp do Jarvis ainda não foi pareado. Abri o QR Code na tela para conectar."
+
+    try:
+        resp = httpx.get(
+            f"{_WA_BRIDGE_URL}/unread",
+            params={"limit": max(1, min(int(limite or 15), 40))},
+            timeout=8.0,
+        )
+        data = resp.json()
+        chats = data.get("chats") or []
+        total = int(data.get("totalUnread") or 0)
+        if not chats:
+            return "Nenhuma mensagem não lida no WhatsApp no momento."
+        linhas = [f"Você tem {total} mensagem(ns) não lida(s) em {len(chats)} conversa(s):"]
+        for ch in chats:
+            nome = ch.get("name") or ch.get("id") or "Contato"
+            qtd = int(ch.get("unreadCount") or 0)
+            ult = (ch.get("lastMessage") or "").replace("\n", " ")[:90]
+            linhas.append(f"- {nome} ({qtd} não lidas): {ult}" if ult else f"- {nome} ({qtd} não lidas)")
+        return "\n".join(linhas)
+    except Exception as erro:
+        return f"Erro ao verificar mensagens não lidas no WhatsApp: {erro}"
+
+
+def marcar_conversa_whatsapp_lida(contato: str = "todas") -> str:
+    """Marca uma conversa específica (por nome/número) ou todas as conversas do WhatsApp como lidas."""
+    alvo = (contato or "todas").strip()
+    ok, st = _ensure_whatsapp_bridge()
+    if not ok:
+        return f"Erro na ponte do WhatsApp: {st.get('error', 'indisponível')}"
+    if not st.get("connected"):
+        return "WhatsApp desconectado."
+    try:
+        resp = httpx.post(f"{_WA_BRIDGE_URL}/read", json={"to": alvo}, timeout=8.0)
+        data = resp.json()
+        if resp.status_code == 200 and data.get("ok"):
+            if _normalizar_texto(alvo) in ("all", "todas", "todos", "tudo"):
+                return f"Todas as conversas do WhatsApp foram marcadas como lidas ({data.get('cleared', 0)} atualizadas)."
+            nome = data.get("name") or alvo
+            return f"Conversa com '{nome}' marcada como lida no WhatsApp."
+        return f"Não foi possível marcar '{alvo}' como lida."
+    except Exception as erro:
+        return f"Erro ao marcar conversa como lida: {erro}"
+
+
+def listar_grupos_whatsapp(filtro: str = "", limite: int = 20) -> str:
+    """Lista ou pesquisa grupos do WhatsApp pelo nome."""
+    ok, st = _ensure_whatsapp_bridge()
+    if not ok:
+        return f"Erro na ponte do WhatsApp: {st.get('error', 'indisponível')}"
+    if not st.get("connected"):
+        _abrir_qr_whatsapp()
+        return "O WhatsApp do Jarvis ainda não foi pareado. Abri o QR Code na tela para conectar."
+    try:
+        params: dict[str, Any] = {"limit": max(1, min(int(limite or 20), 60))}
+        if (filtro or "").strip():
+            params["q"] = filtro.strip()
+        resp = httpx.get(f"{_WA_BRIDGE_URL}/groups", params=params, timeout=8.0)
+        data = resp.json()
+        grupos = data.get("groups") or []
+        if not grupos:
+            return f"Nenhum grupo do WhatsApp encontrado{' para ' + filtro if filtro.strip() else ''}."
+        linhas = [f"Grupos do WhatsApp ({len(grupos)}):"]
+        for g in grupos:
+            nome = g.get("name") or g.get("id")
+            unread = int(g.get("unreadCount") or 0)
+            badge = f" ({unread} não lidas)" if unread > 0 else ""
+            ult = (g.get("lastMessage") or "").replace("\n", " ")[:70]
+            linhas.append(f"- {nome}{badge}: {ult}" if ult else f"- {nome}{badge}")
+        return "\n".join(linhas)
+    except Exception as erro:
+        return f"Erro ao listar grupos do WhatsApp: {erro}"
+
+
+def sincronizar_agenda_whatsapp() -> str:
+    """Força a ressincronização da agenda completa de contatos e mapeamentos LID do celular no WhatsApp."""
+    ok, st = _ensure_whatsapp_bridge()
+    if not ok:
+        return f"Erro na ponte do WhatsApp: {st.get('error', 'indisponível')}"
+    if not st.get("connected"):
+        _abrir_qr_whatsapp()
+        return "O WhatsApp não está conectado; abri o QR Code para parear."
+    try:
+        resp = httpx.post(f"{_WA_BRIDGE_URL}/sync-contacts", timeout=30.0)
+        data = resp.json()
+        if resp.status_code == 200 and data.get("ok"):
+            return (
+                f"Agenda do WhatsApp sincronizada! {data.get('after', 0)} contatos com nome real "
+                f"(total de {data.get('totalContacts', 0)} registros e {data.get('lidMappings', 0)} mapeamentos LID)."
+            )
+        return f"Falha ao sincronizar agenda do WhatsApp: {data.get('error', resp.text)}"
+    except Exception as erro:
+        return f"Erro ao sincronizar agenda do WhatsApp: {erro}"
+
+
 # ---------------------------------------------------------------------------
 # 6. PONTE REMOTA TELEGRAM (CONTROLE PELO CELULAR)
 # ---------------------------------------------------------------------------

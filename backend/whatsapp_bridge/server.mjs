@@ -971,19 +971,122 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && url.pathname === '/read') {
     const body = await readJsonBody(req);
     const to = String(body.to || '').trim();
-    const canonical = resolveCanonicalJid(to);
-    let updated = false;
+    const toNorm = normText(to);
+    let updated = 0;
+    if (['all', 'todas', 'todos', 'tudo'].includes(toNorm)) {
+      for (const [k, ch] of state.chats.entries()) {
+        if (ch.unreadCount) {
+          ch.unreadCount = 0;
+          state.chats.set(k, ch);
+          updated++;
+        }
+      }
+      if (updated) scheduleSaveCache();
+      return sendJson(res, 200, { ok: true, cleared: updated });
+    }
+    const resolved = await resolveTargetJid(to);
+    const canonical = resolveCanonicalJid(resolved?.jid || to);
     for (const [k, ch] of state.chats.entries()) {
       if (k === to || k === canonical || resolveCanonicalJid(k) === canonical) {
         if (ch.unreadCount) {
           ch.unreadCount = 0;
           state.chats.set(k, ch);
-          updated = true;
+          updated++;
         }
       }
     }
     if (updated) scheduleSaveCache();
-    return sendJson(res, 200, { ok: true });
+    return sendJson(res, 200, { ok: true, cleared: updated, name: resolved?.name || displayNameForJid(canonical) });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/unread') {
+    const limit = Math.min(Number(url.searchParams.get('limit') || 20), 60);
+    const mergedByCanonical = new Map();
+    for (const ch of state.chats.values()) {
+      if (!ch.unreadCount || Number(ch.unreadCount) <= 0) continue;
+      const canonicalId = resolveCanonicalJid(ch.id);
+      const prev = mergedByCanonical.get(canonicalId);
+      const nextTs = Number(ch.timestamp || 0);
+      const prevTs = Number(prev?.timestamp || 0);
+      if (!prev) {
+        mergedByCanonical.set(canonicalId, {
+          id: canonicalId,
+          name: displayNameForJid(canonicalId),
+          phone: phoneForJid(canonicalId),
+          unreadCount: Number(ch.unreadCount || 0),
+          timestamp: nextTs,
+          lastMessage: ch.lastMessage || '',
+        });
+      } else {
+        mergedByCanonical.set(canonicalId, {
+          ...prev,
+          unreadCount: Math.max(prev.unreadCount, Number(ch.unreadCount || 0)),
+          timestamp: Math.max(prevTs, nextTs),
+          lastMessage: nextTs >= prevTs ? (ch.lastMessage || prev.lastMessage) : (prev.lastMessage || ch.lastMessage),
+        });
+      }
+    }
+    const unreadChats = Array.from(mergedByCanonical.values())
+      .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+      .slice(0, limit);
+    const totalUnread = unreadChats.reduce((acc, c) => acc + c.unreadCount, 0);
+    return sendJson(res, 200, { ok: true, connected: state.connected, totalUnread, chats: unreadChats });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/groups') {
+    const limit = Math.min(Number(url.searchParams.get('limit') || 30), 100);
+    const q = normText(url.searchParams.get('q') || '');
+    const qPhon = phoneticPt(q);
+    let groups = Array.from(state.chats.values())
+      .filter((ch) => String(ch.id || '').endsWith('@g.us'))
+      .map((ch) => ({
+        id: ch.id,
+        name: displayNameForJid(ch.id),
+        unreadCount: Number(ch.unreadCount || 0),
+        timestamp: Number(ch.timestamp || 0),
+        lastMessage: ch.lastMessage || '',
+      }));
+    if (q) {
+      groups = groups.filter(
+        (g) =>
+          normText(g.name).includes(q) ||
+          (qPhon.length >= 3 && phoneticPt(g.name).includes(qPhon))
+      );
+    }
+    groups = groups.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)).slice(0, limit);
+    return sendJson(res, 200, { ok: true, connected: state.connected, groups, total: groups.length });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/search-messages') {
+    const q = normText(url.searchParams.get('q') || '');
+    const to = (url.searchParams.get('to') || '').trim();
+    const limit = Math.min(Number(url.searchParams.get('limit') || 15), 50);
+    if (!q) {
+      return sendJson(res, 400, { ok: false, error: 'MISSING_QUERY' });
+    }
+    let list = state.messages;
+    if (to) {
+      const target = await resolveTargetJid(to);
+      if (target) {
+        const jids = new Set([target.jid]);
+        if (target.jid.endsWith('@lid')) {
+          const linked = state.lidToJid.get(target.jid);
+          if (linked) jids.add(linked);
+        } else {
+          const c = state.contacts.get(target.jid);
+          if (c?.lid) jids.add(jidNormalizedUser(c.lid));
+        }
+        list = list.filter((m) => jids.has(m.jid));
+      }
+    }
+    const matches = list
+      .filter((m) => normText(m.text).includes(q))
+      .slice(-limit)
+      .map((m) => ({
+        ...m,
+        chatName: displayNameForJid(m.jid),
+      }));
+    return sendJson(res, 200, { ok: true, connected: state.connected, messages: matches, total: matches.length });
   }
 
   if (req.method === 'POST' && url.pathname === '/reset-auth') {
