@@ -26,6 +26,7 @@ const state = {
   qrString: '',
   qrDataUrl: '',
   selfJid: '',
+  selfLid: '',
   selfName: '',
   contacts: new Map(), // jid -> { id, name, notify, lid }
   lidToJid: new Map(), // lid -> s.whatsapp.net jid
@@ -52,9 +53,34 @@ function registerContact(c) {
   const prev = state.contacts.get(clean) || {};
   const merged = { ...prev, ...c, id: clean };
   state.contacts.set(clean, merged);
-  if (merged.lid) {
+  if (merged.lid && !clean.endsWith('@lid')) {
     state.lidToJid.set(jidNormalizedUser(merged.lid), clean);
   }
+  if (clean.endsWith('@lid') && (merged.phoneNumber || merged.jid)) {
+    const linkedPhoneJid = jidNormalizedUser(merged.phoneNumber || merged.jid);
+    if (linkedPhoneJid && linkedPhoneJid.endsWith('@s.whatsapp.net')) {
+      state.lidToJid.set(clean, linkedPhoneJid);
+    }
+  }
+}
+
+function resolveCanonicalJid(jid) {
+  const clean = jidNormalizedUser(jid);
+  if (clean.endsWith('@lid')) {
+    if (state.selfLid && clean === state.selfLid && state.selfJid) {
+      return state.selfJid;
+    }
+    const linked = state.lidToJid.get(clean);
+    if (linked) return linked;
+  }
+  return clean;
+}
+
+function phoneForJid(jid) {
+  const canonical = resolveCanonicalJid(jid);
+  if (!canonical || canonical.endsWith('@g.us') || canonical.endsWith('@lid')) return '';
+  const digits = canonical.split('@')[0].replace(/\D+/g, '');
+  return digits ? `+${digits}` : '';
 }
 
 function loadCache() {
@@ -145,6 +171,11 @@ function displayNameForJid(jid) {
     return subject || chName || rawId;
   }
 
+  const canonical = resolveCanonicalJid(clean);
+  if (state.selfJid && canonical === state.selfJid) {
+    return state.selfName ? `${state.selfName} (Você)` : 'Você';
+  }
+
   const c = state.contacts.get(clean) || state.contacts.get(jid);
   const linkedJid = clean.endsWith('@lid') ? state.lidToJid.get(clean) : '';
   const linked = linkedJid ? state.contacts.get(linkedJid) : null;
@@ -153,7 +184,7 @@ function displayNameForJid(jid) {
   const savedName = linked?.name || c?.name || '';
   const notifyName = c?.notify || linked?.notify || c?.verifiedName || linked?.verifiedName || '';
   const chName = ch?.name && !isFallbackName(ch.name, clean) ? ch.name : '';
-  return savedName || notifyName || chName || rawId;
+  return savedName || notifyName || chName || (linkedJid ? `+${linkedJid.split('@')[0]}` : rawId);
 }
 
 function pickChatName(jid, incomingName, prevName) {
@@ -278,12 +309,17 @@ async function startSocket() {
         state.qrString = '';
         state.qrDataUrl = '';
         state.selfJid = sock.user?.id ? jidNormalizedUser(sock.user.id) : '';
+        state.selfLid = sock.user?.lid ? jidNormalizedUser(sock.user.lid) : '';
         state.selfName = sock.user?.name || '';
         if (state.selfJid) {
-          state.contacts.set(state.selfJid, {
+          if (state.selfLid) {
+            state.lidToJid.set(state.selfLid, state.selfJid);
+          }
+          registerContact({
             id: state.selfJid,
-            name: state.selfName || 'Você',
+            name: state.selfName ? `${state.selfName} (Você)` : 'Você',
             notify: state.selfName || 'Você',
+            ...(state.selfLid ? { lid: state.selfLid } : {}),
           });
           scheduleSaveCache();
         }
@@ -720,12 +756,41 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && url.pathname === '/chats') {
     const limit = Math.min(Number(url.searchParams.get('limit') || 30), 100);
     const q = normText(url.searchParams.get('q') || '');
-    let list = Array.from(state.chats.values()).map((ch) => ({
-      ...ch,
-      name: displayNameForJid(ch.id),
-    }));
+    const mergedByCanonical = new Map();
+    for (const ch of state.chats.values()) {
+      const canonicalId = resolveCanonicalJid(ch.id);
+      const prev = mergedByCanonical.get(canonicalId);
+      const nextTs = Number(ch.timestamp || 0);
+      const prevTs = Number(prev?.timestamp || 0);
+      if (!prev) {
+        mergedByCanonical.set(canonicalId, {
+          ...ch,
+          id: canonicalId,
+          name: displayNameForJid(canonicalId),
+          phone: phoneForJid(canonicalId),
+          unreadCount: Number(ch.unreadCount || 0),
+          timestamp: nextTs,
+        });
+      } else {
+        mergedByCanonical.set(canonicalId, {
+          ...prev,
+          id: canonicalId,
+          name: displayNameForJid(canonicalId),
+          phone: phoneForJid(canonicalId),
+          unreadCount: Math.max(Number(prev.unreadCount || 0), Number(ch.unreadCount || 0)),
+          timestamp: Math.max(prevTs, nextTs),
+          lastMessage: nextTs >= prevTs ? (ch.lastMessage || prev.lastMessage) : (prev.lastMessage || ch.lastMessage),
+        });
+      }
+    }
+    let list = Array.from(mergedByCanonical.values());
     if (q) {
-      list = list.filter((ch) => normText(ch.name).includes(q) || normText(ch.id).includes(q));
+      list = list.filter(
+        (ch) =>
+          normText(ch.name).includes(q) ||
+          normText(ch.id).includes(q) ||
+          normText(ch.phone).includes(q)
+      );
     }
     list = list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)).slice(0, limit);
     return sendJson(res, 200, { ok: true, connected: state.connected, chats: list });
@@ -796,12 +861,18 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && url.pathname === '/read') {
     const body = await readJsonBody(req);
     const to = String(body.to || '').trim();
-    const ch = state.chats.get(to);
-    if (ch) {
-      ch.unreadCount = 0;
-      state.chats.set(to, ch);
-      scheduleSaveCache();
+    const canonical = resolveCanonicalJid(to);
+    let updated = false;
+    for (const [k, ch] of state.chats.entries()) {
+      if (k === to || k === canonical || resolveCanonicalJid(k) === canonical) {
+        if (ch.unreadCount) {
+          ch.unreadCount = 0;
+          state.chats.set(k, ch);
+          updated = true;
+        }
+      }
     }
+    if (updated) scheduleSaveCache();
     return sendJson(res, 200, { ok: true });
   }
 

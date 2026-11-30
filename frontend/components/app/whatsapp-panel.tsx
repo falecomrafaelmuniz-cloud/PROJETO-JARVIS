@@ -36,6 +36,7 @@ interface WaStatus {
 interface WaChat {
   id: string;
   name: string;
+  phone?: string;
   unreadCount: number;
   timestamp: number;
   lastMessage: string;
@@ -213,7 +214,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
   const [search, setSearch] = useState('');
   const [chats, setChats] = useState<WaChat[]>([]);
   const [contacts, setContacts] = useState<WaContact[]>([]);
-  const [selectedTarget, setSelectedTarget] = useState<{ jid: string; name: string } | null>(null);
+  const [selectedTarget, setSelectedTarget] = useState<{ jid: string; name: string; phone?: string } | null>(null);
   const [messages, setMessages] = useState<WaMessage[]>([]);
   const [composer, setComposer] = useState('');
   const [newNumber, setNewNumber] = useState('');
@@ -327,8 +328,8 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length]);
 
-  const handleSelectChat = async (jid: string, name: string) => {
-    setSelectedTarget({ jid, name });
+  const handleSelectChat = async (jid: string, name: string, phone?: string) => {
+    setSelectedTarget({ jid, name, phone });
     try {
       await fetch('/api/whatsapp', {
         method: 'POST',
@@ -643,7 +644,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
                         <button
                           key={ch.id}
                           type="button"
-                          onClick={() => handleSelectChat(ch.id, ch.name)}
+                          onClick={() => handleSelectChat(ch.id, ch.name, ch.phone)}
                           className={cn(
                             'flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition cursor-pointer',
                             selectedTarget?.jid === ch.id
@@ -684,7 +685,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
                       <button
                         key={c.id}
                         type="button"
-                        onClick={() => handleSelectChat(c.id, c.name)}
+                        onClick={() => handleSelectChat(c.id, c.name, c.phone ? `+${c.phone}` : undefined)}
                         className={cn(
                           'flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition cursor-pointer',
                           selectedTarget?.jid === c.id
@@ -726,7 +727,13 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
                             {selectedTarget.name}
                           </div>
                           <div className="truncate text-[10px] text-zinc-500">
-                            {selectedTarget.jid.split('@')[0]}
+                            {selectedTarget.jid.endsWith('@g.us')
+                              ? 'Grupo do WhatsApp'
+                              : selectedTarget.phone
+                                ? selectedTarget.phone
+                                : selectedTarget.jid.endsWith('@lid')
+                                  ? 'ID privado WhatsApp'
+                                  : `+${selectedTarget.jid.split('@')[0]}`}
                           </div>
                         </div>
                       </div>
