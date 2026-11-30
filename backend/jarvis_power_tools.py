@@ -12,9 +12,11 @@ Motor de Poderes Rápidos do Jarvis (Lazy-Loaded):
 from __future__ import annotations
 
 import asyncio
+import base64
 import csv
 import html as _html
 import json
+import mimetypes
 import os
 import re
 import subprocess
@@ -630,6 +632,211 @@ def enviar_whatsapp_automatico(
         return f"Não foi possível enviar no WhatsApp para '{dest}': {err}"
     except Exception as erro:
         return f"Erro ao enviar WhatsApp para '{dest}': {erro}"
+
+
+_EXTS_FOTO = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+
+
+def _selecionar_arquivo_dialogo_windows(tipo: str = "arquivo") -> str:
+    """Abre um seletor nativo TopMost do Windows para o usuário escolher uma foto ou arquivo."""
+    titulo = (
+        "Selecione a FOTO para enviar no WhatsApp"
+        if tipo == "foto"
+        else "Selecione o ARQUIVO para enviar no WhatsApp"
+    )
+    filtro = (
+        "Imagens (*.png;*.jpg;*.jpeg;*.webp;*.gif)|*.png;*.jpg;*.jpeg;*.webp;*.gif|Todos os Arquivos (*.*)|*.*"
+        if tipo == "foto"
+        else "Todos os Arquivos (*.*)|*.*|Imagens (*.png;*.jpg;*.jpeg;*.webp)|*.png;*.jpg;*.jpeg;*.webp|Documentos (*.pdf;*.docx;*.xlsx;*.txt)|*.pdf;*.docx;*.xlsx;*.txt"
+    )
+    ps_script = (
+        "[System.Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms') | Out-Null; "
+        "[System.Reflection.Assembly]::LoadWithPartialName('System.Drawing') | Out-Null; "
+        "[System.Windows.Forms.Application]::EnableVisualStyles(); "
+        "$d = New-Object System.Windows.Forms.OpenFileDialog; "
+        f"$d.Title = '{titulo}'; "
+        f"$d.Filter = '{filtro}'; "
+        "$f = New-Object System.Windows.Forms.Form; "
+        "$f.TopMost = $true; $f.StartPosition = 'CenterScreen'; "
+        "$f.Size = New-Object System.Drawing.Size(1,1); "
+        "$f.FormBorderStyle = 'None'; $f.ShowInTaskbar = $false; $f.Opacity = 0; "
+        "$f.Show(); $f.Activate(); $f.BringToFront(); "
+        "$res = $d.ShowDialog($f); $f.Close(); $f.Dispose(); "
+        "if ($res -eq [System.Windows.Forms.DialogResult]::OK) { "
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Write-Output $d.FileName }"
+    )
+    try:
+        proc = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-STA", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+            creationflags=0x08000000,
+        )
+        return (proc.stdout or "").strip()
+    except Exception:
+        return ""
+
+
+def _localizar_arquivo_para_whatsapp(caminho_ou_nome: str, tipo: str = "arquivo") -> str:
+    """Resolve caminho absoluto, busca por palavra-chave ou pega o arquivo/foto mais recente."""
+    bruto = (caminho_ou_nome or "").strip().strip('"').strip("'")
+    if bruto and os.path.isfile(bruto):
+        return bruto
+
+    home = os.path.expanduser("~")
+    pastas_busca = [
+        os.path.join(_BACKEND_DIR, "workspace_arquivos"),
+        os.path.join(home, "Downloads"),
+        os.path.join(home, "Desktop"),
+        os.path.join(home, "Pictures", "Screenshots"),
+        os.path.join(home, "Pictures", "Capturas de tela"),
+        os.path.join(home, "Pictures"),
+        os.path.join(home, "Documents"),
+    ]
+    pastas_existentes = [p for p in pastas_busca if os.path.isdir(p)]
+
+    norm = _normalizar_texto(bruto)
+    quer_ultimo = any(
+        k in norm
+        for k in (
+            "ultimo",
+            "ultima",
+            "recente",
+            "acabei de",
+            "print",
+            "captura",
+            "screenshot",
+            "download",
+        )
+    )
+    apenas_fotos = tipo == "foto" or any(k in norm for k in ("foto", "imagem", "print", "captura", "screenshot"))
+    apenas_pdf = "pdf" in norm
+
+    if quer_ultimo:
+        candidatos: list[tuple[float, str]] = []
+        for pasta in pastas_existentes:
+            try:
+                for entrada in os.scandir(pasta):
+                    if not entrada.is_file():
+                        continue
+                    ext = os.path.splitext(entrada.name)[1].lower()
+                    if apenas_fotos and ext not in _EXTS_FOTO:
+                        continue
+                    if apenas_pdf and ext != ".pdf":
+                        continue
+                    candidatos.append((entrada.stat().st_mtime, entrada.path))
+            except Exception:
+                continue
+        if candidatos:
+            candidatos.sort(key=lambda x: x[0], reverse=True)
+            return candidatos[0][1]
+
+    if norm:
+        tokens = [t for t in re.split(r"\s+", norm) if len(t) >= 2 and t not in ("arquivo", "foto", "imagem", "chamado", "chamada", "pasta", "meu", "minha", "para", "pro", "pra")]
+        melhores: list[tuple[int, float, str]] = []
+        for pasta in pastas_existentes:
+            try:
+                for root, _dirs, files in os.walk(pasta):
+                    # Limita profundidade a 2 níveis para manter busca instantânea
+                    rel_depth = root[len(pasta):].count(os.sep)
+                    if rel_depth > 2:
+                        continue
+                    for fname in files:
+                        ext = os.path.splitext(fname)[1].lower()
+                        if apenas_fotos and ext not in _EXTS_FOTO:
+                            continue
+                        fn_norm = _normalizar_texto(fname)
+                        score = sum(1 for t in tokens if t in fn_norm)
+                        if score > 0:
+                            full = os.path.join(root, fname)
+                            try:
+                                mtime = os.path.getmtime(full)
+                            except Exception:
+                                mtime = 0.0
+                            melhores.append((score, mtime, full))
+            except Exception:
+                continue
+        if melhores:
+            melhores.sort(key=lambda x: (x[0], x[1]), reverse=True)
+            return melhores[0][2]
+
+    return ""
+
+
+def enviar_arquivo_whatsapp_automatico(
+    destinatario: str,
+    caminho_ou_nome: str = "",
+    legenda: str = "",
+    tipo: str = "arquivo",
+) -> str:
+    """
+    Envia uma foto, print ou arquivo/documento no WhatsApp em segundo plano via ponte Baileys (/send-media).
+    Se caminho_ou_nome estiver vazio, abre o seletor nativo do Windows para o usuário escolher o arquivo.
+    """
+    dest = (destinatario or "").strip()
+    if not dest:
+        return "Aviso: informe para qual contato deseja enviar o arquivo ou foto no WhatsApp."
+
+    digitos = re.sub(r"\D+", "", dest)
+    if len(digitos) < 8:
+        digitos = _buscar_telefone_na_memoria_local(dest)
+    alvo = digitos if len(digitos) >= 8 else dest
+
+    ok, st = _ensure_whatsapp_bridge()
+    if not ok:
+        return f"Erro na ponte do WhatsApp: {st.get('error', 'indisponível')}"
+
+    if not st.get("connected"):
+        _abrir_qr_whatsapp()
+        return (
+            "O WhatsApp do Jarvis ainda não foi pareado. Abri o QR Code na tela "
+            "(http://127.0.0.1:3011/qr) para você escanear uma única vez pelo celular."
+        )
+
+    caminho = _localizar_arquivo_para_whatsapp(caminho_ou_nome, tipo=tipo)
+    if not caminho:
+        caminho = _selecionar_arquivo_dialogo_windows(tipo=tipo)
+        if not caminho or not os.path.isfile(caminho):
+            return "Envio cancelado: nenhum arquivo ou foto foi selecionado."
+
+    try:
+        tamanho = os.path.getsize(caminho)
+        if tamanho > 25 * 1024 * 1024:
+            return "O arquivo selecionado excede 25 MB; escolha um arquivo menor para enviar pelo WhatsApp."
+        with open(caminho, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("ascii")
+        mime, _ = mimetypes.guess_type(caminho)
+        if not mime:
+            ext = os.path.splitext(caminho)[1].lower()
+            mime = "image/png" if ext == ".png" else "image/jpeg" if ext in (".jpg", ".jpeg") else "application/octet-stream"
+        nome_arq = os.path.basename(caminho)
+        resp = httpx.post(
+            f"{_WA_BRIDGE_URL}/send-media",
+            json={
+                "to": alvo,
+                "base64": b64,
+                "mimetype": mime,
+                "fileName": nome_arq,
+                "caption": (legenda or "").strip(),
+            },
+            timeout=30.0,
+        )
+        data = resp.json()
+        if resp.status_code == 200 and data.get("ok"):
+            nome_final = data.get("name") or dest
+            return f"Arquivo '{nome_arq}' enviado no WhatsApp para '{nome_final}' com sucesso!"
+        err = data.get("error") or resp.text
+        if err == "CONTACT_NOT_FOUND":
+            return (
+                f"Não encontrei o contato '{dest}' no WhatsApp. "
+                "Informe o nome exato como está salvo ou o número com DDD."
+            )
+        return f"Não foi possível enviar '{nome_arq}' no WhatsApp para '{dest}': {err}"
+    except Exception as erro:
+        return f"Erro ao enviar arquivo no WhatsApp para '{dest}': {erro}"
 
 
 def ler_mensagens_whatsapp(contato: str = "", limite: int = 10) -> str:

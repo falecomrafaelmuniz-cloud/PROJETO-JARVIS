@@ -497,6 +497,20 @@ class Assistant(Agent):
             "status": "rascunho",
             "erro": "",
         }
+        self._rascunho_whatsapp: dict = {
+            "ativo": False,
+            "etapa": "",
+            "tipo": "texto",
+            "destinatario": "",
+            "arquivo": "",
+            "legenda": "",
+            "texto_origem": "",
+            "atualizado_em": 0.0,
+            "enviando": False,
+        }
+        self._wa_envio_lock = asyncio.Lock()
+        self._ultimo_envio_wa: tuple[str, str, float] = ("", "", 0.0)
+        self._wa_debounce_task: asyncio.Task | None = None
         self._organizador_email: dict = {
             "sugestoes": [],
             "marcadores_disponiveis": [],
@@ -661,22 +675,132 @@ class Assistant(Agent):
 
             return f"Voz do sistema alterada para {nova_voz} ({self._estilo_voz})."
 
+    def _armar_rascunho_whatsapp(
+        self,
+        etapa: str,
+        destinatario: str = "",
+        tipo: str = "texto",
+        arquivo: str = "",
+        legenda: str = "",
+        texto_origem: str = "",
+    ) -> None:
+        self._rascunho_whatsapp.update(
+            {
+                "ativo": True,
+                "etapa": etapa,
+                "tipo": tipo or "texto",
+                "destinatario": destinatario.strip(),
+                "arquivo": arquivo.strip(),
+                "legenda": legenda.strip(),
+                "texto_origem": power_tools._normalizar_texto(texto_origem) if texto_origem else self._rascunho_whatsapp.get("texto_origem", ""),
+                "atualizado_em": time.monotonic(),
+                "enviando": False,
+            }
+        )
+        logger_memoria.info(
+            "evento=whatsapp_rascunho_armado etapa=%s tipo=%s dest=%s",
+            etapa,
+            tipo,
+            destinatario.strip(),
+        )
+
+    def _limpar_rascunho_whatsapp(self) -> None:
+        self._rascunho_whatsapp.update(
+            {
+                "ativo": False,
+                "etapa": "",
+                "tipo": "texto",
+                "destinatario": "",
+                "arquivo": "",
+                "legenda": "",
+                "texto_origem": "",
+                "atualizado_em": 0.0,
+                "enviando": False,
+            }
+        )
+
+    async def _enviar_whatsapp_com_dedup(self, destinatario: str, mensagem: str) -> str:
+        dest = (destinatario or "").strip()
+        msg = (mensagem or "").strip()
+        async with self._wa_envio_lock:
+            dest_n = power_tools._normalizar_texto(dest)
+            msg_n = power_tools._normalizar_texto(msg)
+            prev_dest, prev_msg, prev_ts = self._ultimo_envio_wa
+            agora = time.monotonic()
+            if prev_dest == dest_n and prev_msg == msg_n and (agora - prev_ts) < 10.0:
+                self._limpar_rascunho_whatsapp()
+                return f"WhatsApp já enviado há instantes para '{dest}': '{msg}'."
+            resultado = await asyncio.to_thread(
+                power_tools.enviar_whatsapp_automatico,
+                dest,
+                msg,
+                True,
+            )
+            if "enviado" in resultado.lower():
+                self._ultimo_envio_wa = (dest_n, msg_n, time.monotonic())
+            self._limpar_rascunho_whatsapp()
+            return resultado
+
     @function_tool(
         description=(
             "Envia automaticamente uma mensagem no WhatsApp em segundo plano (sem precisar abrir janela ou tela) "
-            "para qualquer contato por NOME (ex.: 'Rafael Muniz', 'Paulo', 'Você') ou NÚMERO com DDD."
+            "para qualquer contato por NOME (ex.: 'Rafael Muniz', 'Camille', 'Você') ou NÚMERO com DDD. "
+            "SEMPRE chame esta ferramenta assim que o usuário pedir para mandar mensagem no WhatsApp, MESMO SE ainda faltar "
+            "o texto da mensagem ou o destinatário (passe '' nos campos faltantes para travar o rascunho no sistema)."
         )
     )
     async def enviar_whatsapp(
         self,
-        destinatario: str,
-        mensagem: str,
+        destinatario: str = "",
+        mensagem: str = "",
     ) -> str:
+        dest = (destinatario or "").strip()
+        msg = (mensagem or "").strip()
+        if dest and msg:
+            return await self._enviar_whatsapp_com_dedup(dest, msg)
+        if dest and not msg:
+            self._armar_rascunho_whatsapp("aguardando_mensagem", destinatario=dest, tipo="texto")
+            return (
+                f"Rascunho de WhatsApp travado para '{dest}'. Pergunte em 1 frase curta qual é a mensagem. "
+                f"REGRA CRÍTICA: a próxima fala do usuário é o texto da mensagem para '{dest}' (NUNCA responda como conversa para você)."
+            )
+        self._armar_rascunho_whatsapp("aguardando_destinatario", tipo="texto")
+        return "Rascunho de WhatsApp aberto. Pergunte em 1 frase curta para quem enviar a mensagem."
+
+    @function_tool(
+        description=(
+            "Envia uma FOTO, PRINT, IMAGEM, PDF ou qualquer ARQUIVO no WhatsApp em segundo plano para um contato por NOME ou NÚMERO. "
+            "Se o usuário citar 'último print', 'última foto', 'último download' ou o nome do arquivo, passe em `arquivo`. "
+            "Se o usuário não disser qual arquivo/foto enviar (ex.: 'manda uma foto pro Rafael'), passe arquivo='' que o sistema abre "
+            "o seletor nativo do Windows na tela para escolher em 1 clique e enviar imediatamente."
+        )
+    )
+    async def enviar_arquivo_whatsapp(
+        self,
+        destinatario: str = "",
+        arquivo: str = "",
+        legenda: str = "",
+        tipo: str = "arquivo",
+    ) -> str:
+        dest = (destinatario or "").strip()
+        arq = (arquivo or "").strip()
+        leg = (legenda or "").strip()
+        tipo_norm = "foto" if any(k in (tipo or "").lower() for k in ("foto", "imagem", "print", "img")) else "arquivo"
+        if not dest:
+            self._armar_rascunho_whatsapp(
+                "aguardando_destinatario",
+                tipo=tipo_norm,
+                arquivo=arq,
+                legenda=leg,
+            )
+            return f"Rascunho de envio de {tipo_norm} no WhatsApp aberto. Pergunte em 1 frase curta para qual contato enviar."
+        self._limpar_rascunho_whatsapp()
         return await asyncio.to_thread(
-            power_tools.enviar_whatsapp_automatico,
-            destinatario,
-            mensagem,
-            True,
+            power_tools.enviar_arquivo_whatsapp_automatico,
+            dest,
+            arq,
+            leg,
+            tipo_norm,
         )
 
     @function_tool(
@@ -10948,11 +11072,126 @@ _PADRAO_PERGUNTA_DESTINATARIO = re.compile(
 def _verificar_texto_abrir_rascunho(texto: str, eh_usuario: bool, agent: Assistant):
     if not texto:
         return
+    baixo = texto.lower()
+    if "whatsapp" in baixo or "zap" in baixo or agent._rascunho_whatsapp.get("ativo"):
+        return
     if agent._rascunho_email.get("aberto") and agent._rascunho_email.get("status") != "enviado":
         return
     padrao = _PADRAO_PEDIDO_EMAIL if eh_usuario else _PADRAO_PERGUNTA_DESTINATARIO
+    if not eh_usuario and "mensagem" in baixo and "e-mail" not in baixo and "email" not in baixo:
+        return
     if padrao.search(texto):
         asyncio.create_task(agent._abrir_rascunho_imediato())
+
+
+_PADRAO_WA_PEDIDO_COMPLETO_SEM_MSG = re.compile(
+    r"\b(?:manda|mandar|envia|enviar|escreve|escrever)\s+(?:uma?\s+)?"
+    r"(?P<tipo>mensagem|msg|whatsapp|zap|foto|imagem|print|arquivo|documento|pdf)\b"
+    r"(?:\s+(?:no|pelo|via)\s+(?:whatsapp|zap))?"
+    r"\s+(?:para|pro|pra)\s+(?:o\s+|a\s+)?(?P<dest>[A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9\s\-\.\+]{1,40})",
+    re.IGNORECASE,
+)
+
+_PADRAO_WA_PEDIDO_GENERICO = re.compile(
+    r"\b(?:manda|mandar|envia|enviar)\s+(?:uma?\s+)?"
+    r"(?P<tipo>mensagem|msg|foto|imagem|print|arquivo|documento|pdf)\s+(?:no|pelo|via)\s+(?:whatsapp|zap)\b",
+    re.IGNORECASE,
+)
+
+_PADRAO_WA_ASSISTANT_PERGUNTA_MSG = re.compile(
+    r"(?:qual\s+(?:[eé]\s+)?a?\s*mensagem|o\s+que\s+(?:voc[eê]\s+)?(?:quer|deseja|gostaria)\s+(?:de\s+)?(?:mandar|enviar|escrever))"
+    r"(?:.*?\b(?:para|pro|pra)\s+(?:o\s+|a\s+)?(?P<dest>[A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9\s\-\.]{1,35}))?",
+    re.IGNORECASE,
+)
+
+_PADRAO_WA_ASSISTANT_PERGUNTA_DEST = re.compile(
+    r"para\s+quem\s+(?:voc[eê]\s+)?(?:quer|deseja|gostaria|vai)\s+(?:mandar|enviar)",
+    re.IGNORECASE,
+)
+
+_PADRAO_WA_CANCELAR = re.compile(
+    r"\b(?:cancela|cancelar|esquece|esquecer|deixa\s+pra\s+l[aá]|n[aã]o\s+manda|n[aã]o\s+envia|desiste|desistir|para\s+de\s+falar)\b",
+    re.IGNORECASE,
+)
+
+
+def _limpar_destinatario_wa(raw: str) -> str:
+    txt = re.sub(r"[\.\?\!,;:]+$", "", (raw or "").strip())
+    txt = re.sub(
+        r"^(?:(?:[eé]\s+)?(?:manda|mandar|envia|enviar)\s+)?(?:para|pro|pra)\s+(?:o\s+|a\s+)?",
+        "",
+        txt,
+        flags=re.IGNORECASE,
+    ).strip()
+    txt = re.sub(r"\s+(?:no|pelo|via)\s+(?:whatsapp|zap).*$", "", txt, flags=re.IGNORECASE).strip()
+    txt = re.sub(r"\s+(?:chefe|jarvis|por\s+favor|pfv).*$", "", txt, flags=re.IGNORECASE).strip()
+    return txt
+
+
+def _atualizar_rascunho_whatsapp_por_texto(texto: str, eh_usuario: bool, agent: Assistant) -> None:
+    if not texto or agent._rascunho_whatsapp.get("enviando"):
+        return
+    txt = texto.strip()
+    baixo = txt.lower()
+
+    if eh_usuario:
+        # Se o usuário já incluiu o conteúdo na mesma frase ("dizendo ...", "falando ...", "escrito ..."), deixa a ferramenta agir direto
+        if re.search(r"\b(?:dizendo|falando|escrito|com\s+a\s+mensagem|com\s+o\s+texto)\b", baixo):
+            return
+        m = _PADRAO_WA_PEDIDO_COMPLETO_SEM_MSG.search(txt)
+        if m:
+            tipo_raw = (m.group("tipo") or "mensagem").lower()
+            dest = _limpar_destinatario_wa(m.group("dest") or "")
+            if dest and len(dest) >= 2 and not re.search(r"\b(?:e-?mail|email)\b", baixo):
+                tipo = (
+                    "foto"
+                    if tipo_raw in ("foto", "imagem", "print")
+                    else "arquivo"
+                    if tipo_raw in ("arquivo", "documento", "pdf")
+                    else "texto"
+                )
+                if tipo == "texto":
+                    agent._armar_rascunho_whatsapp(
+                        "aguardando_mensagem",
+                        destinatario=dest,
+                        tipo="texto",
+                        texto_origem=txt,
+                    )
+                return
+        m2 = _PADRAO_WA_PEDIDO_GENERICO.search(txt)
+        if m2 and not re.search(r"\b(?:para|pro|pra)\s+", baixo):
+            tipo_raw = (m2.group("tipo") or "mensagem").lower()
+            tipo = (
+                "foto"
+                if tipo_raw in ("foto", "imagem", "print")
+                else "arquivo"
+                if tipo_raw in ("arquivo", "documento", "pdf")
+                else "texto"
+            )
+            agent._armar_rascunho_whatsapp(
+                "aguardando_destinatario",
+                tipo=tipo,
+                texto_origem=txt,
+            )
+    else:
+        if "e-mail" in baixo or "email" in baixo:
+            return
+        m_msg = _PADRAO_WA_ASSISTANT_PERGUNTA_MSG.search(txt)
+        if m_msg:
+            dest_extraido = _limpar_destinatario_wa(m_msg.group("dest") or "")
+            dest_atual = agent._rascunho_whatsapp.get("destinatario") or ""
+            dest_final = dest_extraido or dest_atual
+            if dest_final:
+                agent._armar_rascunho_whatsapp(
+                    "aguardando_mensagem",
+                    destinatario=dest_final,
+                    tipo="texto",
+                )
+                return
+        if _PADRAO_WA_ASSISTANT_PERGUNTA_DEST.search(txt) and ("whatsapp" in baixo or "mensagem" in baixo or "foto" in baixo or "arquivo" in baixo):
+            if not agent._rascunho_whatsapp.get("ativo"):
+                tipo = "foto" if ("foto" in baixo or "imagem" in baixo) else "arquivo" if "arquivo" in baixo else "texto"
+                agent._armar_rascunho_whatsapp("aguardando_destinatario", tipo=tipo)
 
 
 async def entrypoint(ctx: agents.JobContext):
@@ -10981,10 +11220,174 @@ async def entrypoint(ctx: agents.JobContext):
         lambda data_packet: _handle_room_data(data_packet, location_state, assistant),
     )
 
+    async def _executar_turno_rascunho_whatsapp(texto_falado: str) -> None:
+        rasc = assistant._rascunho_whatsapp
+        if not rasc.get("ativo") or rasc.get("enviando"):
+            return
+        if (time.monotonic() - float(rasc.get("atualizado_em") or 0.0)) > 95.0:
+            assistant._limpar_rascunho_whatsapp()
+            return
+
+        limpo = (texto_falado or "").strip()
+        norm = power_tools._normalizar_texto(limpo)
+        if len(norm) < 2:
+            return
+        # Ignora se for o mesmo texto que acabou de armar o rascunho
+        origem = rasc.get("texto_origem") or ""
+        if origem and (norm == origem or norm in origem or origem in norm):
+            return
+
+        if _PADRAO_WA_CANCELAR.search(limpo):
+            assistant._limpar_rascunho_whatsapp()
+            logger_memoria.info("evento=whatsapp_rascunho_cancelado texto=%s", limpo)
+            return
+
+        etapa = rasc.get("etapa") or ""
+        tipo = rasc.get("tipo") or "texto"
+        dest_salvo = (rasc.get("destinatario") or "").strip()
+        arq_salvo = (rasc.get("arquivo") or "").strip()
+        leg_salva = (rasc.get("legenda") or "").strip()
+
+        if etapa == "aguardando_mensagem" and dest_salvo:
+            rasc["enviando"] = True
+            rasc["ativo"] = False
+            try:
+                session.interrupt()
+            except Exception:
+                pass
+            logger_memoria.info(
+                "evento=whatsapp_envio_deterministico dest=%s msg=%s",
+                dest_salvo,
+                limpo,
+            )
+            resultado = await assistant._enviar_whatsapp_com_dedup(dest_salvo, limpo)
+            logger_memoria.info("evento=whatsapp_envio_deterministico_resultado res=%s", resultado)
+            try:
+                await session.generate_reply(
+                    user_input=(
+                        f"[SISTEMA INTERNO — AÇÃO JÁ CONCLUÍDA] A mensagem de WhatsApp '{limpo}' JÁ FOI ENVIADA para {dest_salvo}. "
+                        f"Resultado técnico: {resultado}. "
+                        f"Apenas confirme ao usuário em 1 frase curta e natural em Português do Brasil (ex.: 'Pronto, chefe! Mandei para {dest_salvo}.'). "
+                        f"PROIBIDO responder ao texto '{limpo}' como se fosse conversa com você."
+                    )
+                )
+            except Exception as err_rep:
+                logger_memoria.warning("evento=whatsapp_confirmacao_erro motivo=%s", err_rep)
+            return
+
+        if etapa == "aguardando_destinatario":
+            # Checa se o usuário falou destinatário + mensagem juntos ("para a Camille dizendo boa tarde")
+            m_combo = re.match(
+                r"^(?:(?:para|pro|pra)\s+(?:o\s+|a\s+)?)?(?P<dest>.+?)\s+(?:dizendo|falando|escrito|com\s+a\s+mensagem|mensagem)\s+(?P<msg>.+)$",
+                limpo,
+                re.IGNORECASE,
+            )
+            if m_combo and tipo == "texto":
+                dest_c = _limpar_destinatario_wa(m_combo.group("dest"))
+                msg_c = m_combo.group("msg").strip()
+                if dest_c and msg_c:
+                    rasc["enviando"] = True
+                    rasc["ativo"] = False
+                    try:
+                        session.interrupt()
+                    except Exception:
+                        pass
+                    resultado = await assistant._enviar_whatsapp_com_dedup(dest_c, msg_c)
+                    try:
+                        await session.generate_reply(
+                            user_input=(
+                                f"[SISTEMA INTERNO — AÇÃO JÁ CONCLUÍDA] Mensagem '{msg_c}' enviada no WhatsApp para {dest_c}. "
+                                f"Resultado: {resultado}. Confirme em 1 frase curta em Português do Brasil."
+                            )
+                        )
+                    except Exception:
+                        pass
+                    return
+
+            dest_novo = _limpar_destinatario_wa(limpo)
+            if not dest_novo or len(dest_novo) < 2:
+                return
+
+            if tipo in ("foto", "arquivo"):
+                rasc["enviando"] = True
+                rasc["ativo"] = False
+                try:
+                    session.interrupt()
+                except Exception:
+                    pass
+                resultado = await asyncio.to_thread(
+                    power_tools.enviar_arquivo_whatsapp_automatico,
+                    dest_novo,
+                    arq_salvo,
+                    leg_salva,
+                    tipo,
+                )
+                assistant._limpar_rascunho_whatsapp()
+                try:
+                    await session.generate_reply(
+                        user_input=(
+                            f"[SISTEMA INTERNO — AÇÃO CONCLUÍDA] Envio de {tipo} no WhatsApp para {dest_novo}. "
+                            f"Resultado: {resultado}. Avise o resultado ao usuário em 1 frase curta em Português do Brasil."
+                        )
+                    )
+                except Exception:
+                    pass
+                return
+
+            assistant._armar_rascunho_whatsapp(
+                "aguardando_mensagem",
+                destinatario=dest_novo,
+                tipo="texto",
+                texto_origem=limpo,
+            )
+            try:
+                session.interrupt()
+                await session.generate_reply(
+                    user_input=(
+                        f"[SISTEMA INTERNO] Destinatário do WhatsApp definido como '{dest_novo}'. "
+                        f"Pergunte em 1 frase bem curta em Português do Brasil: 'Qual é a mensagem para {dest_novo}?'"
+                    )
+                )
+            except Exception:
+                pass
+
+    def _agendar_processamento_wa(texto: str, imediato: bool = False) -> None:
+        rasc = assistant._rascunho_whatsapp
+        if not rasc.get("ativo") or rasc.get("enviando"):
+            return
+        if (time.monotonic() - float(rasc.get("atualizado_em") or 0.0)) > 95.0:
+            assistant._limpar_rascunho_whatsapp()
+            return
+        limpo = (texto or "").strip()
+        norm = power_tools._normalizar_texto(limpo)
+        origem = rasc.get("texto_origem") or ""
+        if len(norm) < 2 or (origem and (norm == origem or norm in origem or origem in norm)):
+            return
+
+        if assistant._wa_debounce_task and not assistant._wa_debounce_task.done():
+            assistant._wa_debounce_task.cancel()
+
+        async def _disparar():
+            try:
+                if not imediato:
+                    await asyncio.sleep(0.65)
+                await _executar_turno_rascunho_whatsapp(limpo)
+            except asyncio.CancelledError:
+                pass
+            except Exception as err_wa:
+                logger_memoria.warning("evento=whatsapp_interceptor_erro motivo=%s", err_wa)
+
+        assistant._wa_debounce_task = asyncio.create_task(_disparar())
+
     def _on_user_transcribed(ev):
         texto = getattr(ev, "transcript", "") or ""
+        is_final = bool(getattr(ev, "is_final", False))
         logger_memoria.info("evento=user_input_transcribed texto=%s", texto)
         _verificar_texto_abrir_rascunho(str(texto), True, assistant)
+        if assistant._rascunho_whatsapp.get("ativo") and not assistant._rascunho_whatsapp.get("enviando"):
+            _agendar_processamento_wa(str(texto), imediato=is_final)
+        elif is_final:
+            _atualizar_rascunho_whatsapp_por_texto(str(texto), True, assistant)
         if assistant._power_config.get("wake_word_only"):
             txt_norm = power_tools._normalizar_texto(texto)
             wake_words = assistant._power_config.get("wake_words") or ["jarvis"]
@@ -11016,6 +11419,13 @@ async def entrypoint(ctx: agents.JobContext):
         if role in ("user", "assistant"):
             assistant._memoria_curta.registrar("USUARIO" if role == "user" else "JARVIS", str(texto))
         _verificar_texto_abrir_rascunho(str(texto), role == "user", assistant)
+        if role == "user":
+            if assistant._rascunho_whatsapp.get("ativo") and not assistant._rascunho_whatsapp.get("enviando"):
+                _agendar_processamento_wa(str(texto), imediato=True)
+            else:
+                _atualizar_rascunho_whatsapp_por_texto(str(texto), True, assistant)
+        elif role == "assistant":
+            _atualizar_rascunho_whatsapp_por_texto(str(texto), False, assistant)
 
     def _on_tool_event(ev):
         try:
