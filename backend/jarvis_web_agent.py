@@ -399,6 +399,9 @@ def _sincronizar_tema_chrome_pessoal() -> None:
         prof = d_dst.setdefault("profile", {})
         prof["password_manager_enabled"] = True
         prof["name"] = "JARVIS"
+        # Evita o balão "Restaurar páginas? O Chrome não foi encerrado corretamente."
+        prof["exit_type"] = "Normal"
+        prof["exited_cleanly"] = True
 
         dst.write_text(json.dumps(d_dst, ensure_ascii=False), encoding="utf-8")
 
@@ -484,9 +487,15 @@ def _obter_contexto_sync() -> tuple[Any, str]:
                 "--force-dark-mode",
                 "--no-first-run",
                 "--no-default-browser-check",
-                "--disable-blink-features=AutomationControlled",
+                "--hide-crash-restore-bubble",
             ],
         )
+        try:
+            _PW_CONTEXT.add_init_script(
+                "Object.defineProperty(navigator, 'webdriver', { get: () => undefined });"
+            )
+        except Exception:
+            pass
         _PW_MODE = f"jarvis_chrome_persistente:{_JARVIS_CHROME_PROFILE_DIR}"
         return _PW_CONTEXT, _PW_MODE
 
