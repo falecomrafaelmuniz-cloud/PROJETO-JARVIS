@@ -389,9 +389,88 @@ class JarvisChrome:
         )
 
     @staticmethod
-    def _focus_chrome_window():
+    def _pids_chrome_jarvis() -> set[int]:
+        """Retorna os PIDs pertencentes ao Chrome dedicado do JARVIS (laranja)."""
+        pids: set[int] = set()
+        try:
+            import psutil
+
+            for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+                try:
+                    if (proc.info.get("name") or "").lower() != "chrome.exe":
+                        continue
+                    cmd = " ".join(proc.info.get("cmdline") or []).lower()
+                    if "jarvis_chrome_profile" in cmd:
+                        pids.add(int(proc.info["pid"]))
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        return pids
+
+    @classmethod
+    def _chrome_pessoal_esta_rodando(cls) -> bool:
+        """Verifica se o Chrome pessoal (azul) está em execução, ignorando o Chrome dedicado do JARVIS."""
+        try:
+            import psutil
+
+            for proc in psutil.process_iter(["name", "cmdline"]):
+                try:
+                    if (proc.info.get("name") or "").lower() != "chrome.exe":
+                        continue
+                    cmd = " ".join(proc.info.get("cmdline") or []).lower()
+                    if "jarvis_chrome_profile" not in cmd:
+                        return True
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        return False
+
+    @staticmethod
+    def _preparar_inicio_limpo_chrome_pessoal() -> None:
+        """Garante abertura limpa (1 aba, sem restaurar abas antigas e sem balão de crash) quando o Chrome pessoal está fechado."""
+        try:
+            local_app = os.environ.get("LOCALAPPDATA") or ""
+            if not local_app:
+                return
+            dst_dir = Path(local_app) / "Google" / "Chrome" / "User Data" / "Default"
+            if not dst_dir.exists():
+                return
+            pref_path = dst_dir / "Preferences"
+            if pref_path.exists():
+                try:
+                    d_pref = json.loads(pref_path.read_text(encoding="utf-8", errors="ignore"))
+                    prof = d_pref.setdefault("profile", {})
+                    if isinstance(prof, dict):
+                        prof["exit_type"] = "Normal"
+                        prof["exited_cleanly"] = True
+                    pref_path.write_text(json.dumps(d_pref, ensure_ascii=False), encoding="utf-8")
+                except Exception:
+                    pass
+            # Remove apenas arquivos de abas da sessão anterior (mantém logins, cookies, senhas e favoritos 100% intactos)
+            sessions_dir = dst_dir / "Sessions"
+            if sessions_dir.exists() and sessions_dir.is_dir():
+                for sf in sessions_dir.iterdir():
+                    try:
+                        if sf.is_file():
+                            sf.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+            for legacy_sess in ("Current Session", "Last Session", "Current Tabs", "Last Tabs"):
+                try:
+                    (dst_dir / legacy_sess).unlink(missing_ok=True)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    @classmethod
+    def _focus_chrome_window(cls):
         try:
             import ctypes
+            from ctypes import wintypes
+
             user32 = ctypes.windll.user32
             try:
                 hdesk = user32.OpenDesktopW("Default", 0, False, 0x01FF)
@@ -399,6 +478,7 @@ class JarvisChrome:
                     user32.SetThreadDesktop(hdesk)
             except Exception:
                 pass
+            jarvis_pids = cls._pids_chrome_jarvis()
             WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
             preferred_hwnds = []
             fallback_hwnds = []
@@ -408,6 +488,10 @@ class JarvisChrome:
                     return True
                 length = user32.GetWindowTextLengthW(hwnd)
                 if length <= 0:
+                    return True
+                pid = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if int(pid.value) in jarvis_pids:
                     return True
                 buf = ctypes.create_unicode_buffer(length + 1)
                 user32.GetWindowTextW(hwnd, buf, length + 1)
@@ -519,9 +603,13 @@ class JarvisChrome:
                 browser_exe = next((p for p in candidatos_edge if p and os.path.isfile(p)), None)
 
             launched = False
-            flag_tab = " --new-tab" if nova_aba else ""
+            pessoal_rodando = cls._chrome_pessoal_esta_rodando()
             if browser_exe:
-                flag_restore = " --hide-crash-restore-bubble" if browser_exe.lower().endswith("chrome.exe") else ""
+                eh_chrome = browser_exe.lower().endswith("chrome.exe")
+                if eh_chrome and not pessoal_rodando:
+                    cls._preparar_inicio_limpo_chrome_pessoal()
+                flag_restore = " --hide-crash-restore-bubble" if eh_chrome else ""
+                flag_tab = " --new-tab" if (nova_aba and pessoal_rodando) else ""
                 launched = cls._spawn_on_interactive_desktop(
                     f'"{browser_exe}"{flag_restore}{flag_tab} "{url}"',
                     show_window=1,
