@@ -1133,6 +1133,21 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
+  if (req.method === 'GET' && url.pathname === '/resolve') {
+    const to = (url.searchParams.get('to') || '').trim();
+    if (!to) return sendJson(res, 400, { ok: false, error: 'MISSING_TO' });
+    const target = await resolveTargetJid(to);
+    if (!target) return sendJson(res, 200, { ok: true, found: false });
+    const canonical = resolveCanonicalJid(target.jid);
+    return sendJson(res, 200, {
+      ok: true,
+      found: true,
+      jid: canonical,
+      name: displayNameForJid(canonical) || target.name,
+      phone: phoneForJid(canonical),
+    });
+  }
+
   if (req.method === 'POST' && url.pathname === '/sync-contacts') {
     if (!state.connected || !state.sock) {
       return sendJson(res, 503, { ok: false, error: 'NOT_CONNECTED' });

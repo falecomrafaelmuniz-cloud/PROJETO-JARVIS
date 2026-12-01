@@ -771,17 +771,20 @@ class Assistant(Agent):
         if dest and msg:
             if confirmado and ja_aguardando_confirmacao:
                 return await self._enviar_whatsapp_com_dedup(dest, msg)
+            info_dest = await asyncio.to_thread(power_tools.resolver_contato_whatsapp, dest)
+            dest_real = info_dest.get("nome") or dest
+            rotulo = info_dest.get("rotulo") or dest_real
             self._armar_rascunho_whatsapp(
                 "aguardando_confirmacao",
-                destinatario=dest,
+                destinatario=dest_real,
                 mensagem=msg,
                 tipo="texto",
             )
             return (
                 f"RASCUNHO PRONTO — AINDA NÃO ENVIADO! "
-                f"Pergunte ao usuário em 1 frase curta e objetiva: "
-                f"'Para {dest}: \"{msg}\". Confirma o envio?' "
-                f"Aguarde o usuário confirmar antes de enviar."
+                f"Pergunte ao usuário em 1 frase curta e objetiva citando o contato exato: "
+                f"'Para {rotulo}: \"{msg}\". Confirma o envio?' "
+                f"Aguarde o usuário dizer 'sim/confirma' antes de enviar."
             )
         if dest and not msg:
             self._armar_rascunho_whatsapp("aguardando_mensagem", destinatario=dest, tipo="texto")
@@ -11259,13 +11262,43 @@ _PADRAO_WA_NEGAR = re.compile(
     re.IGNORECASE,
 )
 
-_PADRAO_WA_CONFIRMAR = re.compile(
-    r"\b(?:sim|confirma|confirmo|confirmado|pode\s+mandar|pode\s+enviar|pode\s+ir|manda\s+ver|manda|envia|positivo|ok|beleza|certo|isso\s+mesmo|fechado|perfeito|bora|vai\s+l[aá])\b",
+_PADRAO_WA_CONFIRMAR_ESTRITO = re.compile(
+    r"^(?:sim|confirma|confirmo|confirmado|pode\s+mandar|pode\s+enviar|pode\s+ir|"
+    r"sim\s+pode\s+mandar|sim\s+pode\s+enviar|sim\s+confirmo|sim\s+confirma|sim\s+manda|sim\s+envia|"
+    r"manda|envia|manda\s+ver|positivo|ok|beleza|certo|isso|isso\s+mesmo|fechado|perfeito|bora|vai\s+la)$",
+    re.IGNORECASE,
+)
+
+_PALAVRAS_BLOQUEIO_CONFIRMACAO = {
+    "mensagem", "msg", "para", "pro", "pra", "whatsapp", "zap",
+    "foto", "imagem", "arquivo", "documento", "pdf",
+    "era", "muda", "mudar", "altera", "alterar", "troca", "trocar",
+    "corrige", "corrigir", "nao", "cancela", "cancelar", "esquece",
+}
+
+
+def _eh_confirmacao_whatsapp_estrita(texto: str) -> bool:
+    norm = power_tools._normalizar_texto(texto)
+    norm = re.sub(r"[^\w\s]", " ", norm)
+    norm = re.sub(r"\b(?:jarvis|chefe|parceiro|por\s+favor|pfv)\b", " ", norm)
+    norm = re.sub(r"\s+", " ", norm).strip()
+    if not norm:
+        return False
+    palavras = norm.split()
+    if len(palavras) > 4:
+        return False
+    if any(p in _PALAVRAS_BLOQUEIO_CONFIRMACAO for p in palavras):
+        return False
+    return bool(_PADRAO_WA_CONFIRMAR_ESTRITO.match(norm))
+
+
+_PADRAO_WA_TROCAR_DEST = re.compile(
+    r"^(?:n[aã]o[,\s]+)?(?:era|muda|mudar|troca|trocar|altera|alterar|[eé])\s+(?:o\s+contato\s+|o\s+destinat[aá]rio\s+)?(?:para|pro|pra)\s+(?:o\s+|a\s+)?(?P<novo_dest>.+)$",
     re.IGNORECASE,
 )
 
 _PADRAO_WA_EDITAR = re.compile(
-    r"^(?:n[aã]o[,\s]+)?(?:muda|mudar|altera|alterar|troca|trocar|corrige|corrigir|substitui|escreve|coloca)\s+(?:o\s+texto\s+|a\s+mensagem\s+)?(?:para|pra|por)?\s*(?P<novo>.+)$",
+    r"^(?:n[aã]o[,\s]+)?(?:muda|mudar|altera|alterar|troca|trocar|corrige|corrigir|substitui|escreve|coloca)\s+(?:o\s+texto\s+|a\s+mensagem\s+)(?:para|pra|por)?\s*(?P<novo>.+)$",
     re.IGNORECASE,
 )
 
@@ -11379,7 +11412,8 @@ async def entrypoint(ctx: agents.JobContext):
         rasc = assistant._rascunho_whatsapp
         if not rasc.get("ativo") or rasc.get("enviando"):
             return
-        if (time.monotonic() - float(rasc.get("atualizado_em") or 0.0)) > 95.0:
+        max_idade = 35.0 if rasc.get("etapa") == "aguardando_confirmacao" else 60.0
+        if (time.monotonic() - float(rasc.get("atualizado_em") or 0.0)) > max_idade:
             assistant._limpar_rascunho_whatsapp()
             return
 
@@ -11400,12 +11434,20 @@ async def entrypoint(ctx: agents.JobContext):
         leg_salva = (rasc.get("legenda") or "").strip()
 
         if etapa == "aguardando_confirmacao" and dest_salvo and msg_salva:
+            # Se o usuário der um NOVO pedido de envio ("Manda uma mensagem para..."), descarta o rascunho antigo!
+            if _PADRAO_WA_PEDIDO_COMPLETO_SEM_MSG.search(limpo) or _PADRAO_WA_PEDIDO_GENERICO.search(limpo):
+                assistant._limpar_rascunho_whatsapp()
+                _atualizar_rascunho_whatsapp_por_texto(limpo, True, assistant)
+                return
+
             m_edit = _PADRAO_WA_EDITAR.match(limpo)
             if m_edit and m_edit.group("novo").strip():
                 novo_texto = m_edit.group("novo").strip()
+                info_dest = await asyncio.to_thread(power_tools.resolver_contato_whatsapp, dest_salvo)
+                rotulo = info_dest.get("rotulo") or dest_salvo
                 assistant._armar_rascunho_whatsapp(
                     "aguardando_confirmacao",
-                    destinatario=dest_salvo,
+                    destinatario=info_dest.get("nome") or dest_salvo,
                     mensagem=novo_texto,
                     tipo="texto",
                     texto_origem=limpo,
@@ -11415,12 +11457,38 @@ async def entrypoint(ctx: agents.JobContext):
                     await session.generate_reply(
                         user_input=(
                             f"[SISTEMA INTERNO — RASCUNHO ALTERADO, AINDA NÃO ENVIADO] "
-                            f"Pergunte em 1 frase curta: 'Alterei. Para {dest_salvo}: \"{novo_texto}\". Confirma o envio?'"
+                            f"Pergunte em 1 frase curta: 'Alterei. Para {rotulo}: \"{novo_texto}\". Confirma o envio?'"
                         )
                     )
                 except Exception:
                     pass
                 return
+
+            m_dest = _PADRAO_WA_TROCAR_DEST.match(limpo)
+            if m_dest and m_dest.group("novo_dest").strip():
+                novo_dest_raw = _limpar_destinatario_wa(m_dest.group("novo_dest"))
+                if novo_dest_raw:
+                    info_dest = await asyncio.to_thread(power_tools.resolver_contato_whatsapp, novo_dest_raw)
+                    novo_dest_real = info_dest.get("nome") or novo_dest_raw
+                    rotulo = info_dest.get("rotulo") or novo_dest_real
+                    assistant._armar_rascunho_whatsapp(
+                        "aguardando_confirmacao",
+                        destinatario=novo_dest_real,
+                        mensagem=msg_salva,
+                        tipo="texto",
+                        texto_origem=limpo,
+                    )
+                    try:
+                        session.interrupt()
+                        await session.generate_reply(
+                            user_input=(
+                                f"[SISTEMA INTERNO — DESTINATÁRIO ALTERADO, AINDA NÃO ENVIADO] "
+                                f"Pergunte em 1 frase curta: 'Troquei! Para {rotulo}: \"{msg_salva}\". Confirma o envio?'"
+                            )
+                        )
+                    except Exception:
+                        pass
+                    return
 
             if _PADRAO_WA_NEGAR.search(limpo):
                 assistant._limpar_rascunho_whatsapp()
@@ -11434,7 +11502,7 @@ async def entrypoint(ctx: agents.JobContext):
                     pass
                 return
 
-            if _PADRAO_WA_CONFIRMAR.search(limpo):
+            if _eh_confirmacao_whatsapp_estrita(limpo):
                 rasc["enviando"] = True
                 rasc["ativo"] = False
                 try:
@@ -11459,7 +11527,7 @@ async def entrypoint(ctx: agents.JobContext):
                     logger_memoria.warning("evento=whatsapp_confirmacao_erro motivo=%s", err_rep)
                 return
 
-            # Fala não é confirmação nem cancelamento — mantém aguardando para nunca disparar por acidente
+            # Fala não é confirmação estrita nem cancelamento — mantém aguardando para nunca disparar por acidente
             return
 
         if _PADRAO_WA_CANCELAR.search(limpo):
@@ -11468,9 +11536,12 @@ async def entrypoint(ctx: agents.JobContext):
             return
 
         if etapa == "aguardando_mensagem" and dest_salvo:
+            info_dest = await asyncio.to_thread(power_tools.resolver_contato_whatsapp, dest_salvo)
+            dest_real = info_dest.get("nome") or dest_salvo
+            rotulo = info_dest.get("rotulo") or dest_real
             assistant._armar_rascunho_whatsapp(
                 "aguardando_confirmacao",
-                destinatario=dest_salvo,
+                destinatario=dest_real,
                 mensagem=limpo,
                 tipo="texto",
                 texto_origem=limpo,
@@ -11481,7 +11552,7 @@ async def entrypoint(ctx: agents.JobContext):
                     user_input=(
                         f"[SISTEMA INTERNO — RASCUNHO PRONTO, AINDA NÃO ENVIADO] "
                         f"Leia e peça confirmação em 1 frase curta em Português do Brasil: "
-                        f"'Para {dest_salvo}: \"{limpo}\". Confirma o envio?' "
+                        f"'Para {rotulo}: \"{limpo}\". Confirma o envio?' "
                         f"PROIBIDO enviar agora e PROIBIDO responder ao texto '{limpo}' como se fosse conversa com você."
                     )
                 )
@@ -11500,9 +11571,12 @@ async def entrypoint(ctx: agents.JobContext):
                 dest_c = _limpar_destinatario_wa(m_combo.group("dest"))
                 msg_c = m_combo.group("msg").strip()
                 if dest_c and msg_c:
+                    info_dest = await asyncio.to_thread(power_tools.resolver_contato_whatsapp, dest_c)
+                    dest_real = info_dest.get("nome") or dest_c
+                    rotulo = info_dest.get("rotulo") or dest_real
                     assistant._armar_rascunho_whatsapp(
                         "aguardando_confirmacao",
-                        destinatario=dest_c,
+                        destinatario=dest_real,
                         mensagem=msg_c,
                         tipo="texto",
                         texto_origem=limpo,
@@ -11513,7 +11587,7 @@ async def entrypoint(ctx: agents.JobContext):
                             user_input=(
                                 f"[SISTEMA INTERNO — RASCUNHO PRONTO, AINDA NÃO ENVIADO] "
                                 f"Peça confirmação em 1 frase curta em Português do Brasil: "
-                                f"'Para {dest_c}: \"{msg_c}\". Confirma o envio?'"
+                                f"'Para {rotulo}: \"{msg_c}\". Confirma o envio?'"
                             )
                         )
                     except Exception:
@@ -11899,19 +11973,17 @@ async def entrypoint(ctx: agents.JobContext):
         if cmd == "enviar_arquivo_telegram":
             return await power_tools.enviar_arquivo_telegram(parametro)
         if cmd == "enviar_whatsapp":
-            return await asyncio.to_thread(
-                power_tools.enviar_whatsapp_automatico,
-                parametro,
-                conteudo,
-                True,
+            return await self.enviar_whatsapp(
+                destinatario=parametro,
+                mensagem=conteudo,
+                confirmado=False,
             )
         if cmd == "abrir_whatsapp":
             if parametro and conteudo:
-                return await asyncio.to_thread(
-                    power_tools.enviar_whatsapp_automatico,
-                    parametro,
-                    conteudo,
-                    True,
+                return await self.enviar_whatsapp(
+                    destinatario=parametro,
+                    mensagem=conteudo,
+                    confirmado=False,
                 )
             if not parametro.strip() and not conteudo.strip():
                 return await self.controlar_painel_hud("whatsapp", "abrir")

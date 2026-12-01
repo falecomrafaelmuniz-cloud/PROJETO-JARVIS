@@ -904,6 +904,28 @@ def listar_conversas_whatsapp(limite: int = 15) -> str:
         return f"Erro ao listar conversas do WhatsApp: {erro}"
 
 
+def resolver_contato_whatsapp(destinatario: str) -> dict[str, str]:
+    """Consulta no bridge qual contato real e telefone seriam usados para o destinatário informado."""
+    dest = (destinatario or "").strip()
+    if not dest:
+        return {"encontrado": "0", "nome": "", "telefone": "", "rotulo": ""}
+    try:
+        ok, st = _ensure_whatsapp_bridge()
+        if not ok or not st.get("connected"):
+            return {"encontrado": "0", "nome": dest, "telefone": "", "rotulo": dest}
+        resp = httpx.get(f"{_WA_BRIDGE_URL}/resolve", params={"to": dest}, timeout=4.0)
+        data = resp.json()
+        if resp.status_code == 200 and data.get("found"):
+            nome = str(data.get("name") or dest).strip()
+            tel = str(data.get("phone") or "").strip()
+            dig = re.sub(r"\D+", "", tel)
+            rotulo = f"{nome} (final {dig[-4:]})" if len(dig) >= 4 else nome
+            return {"encontrado": "1", "nome": nome, "telefone": tel, "rotulo": rotulo}
+    except Exception:
+        pass
+    return {"encontrado": "0", "nome": dest, "telefone": "", "rotulo": dest}
+
+
 def buscar_contato_whatsapp(consulta: str = "", limite: int = 15) -> str:
     """Pesquisa contatos na agenda completa do WhatsApp (com busca fonética) retornando nome e telefone."""
     ok, st = _ensure_whatsapp_bridge()
