@@ -33,11 +33,12 @@ _MODELOS_ROTEADOR = (
     "gemini-flash-latest",
 )
 
-# 6 ferramentas ultra-frequentes mantidas DIRETAS no modelo de voz (latência zero)
+# 7 ferramentas ultra-frequentes mantidas DIRETAS no modelo de voz (latência zero)
 FERRAMENTAS_DIRETAS_VOZ: tuple[str, ...] = (
     "navegar_e_consultar_site",
     "pesquisar_na_web",
     "abrir_site",
+    "abrir_navegador_jarvis",
     "controlar_painel_hud",
     "obter_horario_brasilia",
     "executar_rotina_jarvis",
@@ -59,7 +60,6 @@ DOMINIOS_HUB: dict[str, dict[str, Any]] = {
             "listar_sites_cofre",
             "remover_credencial_site_cofre",
             "agendar_monitoramento_site",
-            "abrir_navegador_jarvis",
             "fechar_aba_ou_site",
             "fechar_navegador_jarvis",
             "pesquisar_noticias_tempo_real",

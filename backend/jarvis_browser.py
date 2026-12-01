@@ -87,10 +87,12 @@ class JarvisChrome:
 
         with self._open_lock:
             now = time.monotonic()
+            norm_key = url.strip().rstrip("/").lower().replace("://www.", "://")
             with self._pending_lock:
-                if url == self._last_opened_url and (now - self._last_opened_at) < 2.0:
+                if norm_key == self._last_opened_url and (now - self._last_opened_at) < 4.0:
+                    self._focus_chrome_window()
                     return "jarvis_tab"
-                self._last_opened_url = url
+                self._last_opened_url = norm_key
                 self._last_opened_at = now
 
             try:
@@ -121,7 +123,7 @@ class JarvisChrome:
             }
             with self._pending_lock:
                 self._pending[request_id] = pending
-                self._last_opened_url = url
+                self._last_opened_url = norm_key
                 self._last_opened_at = time.monotonic()
                 if "mail.google.com" in url:
                     self._gmail_tab = {

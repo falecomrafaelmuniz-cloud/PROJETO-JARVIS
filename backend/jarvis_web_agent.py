@@ -29,7 +29,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote_plus, urlparse
 
 logger = logging.getLogger("jarvis_web_agent")
 
@@ -48,6 +48,8 @@ _PW_STATE_LOCK = threading.Lock()
 _PW_INSTANCE: Any = None
 _PW_CONTEXT: Any = None
 _PW_MODE: str = ""
+_LAST_JARVIS_OPEN_KEY: str = ""
+_LAST_JARVIS_OPEN_AT: float = 0.0
 
 _MODELOS_WEB_AGENT_PADRAO = (
     "gemini-3.5-flash-lite",
@@ -402,6 +404,24 @@ def _sincronizar_tema_chrome_pessoal() -> None:
         # Evita o balão "Restaurar páginas? O Chrome não foi encerrado corretamente."
         prof["exit_type"] = "Normal"
         prof["exited_cleanly"] = True
+        # Evita restaurar múltiplas abas antigas ao iniciar o Chrome dedicado do JARVIS
+        sess = d_dst.setdefault("session", {})
+        if isinstance(sess, dict):
+            sess["restore_on_startup"] = 5
+        # Remove arquivos de restauração de abas da sessão anterior (mantém logins, cookies, senhas e favoritos 100% intactos)
+        sessions_dir = dst_dir / "Sessions"
+        if sessions_dir.exists() and sessions_dir.is_dir():
+            for sf in sessions_dir.iterdir():
+                try:
+                    if sf.is_file():
+                        sf.unlink(missing_ok=True)
+                except Exception:
+                    pass
+        for legacy_sess in ("Current Session", "Last Session", "Current Tabs", "Last Tabs"):
+            try:
+                (dst_dir / legacy_sess).unlink(missing_ok=True)
+            except Exception:
+                pass
 
         dst.write_text(json.dumps(d_dst, ensure_ascii=False), encoding="utf-8")
 
@@ -494,6 +514,12 @@ def _obter_contexto_sync() -> tuple[Any, str]:
             _PW_CONTEXT.add_init_script(
                 "Object.defineProperty(navigator, 'webdriver', { get: () => undefined });"
             )
+        except Exception:
+            pass
+        # Fecha abas about:blank duplicadas que o Chrome possa criar na inicialização (deixa rigorosamente 1 aba)
+        try:
+            time.sleep(0.25)
+            _limpar_abas_vazias_extras(_PW_CONTEXT, manter_ao_menos_uma=True)
         except Exception:
             pass
         _PW_MODE = f"jarvis_chrome_persistente:{_JARVIS_CHROME_PROFILE_DIR}"
@@ -606,18 +632,206 @@ async def fechar_navegador_chrome_jarvis() -> dict[str, Any]:
     return {"ok": True, "mensagem": "Fechei apenas o Chrome dedicado do JARVIS. Seu Chrome pessoal continua intacto!"}
 
 
-def _abrir_navegador_chrome_jarvis_sync() -> dict[str, Any]:
-    """Abre (ou traz para frente) o Chrome dedicado do JARVIS sem mexer no Chrome pessoal."""
+_URLS_VAZIAS = ("", "about:blank", "chrome://newtab/", "chrome://newtab", "chrome://new-tab-page/", "chrome://new-tab-page")
+
+_TERMOS_NAVEGADOR_GENERICO = {
+    "",
+    "google",
+    "google.com",
+    "www.google.com",
+    "https://www.google.com",
+    "https://www.google.com/",
+    "https://google.com",
+    "chrome",
+    "google chrome",
+    "navegador",
+    "navegador da internet",
+    "internet",
+    "seu navegador",
+    "navegador do jarvis",
+    "chrome do jarvis",
+    "seu chrome",
+    "navegador dedicado",
+    "navegador laranja",
+    "chrome laranja",
+    "pagina inicial",
+    "página inicial",
+}
+
+_MAPA_SITES_RAPIDOS_JARVIS = {
+    "youtube": "https://www.youtube.com",
+    "yt": "https://www.youtube.com",
+    "youtube music": "https://music.youtube.com",
+    "gmail": "https://mail.google.com/mail/u/0/#inbox",
+    "email": "https://mail.google.com/mail/u/0/#inbox",
+    "e-mail": "https://mail.google.com/mail/u/0/#inbox",
+    "google drive": "https://drive.google.com",
+    "drive": "https://drive.google.com",
+    "github": "https://github.com",
+    "whatsapp web": "https://web.whatsapp.com",
+    "fast": "https://fast.com",
+    "fast.com": "https://fast.com",
+    "speedtest": "https://www.speedtest.net",
+}
+
+
+def _eh_aba_vazia(page: Any) -> bool:
+    try:
+        u = (page.url or "").strip().lower()
+        return u in _URLS_VAZIAS
+    except Exception:
+        return False
+
+
+def _limpar_abas_vazias_extras(context: Any, manter_ao_menos_uma: bool = True) -> None:
+    """Remove abas vazias/duplicadas (about:blank / newtab) mantendo 1 aba se todas forem vazias."""
+    try:
+        paginas = list(context.pages)
+    except Exception:
+        return
+    if len(paginas) <= 1:
+        return
+    vazias = [p for p in paginas if _eh_aba_vazia(p)]
+    reais = [p for p in paginas if not _eh_aba_vazia(p)]
+    if reais:
+        # Se já existem páginas reais, fecha todas as about:blank sobrando
+        for p in vazias:
+            try:
+                p.close()
+            except Exception:
+                pass
+    elif vazias and manter_ao_menos_uma:
+        # Se todas são about:blank, mantém rigorosamente apenas a primeira
+        for p in vazias[1:]:
+            try:
+                p.close()
+            except Exception:
+                pass
+
+
+def _resolver_url_abertura_jarvis(url: str = "") -> tuple[str, bool]:
+    """Retorna (url_final, eh_site_especifico). Sem site especificado -> https://www.google.com."""
+    bruto = (url or "").strip()
+    low = bruto.lower().rstrip("/")
+    if low in _TERMOS_NAVEGADOR_GENERICO:
+        return "https://www.google.com", False
+    if low in _MAPA_SITES_RAPIDOS_JARVIS:
+        return _MAPA_SITES_RAPIDOS_JARVIS[low], True
+    if bruto.startswith(("http://", "https://")):
+        return bruto, True
+    if "." in bruto and " " not in bruto:
+        return f"https://{bruto}", True
+    return f"https://www.google.com/search?q={quote_plus(bruto)}", True
+
+
+def _abrir_navegador_chrome_jarvis_sync(url: str = "") -> dict[str, Any]:
+    """Abre (ou traz para frente) o Chrome dedicado do JARVIS (laranja) com 1 aba limpa no Google ou no site pedido."""
+    global _LAST_JARVIS_OPEN_KEY, _LAST_JARVIS_OPEN_AT
+    alvo_url, eh_site_especifico = _resolver_url_abertura_jarvis(url)
+    chave_dedup = alvo_url.rstrip("/").lower().replace("://www.", "://")
+
     for tentativa in range(2):
         try:
+            ja_estava_vivo = _contexto_esta_vivo(_PW_CONTEXT)
             context, _origem = _obter_contexto_sync()
+            _limpar_abas_vazias_extras(context, manter_ao_menos_uma=True)
             paginas = list(context.pages)
-            p = paginas[-1] if paginas else context.new_page()
-            p.bring_to_front()
+
+            # Evita abrir abas duplicadas se o modelo chamar a tool duas vezes em menos de 3.5s
+            agora = time.monotonic()
+            if ja_estava_vivo and chave_dedup == _LAST_JARVIS_OPEN_KEY and (agora - _LAST_JARVIS_OPEN_AT) < 3.5:
+                if paginas:
+                    try:
+                        paginas[-1].bring_to_front()
+                    except Exception:
+                        pass
+                return {
+                    "ok": True,
+                    "total_abas": len(context.pages),
+                    "url": paginas[-1].url if paginas else alvo_url,
+                    "mensagem": f"Chrome dedicado do JARVIS (laranja) já está aberto em foco ({len(context.pages)} aba(s)).",
+                }
+
+            alvo_page = None
+            precisa_navegar = False
+
+            if not ja_estava_vivo:
+                # Janela recém-iniciada do Chrome do JARVIS: garante RIGOROSAMENTE 1 única aba no alvo pedido (ou Google)
+                alvo_page = paginas[0] if paginas else context.new_page()
+                for extra in paginas[1:]:
+                    try:
+                        extra.close()
+                    except Exception:
+                        pass
+                precisa_navegar = True
+            elif eh_site_especifico:
+                # Reutiliza aba já aberta no mesmo site (se for a raiz ou mesmo caminho)
+                existente = _encontrar_aba_parecida(context, alvo_url)
+                if existente is not None:
+                    alvo_page = existente
+                    try:
+                        if urlparse(alvo_url).path not in ("", "/") and urlparse(existente.url).path != urlparse(alvo_url).path:
+                            precisa_navegar = True
+                    except Exception:
+                        pass
+                else:
+                    # Reutiliza aba vazia se existir; senão cria apenas 1 aba nova
+                    vazia = next((p for p in paginas if _eh_aba_vazia(p)), None)
+                    alvo_page = vazia if vazia is not None else context.new_page()
+                    precisa_navegar = True
+            else:
+                # Pedido genérico com navegador já aberto: foca na aba Google existente ou traz a ativa sem duplicar
+                reais = [p for p in paginas if not _eh_aba_vazia(p)]
+                if not reais:
+                    alvo_page = paginas[0] if paginas else context.new_page()
+                    for extra in paginas[1:]:
+                        try:
+                            extra.close()
+                        except Exception:
+                            pass
+                    precisa_navegar = True
+                else:
+                    aba_google = next(
+                        (
+                            p for p in reais
+                            if (urlparse(p.url or "").netloc or "").lower().removeprefix("www.") == "google.com"
+                            and (urlparse(p.url or "").path or "/") in ("", "/")
+                        ),
+                        None,
+                    )
+                    alvo_page = aba_google or reais[-1]
+                    precisa_navegar = False
+
+            if alvo_page is None:
+                alvo_page = context.new_page()
+                precisa_navegar = True
+
+            try:
+                alvo_page.bring_to_front()
+            except Exception:
+                pass
+
+            if precisa_navegar:
+                try:
+                    alvo_page.goto(alvo_url, wait_until="domcontentloaded", timeout=20000)
+                except Exception as nav_err:
+                    logger.debug("Aviso ao navegar no Chrome do JARVIS para %s: %s", alvo_url, nav_err)
+
+            _limpar_abas_vazias_extras(context, manter_ao_menos_uma=True)
+            _LAST_JARVIS_OPEN_KEY = chave_dedup
+            _LAST_JARVIS_OPEN_AT = time.monotonic()
+
+            total = len(context.pages)
+            url_atual = ""
+            try:
+                url_atual = alvo_page.url or alvo_url
+            except Exception:
+                url_atual = alvo_url
             return {
                 "ok": True,
-                "total_abas": len(context.pages),
-                "mensagem": f"Chrome dedicado do JARVIS aberto na tela ({len(context.pages)} aba(s)).",
+                "total_abas": total,
+                "url": url_atual,
+                "mensagem": f"Chrome dedicado do JARVIS (laranja) aberto em {url_atual} ({total} aba(s)).",
             }
         except Exception as e:
             if tentativa == 0:
@@ -627,10 +841,10 @@ def _abrir_navegador_chrome_jarvis_sync() -> dict[str, Any]:
     return {"ok": False, "mensagem": "Não foi possível abrir o Chrome dedicado do JARVIS."}
 
 
-async def abrir_navegador_chrome_jarvis() -> dict[str, Any]:
-    """Abre ou traz para frente o Chrome dedicado do JARVIS."""
+async def abrir_navegador_chrome_jarvis(url: str = "") -> dict[str, Any]:
+    """Abre ou traz para frente o Chrome dedicado do JARVIS (laranja), opcionalmente em uma URL específica."""
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(_PW_EXECUTOR, _abrir_navegador_chrome_jarvis_sync)
+    return await loop.run_in_executor(_PW_EXECUTOR, _abrir_navegador_chrome_jarvis_sync, url)
 
 
 def _tokens_dominio(texto: str) -> list[str]:
@@ -980,6 +1194,7 @@ def _executar_agente_web_sync(
 
     try:
         context, _origem = _obter_contexto_sync()
+        _limpar_abas_vazias_extras(context, manter_ao_menos_uma=True)
         url_norm = _normalizar_url(url)
         page = None
 
@@ -989,13 +1204,14 @@ def _executar_agente_web_sync(
             if page is None:
                 # Reutiliza aba about:blank inicial se existir
                 for p in context.pages:
-                    if (p.url or "") in ("", "about:blank", "chrome://newtab/"):
+                    if _eh_aba_vazia(p):
                         page = p
                         break
                 if page is None:
                     page = context.new_page()
                 page.bring_to_front()
                 _navegar_com_fallback_dns(page, url_norm, objetivo_limpo)
+                _limpar_abas_vazias_extras(context, manter_ao_menos_uma=True)
             else:
                 try:
                     page.bring_to_front()

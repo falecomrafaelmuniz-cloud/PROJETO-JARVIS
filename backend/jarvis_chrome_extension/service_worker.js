@@ -692,8 +692,58 @@ async function tabControl(target, action) {
   }
 }
 
+function isBlankOrNewTabUrl(u) {
+  const s = (u || "").trim().toLowerCase();
+  return (
+    s === "" ||
+    s === "about:blank" ||
+    s === "chrome://newtab/" ||
+    s === "chrome://newtab" ||
+    s === "chrome://new-tab-page/" ||
+    s === "chrome://new-tab-page"
+  );
+}
+
+function isGoogleRootUrl(u) {
+  try {
+    const parsed = new URL(u);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    const path = parsed.pathname || "/";
+    return host === "google.com" && (path === "/" || path === "") && !parsed.search;
+  } catch {
+    return false;
+  }
+}
+
 async function openInJarvisTab(url, novaAba = false) {
-  // Se novaAba for true, abre diretamente em uma nova aba para permitir múltiplos recursos simultâneos
+  // Se o destino for a página inicial do Google (ex.: "abre o meu navegador"),
+  // reutiliza aba vazia ou aba do Google já aberta para nunca empilhar várias abas Google.
+  if (isGoogleRootUrl(url)) {
+    try {
+      const winTabs = await chrome.tabs.query({ lastFocusedWindow: true });
+      const activeTab = winTabs.find((t) => t.active);
+      if (activeTab && isBlankOrNewTabUrl(activeTab.url)) {
+        await chrome.tabs.update(activeTab.id, { url, active: true });
+        if (activeTab.windowId) {
+          await chrome.windows.update(activeTab.windowId, { focused: true });
+        }
+        return;
+      }
+      const existingGoogle = winTabs.find((t) => isGoogleRootUrl(t.url));
+      if (existingGoogle && existingGoogle.id) {
+        await chrome.tabs.update(existingGoogle.id, { active: true });
+        if (existingGoogle.windowId) {
+          await chrome.windows.update(existingGoogle.windowId, { focused: true });
+        }
+        return;
+      }
+    } catch {
+      // fallback
+    }
+  }
+
+  // Se novaAba for true, reaproveita a aba ativa caso ela esteja em branco (Nova guia / about:blank);
+  // caso contrário abre apenas UMA nova aba para o site solicitado.
   if (novaAba) {
     try {
       const activeTabs = await chrome.tabs.query({
@@ -701,6 +751,17 @@ async function openInJarvisTab(url, novaAba = false) {
         lastFocusedWindow: true,
       });
       const activeTab = activeTabs[0];
+      if (activeTab && activeTab.id && isBlankOrNewTabUrl(activeTab.url)) {
+        await chrome.tabs.update(activeTab.id, { url, active: true });
+        await chrome.storage.local.set({
+          [JARVIS_TAB_KEY]: activeTab.id,
+          [JARVIS_WINDOW_KEY]: activeTab.windowId,
+        });
+        if (activeTab.windowId) {
+          await chrome.windows.update(activeTab.windowId, { focused: true });
+        }
+        return;
+      }
       let windowId = activeTab ? activeTab.windowId : undefined;
       const options = { url, active: true };
       if (Number.isInteger(windowId)) {
