@@ -519,7 +519,11 @@ class JarvisChrome:
             launched = False
             flag_tab = " --new-tab" if nova_aba else ""
             if browser_exe:
-                launched = cls._spawn_on_interactive_desktop(f'"{browser_exe}"{flag_tab} "{url}"', show_window=1)
+                flag_restore = " --hide-crash-restore-bubble" if browser_exe.lower().endswith("chrome.exe") else ""
+                launched = cls._spawn_on_interactive_desktop(
+                    f'"{browser_exe}"{flag_restore}{flag_tab} "{url}"',
+                    show_window=1,
+                )
             if not launched:
                 try:
                     import webbrowser

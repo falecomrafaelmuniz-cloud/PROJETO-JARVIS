@@ -3951,7 +3951,8 @@ class Assistant(Agent):
             }
             if nome_limpo in dicionario:
                 executavel, termos_foco = dicionario[nome_limpo]
-                await asyncio.to_thread(self._abrir_no_desktop_interativo, executavel, "", termos_foco)
+                args_exec = "--hide-crash-restore-bubble" if executavel.lower() == "chrome.exe" else ""
+                await asyncio.to_thread(self._abrir_no_desktop_interativo, executavel, args_exec, termos_foco)
             else:
                 caminho_atalho = await asyncio.to_thread(self.buscar_atalho_programa, nome_limpo)
                 if caminho_atalho:
