@@ -440,6 +440,7 @@ def _obter_contexto_sync() -> tuple[Any, str]:
             ignore_default_args=[
                 "--enable-automation",
                 "--disable-sync",
+                "--disable-background-networking",
                 "--password-store=basic",
                 "--use-mock-keychain",
             ],
