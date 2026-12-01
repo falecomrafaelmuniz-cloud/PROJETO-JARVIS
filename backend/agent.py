@@ -1309,7 +1309,7 @@ class Assistant(Agent):
             self._ultimo_destino_gmail = url_final
             self._ultimo_tempo_gmail = agora
             try:
-                await asyncio.to_thread(jarvis_chrome.open_url, url_final)
+                await jarvis_web_agent.abrir_navegador_chrome_jarvis(url=url_final)
                 self._gmail_ja_aberto_na_sessao = True
             except Exception as erro:
                 logger_memoria.warning("evento=navegar_gmail status=erro motivo=%s", erro)
@@ -1335,7 +1335,7 @@ class Assistant(Agent):
             self._ultimo_destino_calendar = url_final
             self._ultimo_tempo_calendar = agora
             try:
-                await asyncio.to_thread(jarvis_chrome.open_url, url_final)
+                await jarvis_web_agent.abrir_navegador_chrome_jarvis(url=url_final)
             except Exception as erro:
                 logger_memoria.warning("evento=navegar_calendar status=erro motivo=%s", erro)
 
@@ -3021,8 +3021,8 @@ class Assistant(Agent):
                     nome_alvo = f"Google ({assunto})"
 
             try:
-                print(f"[AULA VISUAL] Abrindo página em NOVA ABA na tela do usuário: {nome_alvo} ({url_alvo})")
-                await asyncio.to_thread(jarvis_chrome.open_url, url_alvo, True)
+                print(f"[AULA VISUAL] Abrindo página no Chrome do JARVIS: {nome_alvo} ({url_alvo})")
+                await jarvis_web_agent.abrir_navegador_chrome_jarvis(url=url_alvo)
             except Exception as e_navegador:
                 logger_memoria.warning("evento=aula_abrir_navegador status=aviso erro=%s", str(e_navegador))
 
@@ -3103,8 +3103,8 @@ class Assistant(Agent):
             nome = f"Diagrama/Esquema de {termo}"
 
         try:
-            print(f"[AULA RECURSO EXTRA] Abrindo nova aba: {nome} ({url_alvo})")
-            await asyncio.to_thread(jarvis_chrome.open_url, url_alvo, True)
+            print(f"[AULA RECURSO EXTRA] Abrindo no Chrome do JARVIS: {nome} ({url_alvo})")
+            await jarvis_web_agent.abrir_navegador_chrome_jarvis(url=url_alvo)
         except Exception as e_nav:
             logger_memoria.warning("evento=aula_recurso_extra status=aviso erro=%s", str(e_nav))
 
@@ -3496,15 +3496,11 @@ class Assistant(Agent):
                 nome_plataforma = "YouTube"
 
         print(f"[AÇÃO] O Jarvis está tocando '{titulo or termo}' em {nome_plataforma}: {url_direta}")
-        try:
-            resultado = await asyncio.to_thread(jarvis_chrome.open_url, url_direta)
-        except JarvisBrowserError as erro:
-            return f"Aviso: Não foi possível abrir a música no navegador: {erro}"
+        res_musica = await jarvis_web_agent.abrir_navegador_chrome_jarvis(url=url_direta)
+        if not res_musica.get("ok"):
+            return f"Aviso: Não foi possível abrir a música no navegador do JARVIS: {res_musica.get('mensagem', '')}"
 
-        destino = "aba da Jarvis no Chrome" if resultado == "jarvis_tab" else "navegador padrão"
-        return (
-            f"Tocando agora '{titulo or termo}' no {nome_plataforma} ({destino})."
-        )
+        return f"Tocando agora '{titulo or termo}' no {nome_plataforma} (Chrome do JARVIS)."
 
     @function_tool(
         description=(
@@ -3814,10 +3810,10 @@ class Assistant(Agent):
 
     @function_tool(
         description=(
-            "Abre um site (ou a página inicial do Google se nenhum site for informado) em APENAS UMA aba do navegador. "
-            "Por padrão (navegador='pessoal') abre no Chrome PESSOAL (azul) do usuário — use para 'abre o meu navegador', "
-            "'abre o Chrome' ou 'abre o YouTube'. Se o usuário pedir 'no seu navegador', 'no Chrome do Jarvis' ou "
-            "'no navegador laranja', passe navegador='jarvis' (ou chame abrir_navegador_jarvis). "
+            "Abre um site (ou a página inicial do Google se nenhum site for informado) em APENAS UMA aba "
+            "no navegador Chrome dedicado do JARVIS (laranja), deixando o Chrome pessoal azul do usuário "
+            "100% intocado para uso manual. Se o usuário pedir um site específico (ex.: YouTube, GitHub, Gmail), "
+            "abre diretamente esse site; se pedir apenas para abrir o navegador/Chrome, abre na página do Google. "
             "IMPORTANTE: chame esta ferramenta apenas UMA única vez por pedido."
         )
     )
@@ -3827,51 +3823,32 @@ class Assistant(Agent):
         nome_site: str = "",
         nova_aba: bool = True,
         tela_destino: str = "",
-        navegador: str = "pessoal",
+        navegador: str = "jarvis",
     ):
         url_final = (url or nome_site or "").strip()
-        url_low = url_final.lower()
-        nav_low = (navegador or "pessoal").strip().lower()
-        texto_combinado = f"{nav_low} {url_low} {(nome_site or '').lower()}"
+        for termo_nav in (
+            "no seu navegador",
+            "no navegador do jarvis",
+            "no chrome do jarvis",
+            "no seu chrome",
+            "no meu navegador",
+            "no meu chrome",
+            "seu navegador",
+            "navegador do jarvis",
+            "chrome do jarvis",
+            "seu chrome",
+            "navegador laranja",
+            "chrome laranja",
+            "navegador dedicado",
+        ):
+            url_final = re.sub(re.escape(termo_nav), "", url_final, flags=re.IGNORECASE).strip()
 
-        # Roteamento explícito para o Chrome dedicado do JARVIS (laranja)
-        eh_navegador_jarvis = (
-            any(k in nav_low for k in ("jarvis", "dedicad", "laranja", "seu", "agente", "proprio", "próprio"))
-            or any(
-                k in texto_combinado
-                for k in (
-                    "seu navegador",
-                    "navegador do jarvis",
-                    "chrome do jarvis",
-                    "seu chrome",
-                    "navegador laranja",
-                    "chrome laranja",
-                    "navegador dedicado",
-                )
-            )
-        )
-        if eh_navegador_jarvis:
-            url_limpa_jarvis = url_final
-            for termo_nav in (
-                "no seu navegador",
-                "no navegador do jarvis",
-                "no chrome do jarvis",
-                "no seu chrome",
-                "seu navegador",
-                "navegador do jarvis",
-                "chrome do jarvis",
-                "seu chrome",
-                "navegador laranja",
-                "chrome laranja",
-                "navegador dedicado",
-            ):
-                url_limpa_jarvis = re.sub(re.escape(termo_nav), "", url_limpa_jarvis, flags=re.IGNORECASE).strip()
-            return await self.abrir_navegador_jarvis(url=url_limpa_jarvis)
+        url_low = url_final.lower()
 
         if url_low in ("whatsapp", "zap", "whats", "painel whatsapp", "painel do whatsapp"):
             return await self.controlar_painel_hud("whatsapp", "abrir")
 
-        # Se o usuário pediu apenas para abrir o navegador sem dizer um site específico -> página inicial do Google
+        # Se o usuário pediu apenas para abrir o navegador sem citar site específico -> página inicial do Google
         termos_genericos_navegador = {
             "",
             "chrome",
@@ -3943,23 +3920,20 @@ class Assistant(Agent):
 
         if "mail.google.com" in url_final.lower():
             await self._navegar_no_gmail_navegador(url_final)
-            return "Gmail aberto e focado na mesma aba do seu Chrome pessoal."
+            return "Gmail aberto e focado no Chrome do JARVIS (laranja)."
 
         nome_exibicao = nome_site or url_final
-        print(f"[AÇÃO] O Jarvis está abrindo no Chrome pessoal (azul): {nome_exibicao} ({url_final}) [nova_aba={nova_aba}]")
-        try:
-            resultado = await asyncio.to_thread(jarvis_chrome.open_url, url_final, nova_aba)
-        except JarvisBrowserError as erro:
-            return f"Aviso: Não foi possível abrir {nome_exibicao} no seu Chrome pessoal: {erro}"
+        print(f"[AÇÃO] O Jarvis está abrindo no Chrome do JARVIS (laranja): {nome_exibicao} ({url_final})")
+        res = await jarvis_web_agent.abrir_navegador_chrome_jarvis(url=url_final)
+        if not res.get("ok"):
+            return f"Aviso: Não foi possível abrir {nome_exibicao} no Chrome do JARVIS: {res.get('mensagem', '')}"
 
         if tela_destino.strip():
             await asyncio.sleep(0.5)
             alvo_mov = nome_site.strip() or url_final
             await self.mover_aba_ou_janela_para_tela(alvo_mov, tela_destino.strip())
 
-        if resultado == "jarvis_tab":
-            return f"Pronto! {nome_exibicao} aberto em 1 aba no seu Chrome pessoal (azul)."
-        return f"Pronto! {nome_exibicao} aberto no seu navegador pessoal (azul)."
+        return res.get("mensagem", f"Pronto! {nome_exibicao} aberto no Chrome do JARVIS (laranja).")
 
     @function_tool(description="Abre um programa ou aplicativo no computador (opcionalmente informando em qual tela/monitor abrir).")
     async def abrir_programa(self, nome_programa: str, tela_destino: str = ""):
@@ -3985,39 +3959,20 @@ class Assistant(Agent):
         if any(p in nome_limpo for p in ("lembretes", "lembrete")):
             return await self.listar_lembretes_painel()
 
-        # Separação estrita entre o navegador do JARVIS (laranja) e o Chrome pessoal do usuário (azul)
+        # Unificado: qualquer pedido de navegador/Chrome feito ao JARVIS abre SEMPRE o Chrome dedicado do JARVIS (laranja) em 1 aba no Google
         if any(
             k in nome_limpo
             for k in (
-                "navegador do jarvis",
-                "chrome do jarvis",
-                "seu navegador",
-                "seu chrome",
-                "navegador laranja",
-                "chrome laranja",
-                "navegador dedicado",
+                "navegador",
+                "chrome",
+                "internet",
             )
         ):
-            return await self.abrir_navegador_jarvis()
-
-        if nome_limpo in (
-            "google chrome",
-            "chrome",
-            "navegador",
-            "navegador da internet",
-            "meu navegador",
-            "meu chrome",
-            "chrome pessoal",
-            "chrome azul",
-            "navegador pessoal",
-        ):
-            return await self.abrir_site(
-                url="https://www.google.com",
-                nome_site="Google",
-                nova_aba=True,
-                tela_destino=tela_destino,
-                navegador="pessoal",
-            )
+            res_nav = await self.abrir_navegador_jarvis()
+            if tela_destino.strip():
+                await asyncio.sleep(0.3)
+                await self.mover_aba_ou_janela_para_tela("chrome", tela_destino.strip())
+            return res_nav
 
         # Se o usuário pediu para abrir algo que na verdade é um site (ex: youtube, teste de internet, gmail, drive), redireciona para abrir_site
         sites_redirecionados = {
@@ -4320,8 +4275,10 @@ class Assistant(Agent):
                 return "Seu Chrome pessoal foi fechado com sucesso, mantendo o Chrome dedicado do JARVIS protegido."
             return "Seu Chrome pessoal já estava fechado."
 
-        # Se pediu para fechar o navegador genérico, fecha apenas a aba atual para não derrubar o outro Chrome
-        if nome_limpo in {"chrome", "google chrome", "navegador", "edge", "msedge", "brave", "firefox"}:
+        # Se pediu para fechar o navegador genérico, fecha apenas o Chrome dedicado do JARVIS (nunca derruba o Chrome pessoal azul!)
+        if nome_limpo in {"chrome", "google chrome", "navegador", "navegador da internet"}:
+            return await self.fechar_navegador_jarvis()
+        if nome_limpo in {"edge", "msedge", "brave", "firefox"}:
             return await self.fechar_aba_ou_site("atual")
 
         dicionario = {
@@ -7991,17 +7948,13 @@ class Assistant(Agent):
             self._ultima_sessao_photos_id = id_sessao
 
         if url_selecao:
-            print(f"[AÇÃO] O Jarvis está abrindo o seletor do Google Fotos na tela: {url_selecao}")
+            print(f"[AÇÃO] O Jarvis está abrindo o seletor do Google Fotos no Chrome do JARVIS: {url_selecao}")
             try:
-                await asyncio.to_thread(jarvis_chrome.open_url, url_selecao)
-                resultado["aberto_no_navegador"] = True
-            except Exception:
-                try:
-                    os.startfile(url_selecao)
-                    resultado["aberto_no_navegador"] = True
-                except Exception as erro_nav:
-                    resultado["aberto_no_navegador"] = False
-                    resultado["aviso_navegador"] = str(erro_nav)
+                res_pf = await jarvis_web_agent.abrir_navegador_chrome_jarvis(url=url_selecao)
+                resultado["aberto_no_navegador"] = bool(res_pf.get("ok"))
+            except Exception as erro_nav:
+                resultado["aberto_no_navegador"] = False
+                resultado["aviso_navegador"] = str(erro_nav)
 
         resultado["instrucao"] = (
             "A janela do Google Photos Picker já foi aberta na tela do usuário. "
@@ -8125,7 +8078,7 @@ class Assistant(Agent):
             caminho_foto = os.path.abspath(caminhos_locais[0])
             url_foto = f"file:///{caminho_foto.replace(os.sep, '/')}"
             try:
-                await asyncio.to_thread(jarvis_chrome.open_url, url_foto)
+                await jarvis_web_agent.abrir_navegador_chrome_jarvis(url=url_foto)
             except Exception:
                 pass
             return f"Foto '{os.path.basename(caminho_foto)}' aberta com SUCESSO na tela (e salva em {pasta_final})."

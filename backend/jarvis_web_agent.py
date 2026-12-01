@@ -709,15 +709,25 @@ def _limpar_abas_vazias_extras(context: Any, manter_ao_menos_uma: bool = True) -
                 pass
 
 
+def _eh_aba_google_raiz(page: Any) -> bool:
+    try:
+        parsed = urlparse((page.url or "").strip())
+        host = (parsed.netloc or "").lower().removeprefix("www.")
+        path = parsed.path or "/"
+        return host == "google.com" and path in ("", "/") and not parsed.query
+    except Exception:
+        return False
+
+
 def _resolver_url_abertura_jarvis(url: str = "") -> tuple[str, bool]:
     """Retorna (url_final, eh_site_especifico). Sem site especificado -> https://www.google.com."""
     bruto = (url or "").strip()
     low = bruto.lower().rstrip("/")
-    if low in _TERMOS_NAVEGADOR_GENERICO:
+    if low in _TERMOS_NAVEGADOR_GENERICO or low in ("meu navegador", "meu chrome", "chrome pessoal", "chrome azul", "navegador pessoal"):
         return "https://www.google.com", False
     if low in _MAPA_SITES_RAPIDOS_JARVIS:
         return _MAPA_SITES_RAPIDOS_JARVIS[low], True
-    if bruto.startswith(("http://", "https://")):
+    if bruto.startswith(("http://", "https://", "file://")):
         return bruto, True
     if "." in bruto and " " not in bruto:
         return f"https://{bruto}", True
@@ -765,18 +775,25 @@ def _abrir_navegador_chrome_jarvis_sync(url: str = "") -> dict[str, Any]:
                         pass
                 precisa_navegar = True
             elif eh_site_especifico:
-                # Reutiliza aba já aberta no mesmo site (se for a raiz ou mesmo caminho)
+                # Reutiliza aba já aberta no mesmo site (navegando se caminho/query/fragment mudarem, ex.: vídeo diferente no YouTube ou pasta no Gmail)
                 existente = _encontrar_aba_parecida(context, alvo_url)
                 if existente is not None:
                     alvo_page = existente
                     try:
-                        if urlparse(alvo_url).path not in ("", "/") and urlparse(existente.url).path != urlparse(alvo_url).path:
+                        p_alvo = urlparse(alvo_url)
+                        p_atual = urlparse(existente.url or "")
+                        alvo_tem_detalhe = (p_alvo.path not in ("", "/")) or bool(p_alvo.query) or bool(p_alvo.fragment)
+                        if alvo_tem_detalhe and (
+                            (p_atual.path, p_atual.query, p_atual.fragment) != (p_alvo.path, p_alvo.query, p_alvo.fragment)
+                        ):
                             precisa_navegar = True
                     except Exception:
                         pass
                 else:
-                    # Reutiliza aba vazia se existir; senão cria apenas 1 aba nova
+                    # Reutiliza aba vazia (about:blank) ou a única aba Google raiz vazia; senão cria apenas 1 nova aba
                     vazia = next((p for p in paginas if _eh_aba_vazia(p)), None)
+                    if vazia is None and len(paginas) == 1 and _eh_aba_google_raiz(paginas[0]):
+                        vazia = paginas[0]
                     alvo_page = vazia if vazia is not None else context.new_page()
                     precisa_navegar = True
             else:
