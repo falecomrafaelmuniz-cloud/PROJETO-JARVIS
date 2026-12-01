@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$SkipElectron,
     [switch]$SkipAutoUpdate
 )
@@ -236,18 +236,8 @@ try {
     if ((Test-JarvisWeb) -and ($wasUpdatedOnStartup -or (-not (Test-JarvisWebConfig)))) {
         Write-Host "Reiniciando servidor web para aplicar atualizações..." -ForegroundColor Yellow
         Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
-            Where-Object { $_.CommandLine -match 'next' -or $_.CommandLine -match 'pnpm' } |
+            Where-Object { $_.CommandLine -match 'next|pnpm|start-server\.js' } |
             ForEach-Object { & taskkill /F /T /PID $_.ProcessId 2>$null | Out-Null }
-        Start-Sleep -Seconds 1
-    }
-
-    # Garante que a porta 3000 esteja livre se ocupada por processo residual
-    $conn3000 = Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue
-    if ($conn3000 -and (-not (Test-JarvisWeb))) {
-        Write-Host "Liberando porta 3000 ocupada por processo residual..." -ForegroundColor Yellow
-        foreach ($c in $conn3000) {
-            Stop-Process -Id $c.OwningProcess -Force -ErrorAction SilentlyContinue
-        }
         Start-Sleep -Seconds 1
     }
 
@@ -256,6 +246,24 @@ try {
         Write-Host "[2/3] Interface web do Jarvis já está ativa e respondendo." -ForegroundColor Green
     }
     else {
+        # Encerra qualquer instância residual/duplicada de Next.js (portas 3000, 3001, 3002...) para evitar corrupção do .next
+        $staleNext = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -match 'next|pnpm|start-server\.js' })
+        $conn3000 = @(Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue)
+
+        if ($staleNext.Count -gt 0 -or $conn3000.Count -gt 0) {
+            Write-Host "Encerrando instâncias residuais do frontend e limpando cache .next corrompido..." -ForegroundColor Yellow
+            $staleNext | ForEach-Object { & taskkill /F /T /PID $_.ProcessId 2>$null | Out-Null }
+            foreach ($c in $conn3000) {
+                Stop-Process -Id $c.OwningProcess -Force -ErrorAction SilentlyContinue
+            }
+            Start-Sleep -Milliseconds 1000
+            $nextCacheDir = Join-Path $webDirectory '.next'
+            if (Test-Path -LiteralPath $nextCacheDir) {
+                Remove-Item -LiteralPath $nextCacheDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+
         Write-Host "[2/3] Ligando a Interface Gráfica Next.js (Modo Silencioso)..." -ForegroundColor Yellow
         $pkgCommand = if (Get-Command pnpm.cmd -ErrorAction SilentlyContinue) { 'pnpm dev' } else { 'npm run dev' }
         Start-Process -FilePath $env:ComSpec `
