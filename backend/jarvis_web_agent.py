@@ -49,10 +49,10 @@ _PW_CONTEXT: Any = None
 _PW_MODE: str = ""
 
 _MODELOS_WEB_AGENT_PADRAO = (
-    "gemini-3.8-flash",
     "gemini-3.5-flash-lite",
     "gemini-2.5-flash",
     "gemini-flash-latest",
+    "gemini-3.8-flash",
 )
 
 _PADRAO_ACAO_SENSIVEL = re.compile(
@@ -361,6 +361,7 @@ def _obter_contexto_sync() -> tuple[Any, str]:
             headless=False,
             no_viewport=True,
             args=[
+                "--start-maximized",
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--disable-blink-features=AutomationControlled",
@@ -643,10 +644,10 @@ def _tentar_login_automatico_cofre_sync(page: Any, usuario: str, senha: str) -> 
 def _executar_agente_web_sync(
     objetivo: str,
     url: str = "",
-    max_passos: int = 10,
+    max_passos: int = 7,
     permitir_acoes_sensiveis: bool = False,
     usar_visao: bool = False,
-    timeout_total_segundos: float = 95.0,
+    timeout_total_segundos: float = 55.0,
 ) -> dict[str, Any]:
     objetivo_limpo = (objetivo or "").strip()
     if not objetivo_limpo:
@@ -686,16 +687,16 @@ def _executar_agente_web_sync(
                 if page is None:
                     page = context.new_page()
                 page.bring_to_front()
-                page.goto(url_norm, wait_until="domcontentloaded", timeout=25000)
-                time.sleep(1.5)
+                page.goto(url_norm, wait_until="domcontentloaded", timeout=20000)
+                time.sleep(0.8)
             else:
                 try:
                     page.bring_to_front()
                 except Exception:
                     pass
                 if urlparse(url_norm).path not in ("", "/") and urlparse(page.url).path != urlparse(url_norm).path:
-                    page.goto(url_norm, wait_until="domcontentloaded", timeout=25000)
-                    time.sleep(1.2)
+                    page.goto(url_norm, wait_until="domcontentloaded", timeout=20000)
+                    time.sleep(0.7)
         else:
             paginas_validas = [
                 p for p in context.pages
@@ -859,8 +860,8 @@ def _executar_agente_web_sync(
 
                 locator = page.locator(f'[data-jarvis-idx="{idx}"]').first
                 try:
-                    locator.click(timeout=8000)
-                    time.sleep(1.4)
+                    locator.click(timeout=6000)
+                    time.sleep(0.6)
                     historico.append({
                         "passo": passo,
                         "acao": "click",
@@ -897,7 +898,7 @@ def _executar_agente_web_sync(
                     locator.fill(texto_digitar, timeout=6000)
                     if press_enter:
                         locator.press("Enter")
-                    time.sleep(1.3)
+                    time.sleep(0.7)
                     historico.append({
                         "passo": passo,
                         "acao": "fill",
@@ -913,8 +914,8 @@ def _executar_agente_web_sync(
                 destino = _normalizar_url(str(decisao.get("url") or ""))
                 if destino:
                     try:
-                        page.goto(destino, wait_until="domcontentloaded", timeout=20000)
-                        time.sleep(1.3)
+                        page.goto(destino, wait_until="domcontentloaded", timeout=18000)
+                        time.sleep(0.7)
                         historico.append({"passo": passo, "acao": "goto", "url": destino, "thought": pensamento})
                     except Exception as e:
                         historico.append({"passo": passo, "acao": "goto_erro", "url": destino, "erro": str(e)[:140]})
@@ -966,10 +967,10 @@ def _executar_agente_web_sync(
 async def executar_agente_web(
     objetivo: str,
     url: str = "",
-    max_passos: int = 10,
+    max_passos: int = 7,
     permitir_acoes_sensiveis: bool = False,
     usar_visao: bool = False,
-    timeout_total_segundos: float = 95.0,
+    timeout_total_segundos: float = 55.0,
 ) -> dict[str, Any]:
     """Entry point assíncrono 100% compatível com LiveKit (roda na thread dedicada _PW_EXECUTOR)."""
     loop = asyncio.get_running_loop()
