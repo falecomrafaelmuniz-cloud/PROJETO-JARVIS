@@ -235,6 +235,7 @@ from google_workspace import GoogleWorkspaceError, google_workspace
 from jarvis_automacoes import gerenciador_automacoes
 from jarvis_browser import JarvisBrowserError, jarvis_chrome
 import jarvis_web_agent
+import jarvis_hub_router
 import jarvis_power_tools as power_tools
 import clinica_odonto
 from prompts import (
@@ -582,14 +583,14 @@ class Assistant(Agent):
             realtime_input_config=genai_types.RealtimeInputConfig(
                 automatic_activity_detection=genai_types.AutomaticActivityDetection(
                     start_of_speech_sensitivity=genai_types.StartSensitivity.START_SENSITIVITY_LOW,
-                    end_of_speech_sensitivity=genai_types.EndSensitivity.END_SENSITIVITY_HIGH,
+                    end_of_speech_sensitivity=genai_types.EndSensitivity.END_SENSITIVITY_LOW,
                     prefix_padding_ms=150,
-                    silence_duration_ms=650,
+                    silence_duration_ms=1150,
                 )
             ),
             context_window_compression=genai_types.ContextWindowCompressionConfig(
-                trigger_tokens=32000,
-                sliding_window=genai_types.SlidingWindow(target_tokens=20000),
+                trigger_tokens=64000,
+                sliding_window=genai_types.SlidingWindow(target_tokens=32000),
             ),
         )
         if "2.5" in live_model:
@@ -599,6 +600,10 @@ class Assistant(Agent):
             instructions=obter_agent_instruction(self._estilo_voz),
             llm=google.beta.realtime.RealtimeModel(**realtime_kwargs),
         )
+        if os.environ.get("JARVIS_DISABLE_HUB_ROUTER", "").strip() != "1":
+            self._hub_stats = jarvis_hub_router.instalar_hub_spoke(self)
+        else:
+            self._hub_stats = {"total_originais": len(self._tools), "expostas_voz": len(self._tools)}
 
     async def _publicar_estilo_voz_hud(self) -> None:
         if not self.board_room or not self.board_room.local_participant:
@@ -11131,6 +11136,267 @@ class Assistant(Agent):
             f"- Perguntas pendentes: {res.get('perguntas_pendentes')}"
         )
 
+    async def _executar_acao_unica_rotina(self, acao: dict) -> str:
+        tipo = str(acao.get("tipo") or "").lower().strip()
+        valor = str(acao.get("valor") or "").strip()
+        if tipo == "abrir_site" and valor:
+            return await self.abrir_site(valor)
+        if tipo == "abrir_programa" and valor:
+            return await self.abrir_programa(valor)
+        if tipo == "volume" and valor.isdigit():
+            return await self.ajustar_volume_porcentagem(volume=int(valor))
+        if tipo == "hud_organizar":
+            return await self.organizar_layout_paineis(modo=valor or "lado_a_lado")
+        if tipo == "hud_orb":
+            return await self.alternar_modo_orb_hud(ativar=(valor.lower() == "true"))
+        if tipo == "hud_reset":
+            return await self.resetar_layout_paineis()
+        if tipo == "minimizar_tudo":
+            return await self.controlar_sistema_windows(comando="mostrar_area_trabalho")
+        return ""
+
+    @function_tool(
+        description=(
+            "Executa uma rotina composta em paralelo (ex.: 'Modo Trabalho', 'Modo Foco', 'Encerrar o Dia' ou qualquer rotina criada no Power Hub). "
+            "Dispara todas as ações da rotina ao mesmo tempo para máxima velocidade."
+        )
+    )
+    async def executar_rotina_jarvis(self, nome_rotina: str = "Modo Trabalho") -> str:
+        rotinas = await asyncio.to_thread(power_tools.carregar_rotinas)
+        alvo_norm = power_tools._normalizar_texto(nome_rotina)
+        escolhida = None
+        for r in rotinas:
+            if alvo_norm in power_tools._normalizar_texto(r.get("nome", "")) or alvo_norm == r.get("id", ""):
+                escolhida = r
+                break
+        if not escolhida:
+            nomes = ", ".join(r.get("nome", "") for r in rotinas)
+            return f"Rotina '{nome_rotina}' não encontrada. Rotinas disponíveis: {nomes}."
+        acoes = escolhida.get("acoes") or []
+        if not acoes:
+            return f"A rotina '{escolhida['nome']}' não possui ações configuradas."
+        resultados = await asyncio.gather(
+            *(self._executar_acao_unica_rotina(a) for a in acoes),
+            return_exceptions=True,
+        )
+        ok_count = sum(1 for r in resultados if isinstance(r, str) and r)
+        return f"Rotina '{escolhida['nome']}' executada em paralelo ({ok_count}/{len(acoes)} ações concluídas)."
+
+    @function_tool(
+        description=(
+            "Executa superpoderes locais rápidos no PC e celular: "
+            "acao='buscar_arquivo' (busca arquivos no PC por nome), "
+            "'buscar_conteudo' (busca texto DENTRO de Word, Excel, PDF e TXT no PC), "
+            "'ler_office' (lê texto de arquivo Word/Excel/PDF), "
+            "'criar_docx' (cria e abre arquivo Word .docx em Documentos usando parametro=nome e conteudo=texto), "
+            "'ler_pagina_stealth' (lê conteúdo web sem bloqueios simples), "
+            "'enviar_telegram' (envia mensagem para o Telegram configurado), "
+            "'enviar_arquivo_telegram' (envia arquivo local para o Telegram), "
+            "'enviar_whatsapp' (envia mensagem automática no WhatsApp em 1 comando para contato por NOME ou NÚMERO: parametro=nome_ou_numero, conteudo=mensagem), "
+            "'abrir_whatsapp' (abre o WhatsApp Web/Desktop)."
+        )
+    )
+    async def executar_acao_power_pc(
+        self,
+        acao: str,
+        parametro: str = "",
+        conteudo: str = "",
+    ) -> str:
+        cmd = (acao or "").strip().lower()
+        if cmd in {"buscar_arquivo", "buscar_conteudo"}:
+            res = await asyncio.to_thread(
+                power_tools.buscar_arquivos_ou_conteudo_pc,
+                parametro,
+                "",
+                cmd == "buscar_conteudo",
+            )
+            itens = res.get("resultados") or []
+            if not itens:
+                return f"Nenhum arquivo encontrado para '{parametro}'."
+            linhas = [f"- {i['nome']} ({i['caminho']})" + (f" | Trecho: {i['trecho']}" if i.get("trecho") else "") for i in itens[:6]]
+            return "\n".join(linhas)
+        if cmd == "ler_office":
+            return await asyncio.to_thread(power_tools.ler_documento_office_local, parametro)
+        if cmd == "criar_docx":
+            destino = await asyncio.to_thread(power_tools.criar_documento_docx_local, parametro, parametro, conteudo)
+            return f"Documento Word criado e aberto com sucesso em: {destino}"
+        if cmd == "ler_pagina_stealth":
+            return await asyncio.to_thread(power_tools.ler_pagina_stealth, parametro)
+        if cmd == "enviar_telegram":
+            return await power_tools.enviar_mensagem_telegram(conteudo or parametro)
+        if cmd == "enviar_arquivo_telegram":
+            return await power_tools.enviar_arquivo_telegram(parametro)
+        if cmd == "enviar_whatsapp":
+            return await self.enviar_whatsapp(
+                destinatario=parametro,
+                mensagem=conteudo,
+                confirmado=False,
+            )
+        if cmd == "abrir_whatsapp":
+            if parametro and conteudo:
+                return await self.enviar_whatsapp(
+                    destinatario=parametro,
+                    mensagem=conteudo,
+                    confirmado=False,
+                )
+            if not parametro.strip() and not conteudo.strip():
+                return await self.controlar_painel_hud("whatsapp", "abrir")
+            num = re.sub(r"\D+", "", parametro)
+            msg_q = url_quote(conteudo or "")
+            url = f"https://web.whatsapp.com/send?phone={num}&text={msg_q}" if num else "https://web.whatsapp.com"
+            return await self.abrir_site(url, nome_site="WhatsApp")
+        return f"Ação '{acao}' não reconhecida."
+
+    @function_tool(
+        description=(
+            "Navega de forma autônoma em sites diretamente no Google Chrome já aberto e logado do usuário "
+            "(via Chrome DevTools Protocol / CDP), podendo clicar em menus, rolar páginas, ler painéis, "
+            "contratos, chamados, faturas, pedidos ou qualquer informação na tela. "
+            "Por segurança, opera em MODO LEITURA por padrão (permitir_acoes_sensiveis=False) e pausa "
+            "automaticamente se aparecer tela de login/senha, 2FA, CAPTCHA ou ação sensível (pagar, "
+            "transferir, assinar, cancelar, excluir). Só passe permitir_acoes_sensiveis=True após "
+            "confirmação explícita do usuário."
+        )
+    )
+    async def navegar_e_consultar_site(
+        self,
+        objetivo: str,
+        url: str = "",
+        permitir_acoes_sensiveis: bool = False,
+        max_passos: int = 10,
+    ) -> str:
+        resultado = await jarvis_web_agent.executar_agente_web(
+            objetivo=objetivo,
+            url=url,
+            max_passos=max_passos,
+            permitir_acoes_sensiveis=permitir_acoes_sensiveis,
+        )
+        status = resultado.get("status", "erro")
+        resumo = (resultado.get("resumo") or "").strip()
+        url_final = (resultado.get("url_final") or "").strip()
+        if status == "aguardando_usuario":
+            return f"[AGUARDANDO USUÁRIO NO CHROME] {resumo}"
+        if not resultado.get("ok"):
+            return f"[ERRO AGENTE WEB] {resumo}"
+        sufixo = f"\n(Página consultada: {url_final})" if url_final else ""
+        return f"{resumo}{sufixo}"
+
+    @function_tool(
+        description=(
+            "Verifica se o Google Chrome do usuário está conectado ao Agente Web do JARVIS via "
+            "depuração remota (CDP) e lista as abas atualmente abertas."
+        )
+    )
+    async def verificar_chrome_agente_web(self) -> str:
+        info = await jarvis_web_agent.verificar_conexao_chrome_cdp()
+        if not info.get("conectado"):
+            return f"Chrome não conectado ao Agente Web: {info.get('erro', 'erro desconhecido')}"
+        abas = info.get("abas") or []
+        titulos = [f"- {a.get('titulo') or '(sem título)'} ({a.get('url')})" for a in abas[:8]]
+        return (
+            f"Chrome conectado ao Agente Web ({info.get('total_abas', 0)} abas abertas):\n"
+            + "\n".join(titulos)
+        )
+
+    @function_tool(
+        description=(
+            "Salva com criptografia nativa no Gerenciador de Credenciais do Windows (keyring) o login e a senha "
+            "de um site para que o Agente Web CDP faça login automático sem nunca expor a senha ao modelo de IA "
+            "nem gravá-la em arquivos de texto ou Git. NUNCA repita a senha em voz alta nem no texto de resposta."
+        )
+    )
+    async def salvar_credencial_site_cofre(
+        self,
+        site_ou_dominio: str,
+        usuario: str,
+        senha: str,
+        apelido: str = "",
+    ) -> str:
+        res = await asyncio.to_thread(
+            jarvis_web_agent.salvar_credencial_cofre,
+            site_ou_dominio,
+            usuario,
+            senha,
+            apelido,
+        )
+        return res.get("mensagem", "Operação concluída no Cofre do Windows.")
+
+    @function_tool(
+        description=(
+            "Lista os sites e usuários cadastrados no Cofre Seguro do Windows do JARVIS "
+            "(por segurança, nunca exibe nem retorna senhas)."
+        )
+    )
+    async def listar_sites_cofre(self) -> str:
+        itens = await asyncio.to_thread(jarvis_web_agent.listar_credenciais_cofre)
+        if not itens:
+            return "Nenhum site cadastrado ainda no Cofre Seguro do Windows."
+        linhas = [
+            f"- {i.get('apelido', i.get('dominio'))} ({i.get('dominio')}) | Usuário: {i.get('usuario')}"
+            for i in itens
+        ]
+        return "Sites cadastrados no Cofre Seguro do Windows:\n" + "\n".join(linhas)
+
+    @function_tool(
+        description=(
+            "Remove uma credencial salva no Cofre Seguro do Windows (Gerenciador de Credenciais) pelo domínio ou apelido do site."
+        )
+    )
+    async def remover_credencial_site_cofre(self, site_ou_dominio: str) -> str:
+        res = await asyncio.to_thread(
+            jarvis_web_agent.remover_credencial_cofre,
+            site_ou_dominio,
+        )
+        return res.get("mensagem", "Credencial removida.")
+
+    @function_tool(
+        description=(
+            "Agenda uma rotina automática recorrente para o JARVIS entrar em um site pelo Chrome (via Agente Web CDP), "
+            "verificar uma informação ou status (ex.: chamado da MIDE, fatura, pedido) no horário escolhido "
+            "(diário ou de hora em hora) e opcionalmente avisar no Telegram."
+        )
+    )
+    async def agendar_monitoramento_site(
+        self,
+        nome: str,
+        url: str,
+        objetivo: str,
+        horario: str = "09:00",
+        frequencia: str = "diario",
+        notificar_telegram: bool = False,
+    ) -> str:
+        tarefa = await asyncio.to_thread(
+            gerenciador_automacoes.criar_ou_atualizar_agendamento_site,
+            nome=nome,
+            url=url,
+            objetivo=objetivo,
+            horario=horario,
+            frequencia=frequencia,
+            notificar_telegram=notificar_telegram,
+        )
+        freq_txt = "de hora em hora" if tarefa.get("frequencia") == "hora_em_hora" else f"todos os dias às {tarefa.get('horario')}"
+        tg_txt = " com aviso no Telegram" if notificar_telegram else ""
+        return (
+            f"Monitoramento agendado '{tarefa.get('nome')}' (ID {tarefa.get('id')}) criado com sucesso: "
+            f"vai consultar {tarefa.get('url')} {freq_txt}{tg_txt}."
+        )
+
+    async def processar_selecao_pelo_painel(self, modo: str = "resumir") -> None:
+        texto = await asyncio.to_thread(power_tools.capturar_texto_selecionado_windows)
+        if not texto:
+            if self._active_agent_session:
+                await self._active_agent_session.generate_reply(
+                    user_input="Avise brevemente que nenhum texto estava selecionado no computador."
+                )
+            return
+        if self._active_agent_session:
+            await self._active_agent_session.generate_reply(
+                user_input=(
+                    f"O usuário selecionou o seguinte texto na tela e pediu para '{modo}' em Português do Brasil:\n\n"
+                    f"{texto[:2500]}"
+                )
+            )
+
     # --- FIM DAS FERRAMENTAS ---
 
 async def _destravar_thinking_watchdog(session: AgentSession, timeout: float = 6.0):
@@ -12219,267 +12485,6 @@ async def entrypoint(ctx: agents.JobContext):
         await session.generate_reply(user_input=saudacao_prompt)
     except Exception as erro_saudacao:
         logger_memoria.warning("evento=saudacao_inicial status=erro motivo=%s", erro_saudacao)
-
-    async def _executar_acao_unica_rotina(self, acao: dict) -> str:
-        tipo = str(acao.get("tipo") or "").lower().strip()
-        valor = str(acao.get("valor") or "").strip()
-        if tipo == "abrir_site" and valor:
-            return await self.abrir_site(valor)
-        if tipo == "abrir_programa" and valor:
-            return await self.abrir_programa(valor)
-        if tipo == "volume" and valor.isdigit():
-            return await self.ajustar_volume_porcentagem(volume=int(valor))
-        if tipo == "hud_organizar":
-            return await self.organizar_layout_paineis(modo=valor or "lado_a_lado")
-        if tipo == "hud_orb":
-            return await self.alternar_modo_orb_hud(ativar=(valor.lower() == "true"))
-        if tipo == "hud_reset":
-            return await self.resetar_layout_paineis()
-        if tipo == "minimizar_tudo":
-            return await self.controlar_sistema_windows(comando="mostrar_area_trabalho")
-        return ""
-
-    @function_tool(
-        description=(
-            "Executa uma rotina composta em paralelo (ex.: 'Modo Trabalho', 'Modo Foco', 'Encerrar o Dia' ou qualquer rotina criada no Power Hub). "
-            "Dispara todas as ações da rotina ao mesmo tempo para máxima velocidade."
-        )
-    )
-    async def executar_rotina_jarvis(self, nome_rotina: str = "Modo Trabalho") -> str:
-        rotinas = await asyncio.to_thread(power_tools.carregar_rotinas)
-        alvo_norm = power_tools._normalizar_texto(nome_rotina)
-        escolhida = None
-        for r in rotinas:
-            if alvo_norm in power_tools._normalizar_texto(r.get("nome", "")) or alvo_norm == r.get("id", ""):
-                escolhida = r
-                break
-        if not escolhida:
-            nomes = ", ".join(r.get("nome", "") for r in rotinas)
-            return f"Rotina '{nome_rotina}' não encontrada. Rotinas disponíveis: {nomes}."
-        acoes = escolhida.get("acoes") or []
-        if not acoes:
-            return f"A rotina '{escolhida['nome']}' não possui ações configuradas."
-        resultados = await asyncio.gather(
-            *(self._executar_acao_unica_rotina(a) for a in acoes),
-            return_exceptions=True,
-        )
-        ok_count = sum(1 for r in resultados if isinstance(r, str) and r)
-        return f"Rotina '{escolhida['nome']}' executada em paralelo ({ok_count}/{len(acoes)} ações concluídas)."
-
-    @function_tool(
-        description=(
-            "Executa superpoderes locais rápidos no PC e celular: "
-            "acao='buscar_arquivo' (busca arquivos no PC por nome), "
-            "'buscar_conteudo' (busca texto DENTRO de Word, Excel, PDF e TXT no PC), "
-            "'ler_office' (lê texto de arquivo Word/Excel/PDF), "
-            "'criar_docx' (cria e abre arquivo Word .docx em Documentos usando parametro=nome e conteudo=texto), "
-            "'ler_pagina_stealth' (lê conteúdo web sem bloqueios simples), "
-            "'enviar_telegram' (envia mensagem para o Telegram configurado), "
-            "'enviar_arquivo_telegram' (envia arquivo local para o Telegram), "
-            "'enviar_whatsapp' (envia mensagem automática no WhatsApp em 1 comando para contato por NOME ou NÚMERO: parametro=nome_ou_numero, conteudo=mensagem), "
-            "'abrir_whatsapp' (abre o WhatsApp Web/Desktop)."
-        )
-    )
-    async def executar_acao_power_pc(
-        self,
-        acao: str,
-        parametro: str = "",
-        conteudo: str = "",
-    ) -> str:
-        cmd = (acao or "").strip().lower()
-        if cmd in {"buscar_arquivo", "buscar_conteudo"}:
-            res = await asyncio.to_thread(
-                power_tools.buscar_arquivos_ou_conteudo_pc,
-                parametro,
-                "",
-                cmd == "buscar_conteudo",
-            )
-            itens = res.get("resultados") or []
-            if not itens:
-                return f"Nenhum arquivo encontrado para '{parametro}'."
-            linhas = [f"- {i['nome']} ({i['caminho']})" + (f" | Trecho: {i['trecho']}" if i.get("trecho") else "") for i in itens[:6]]
-            return "\n".join(linhas)
-        if cmd == "ler_office":
-            return await asyncio.to_thread(power_tools.ler_documento_office_local, parametro)
-        if cmd == "criar_docx":
-            destino = await asyncio.to_thread(power_tools.criar_documento_docx_local, parametro, parametro, conteudo)
-            return f"Documento Word criado e aberto com sucesso em: {destino}"
-        if cmd == "ler_pagina_stealth":
-            return await asyncio.to_thread(power_tools.ler_pagina_stealth, parametro)
-        if cmd == "enviar_telegram":
-            return await power_tools.enviar_mensagem_telegram(conteudo or parametro)
-        if cmd == "enviar_arquivo_telegram":
-            return await power_tools.enviar_arquivo_telegram(parametro)
-        if cmd == "enviar_whatsapp":
-            return await self.enviar_whatsapp(
-                destinatario=parametro,
-                mensagem=conteudo,
-                confirmado=False,
-            )
-        if cmd == "abrir_whatsapp":
-            if parametro and conteudo:
-                return await self.enviar_whatsapp(
-                    destinatario=parametro,
-                    mensagem=conteudo,
-                    confirmado=False,
-                )
-            if not parametro.strip() and not conteudo.strip():
-                return await self.controlar_painel_hud("whatsapp", "abrir")
-            num = re.sub(r"\D+", "", parametro)
-            msg_q = url_quote(conteudo or "")
-            url = f"https://web.whatsapp.com/send?phone={num}&text={msg_q}" if num else "https://web.whatsapp.com"
-            return await self.abrir_site(url, nome_site="WhatsApp")
-        return f"Ação '{acao}' não reconhecida."
-
-    @function_tool(
-        description=(
-            "Navega de forma autônoma em sites diretamente no Google Chrome já aberto e logado do usuário "
-            "(via Chrome DevTools Protocol / CDP), podendo clicar em menus, rolar páginas, ler painéis, "
-            "contratos, chamados, faturas, pedidos ou qualquer informação na tela. "
-            "Por segurança, opera em MODO LEITURA por padrão (permitir_acoes_sensiveis=False) e pausa "
-            "automaticamente se aparecer tela de login/senha, 2FA, CAPTCHA ou ação sensível (pagar, "
-            "transferir, assinar, cancelar, excluir). Só passe permitir_acoes_sensiveis=True após "
-            "confirmação explícita do usuário."
-        )
-    )
-    async def navegar_e_consultar_site(
-        self,
-        objetivo: str,
-        url: str = "",
-        permitir_acoes_sensiveis: bool = False,
-        max_passos: int = 10,
-    ) -> str:
-        resultado = await jarvis_web_agent.executar_agente_web(
-            objetivo=objetivo,
-            url=url,
-            max_passos=max_passos,
-            permitir_acoes_sensiveis=permitir_acoes_sensiveis,
-        )
-        status = resultado.get("status", "erro")
-        resumo = (resultado.get("resumo") or "").strip()
-        url_final = (resultado.get("url_final") or "").strip()
-        if status == "aguardando_usuario":
-            return f"[AGUARDANDO USUÁRIO NO CHROME] {resumo}"
-        if not resultado.get("ok"):
-            return f"[ERRO AGENTE WEB] {resumo}"
-        sufixo = f"\n(Página consultada: {url_final})" if url_final else ""
-        return f"{resumo}{sufixo}"
-
-    @function_tool(
-        description=(
-            "Verifica se o Google Chrome do usuário está conectado ao Agente Web do JARVIS via "
-            "depuração remota (CDP) e lista as abas atualmente abertas."
-        )
-    )
-    async def verificar_chrome_agente_web(self) -> str:
-        info = await jarvis_web_agent.verificar_conexao_chrome_cdp()
-        if not info.get("conectado"):
-            return f"Chrome não conectado ao Agente Web: {info.get('erro', 'erro desconhecido')}"
-        abas = info.get("abas") or []
-        titulos = [f"- {a.get('titulo') or '(sem título)'} ({a.get('url')})" for a in abas[:8]]
-        return (
-            f"Chrome conectado ao Agente Web ({info.get('total_abas', 0)} abas abertas):\n"
-            + "\n".join(titulos)
-        )
-
-    @function_tool(
-        description=(
-            "Salva com criptografia nativa no Gerenciador de Credenciais do Windows (keyring) o login e a senha "
-            "de um site para que o Agente Web CDP faça login automático sem nunca expor a senha ao modelo de IA "
-            "nem gravá-la em arquivos de texto ou Git. NUNCA repita a senha em voz alta nem no texto de resposta."
-        )
-    )
-    async def salvar_credencial_site_cofre(
-        self,
-        site_ou_dominio: str,
-        usuario: str,
-        senha: str,
-        apelido: str = "",
-    ) -> str:
-        res = await asyncio.to_thread(
-            jarvis_web_agent.salvar_credencial_cofre,
-            site_ou_dominio,
-            usuario,
-            senha,
-            apelido,
-        )
-        return res.get("mensagem", "Operação concluída no Cofre do Windows.")
-
-    @function_tool(
-        description=(
-            "Lista os sites e usuários cadastrados no Cofre Seguro do Windows do JARVIS "
-            "(por segurança, nunca exibe nem retorna senhas)."
-        )
-    )
-    async def listar_sites_cofre(self) -> str:
-        itens = await asyncio.to_thread(jarvis_web_agent.listar_credenciais_cofre)
-        if not itens:
-            return "Nenhum site cadastrado ainda no Cofre Seguro do Windows."
-        linhas = [
-            f"- {i.get('apelido', i.get('dominio'))} ({i.get('dominio')}) | Usuário: {i.get('usuario')}"
-            for i in itens
-        ]
-        return "Sites cadastrados no Cofre Seguro do Windows:\n" + "\n".join(linhas)
-
-    @function_tool(
-        description=(
-            "Remove uma credencial salva no Cofre Seguro do Windows (Gerenciador de Credenciais) pelo domínio ou apelido do site."
-        )
-    )
-    async def remover_credencial_site_cofre(self, site_ou_dominio: str) -> str:
-        res = await asyncio.to_thread(
-            jarvis_web_agent.remover_credencial_cofre,
-            site_ou_dominio,
-        )
-        return res.get("mensagem", "Credencial removida.")
-
-    @function_tool(
-        description=(
-            "Agenda uma rotina automática recorrente para o JARVIS entrar em um site pelo Chrome (via Agente Web CDP), "
-            "verificar uma informação ou status (ex.: chamado da MIDE, fatura, pedido) no horário escolhido "
-            "(diário ou de hora em hora) e opcionalmente avisar no Telegram."
-        )
-    )
-    async def agendar_monitoramento_site(
-        self,
-        nome: str,
-        url: str,
-        objetivo: str,
-        horario: str = "09:00",
-        frequencia: str = "diario",
-        notificar_telegram: bool = False,
-    ) -> str:
-        tarefa = await asyncio.to_thread(
-            gerenciador_automacoes.criar_ou_atualizar_agendamento_site,
-            nome=nome,
-            url=url,
-            objetivo=objetivo,
-            horario=horario,
-            frequencia=frequencia,
-            notificar_telegram=notificar_telegram,
-        )
-        freq_txt = "de hora em hora" if tarefa.get("frequencia") == "hora_em_hora" else f"todos os dias às {tarefa.get('horario')}"
-        tg_txt = " com aviso no Telegram" if notificar_telegram else ""
-        return (
-            f"Monitoramento agendado '{tarefa.get('nome')}' (ID {tarefa.get('id')}) criado com sucesso: "
-            f"vai consultar {tarefa.get('url')} {freq_txt}{tg_txt}."
-        )
-
-    async def processar_selecao_pelo_painel(self, modo: str = "resumir") -> None:
-        texto = await asyncio.to_thread(power_tools.capturar_texto_selecionado_windows)
-        if not texto:
-            if self._active_agent_session:
-                await self._active_agent_session.generate_reply(
-                    user_input="Avise brevemente que nenhum texto estava selecionado no computador."
-                )
-            return
-        if self._active_agent_session:
-            await self._active_agent_session.generate_reply(
-                user_input=(
-                    f"O usuário selecionou o seguinte texto na tela e pediu para '{modo}' em Português do Brasil:\n\n"
-                    f"{texto[:2500]}"
-                )
-            )
 
 if __name__ == "__main__":
     agents.cli.run_app(
