@@ -5866,7 +5866,7 @@ class Assistant(Agent):
             "E CARREGA AUTOMATICAMENTE os arquivos (PDFs, contratos, documentos) e o conteúdo real de dentro desse caderno para você conversar focado no assunto. "
             "Use OBRIGATORIAMENTE sempre que o usuário pedir: 'abra o caderno X', 'vamos focar no caderno X', 'vê os arquivos do caderno X', "
             "'você consegue ver os termos/arquivos que coloquei no caderno X?', 'mostra o notebook Y', 'entra no caderno Z'. "
-            "`nome_caderno`: nome ou termo aproximado do caderno (ex.: 'MIDE', 'Porto Panorama', 'Geral'). Se vazio, foca no caderno ativo atual."
+            "`nome_caderno`: nome ou termo aproximado do caderno (ex.: 'Contratos', 'Projeto X', 'Geral'). Se vazio, foca no caderno ativo atual."
         )
     )
     async def abrir_ou_selecionar_caderno(self, nome_caderno: str = "") -> str:
@@ -5897,6 +5897,48 @@ class Assistant(Agent):
                                 pass
                 return f"Não encontrei um caderno com o nome '{nome_caderno}'. Cadernos existentes: {', '.join(existentes) if existentes else 'Geral'}."
             nb_id, nb_nome = resolvido
+
+            # Guarda anti-troca alucinada: se já há um caderno ativo (ex.: MIDE) e o modelo tentar trocar
+            # para OUTRO caderno sem o usuário ter mencionado o nome desse outro caderno na última fala,
+            # mantém o foco no caderno atual!
+            atual_id = self._active_notebook_id or ""
+            ultima_fala = (getattr(self, "_ultima_fala_usuario", "") or "").strip()
+            ultima_ts = float(getattr(self, "_ultima_fala_usuario_ts", 0.0) or 0.0)
+            if (
+                atual_id
+                and atual_id != "geral"
+                and nb_id != atual_id
+                and ultima_fala
+                and (time.monotonic() - ultima_ts) < 120.0
+            ):
+                fala_norm = power_tools._normalizar_texto(ultima_fala)
+                fala_fon = self._chave_fonetica_caderno(ultima_fala)
+                alvo_norm = power_tools._normalizar_texto(nb_nome)
+                alvo_fon = self._chave_fonetica_caderno(nb_nome)
+                tokens_alvo = [t for t in re.split(r"\s+", alvo_norm) if len(t) >= 3]
+                tokens_fon = [t for t in re.split(r"\s+", alvo_fon) if len(t) >= 3]
+                mencionou_novo = (
+                    (alvo_norm and alvo_norm in fala_norm)
+                    or (alvo_fon and alvo_fon in fala_fon)
+                    or any(t in fala_norm for t in tokens_alvo)
+                    or any(t in fala_fon for t in tokens_fon)
+                )
+                if not mencionou_novo:
+                    logger_memoria.warning(
+                        "evento=troca_caderno_bloqueada atual=%s tentado=%s ultima_fala=%s",
+                        atual_id,
+                        nb_id,
+                        ultima_fala,
+                    )
+                    nb_id = atual_id
+                    nb_nome = atual_id.capitalize()
+                    meta_atual = os.path.join(_backend_dir, "workspace_arquivos", "notebooks", nb_id, "notebook.json")
+                    if os.path.isfile(meta_atual):
+                        try:
+                            with open(meta_atual, "r", encoding="utf-8") as fm:
+                                nb_nome = json.load(fm).get("name", nb_nome)
+                        except Exception:
+                            pass
 
         self._active_notebook_id = nb_id
         self._workspace_panel_open = True
@@ -5954,7 +5996,7 @@ class Assistant(Agent):
             "e abre-o imediatamente na tela. "
             "Use sempre que o usuário pedir: 'crie um caderno chamado X', 'crie um notebook com o nome Y', "
             "'cria um caderno novo para tal projeto', 'adiciona um novo caderno'."
-            "`nome_caderno`: o título do novo caderno (ex.: 'Porto Panorama', 'Imposto de Renda 2026', 'Processo X')."
+            "`nome_caderno`: o título do novo caderno (ex.: 'Contratos', 'Imposto de Renda 2026', 'Projeto X')."
         )
     )
     async def criar_novo_caderno(self, nome_caderno: str) -> str:
@@ -6111,7 +6153,7 @@ class Assistant(Agent):
             "6) 'dev_senior' (Engenheiro de Software Sênior e Arquiteto); "
             "7) 'especialista_compras' (Especialista em Compras, Smart Shopping & Personal Shopper); "
             "8) 'jarvis' (JARVIS Executivo Padrão). "
-            "Use sempre que o usuário pedir: 'coloque o advogado e síndico no caderno Porto Panorama', "
+            "Use sempre que o usuário pedir: 'coloque o advogado e síndico no caderno X', "
             "'defina o especialista do caderno como advogado', 'mude o especialista para médico', etc. "
             "`especialista`: nome ou termo do especialista desejado. "
             "`nome_caderno`: nome do caderno (se vazio, usa o caderno atualmente ativo)."
@@ -6246,9 +6288,9 @@ class Assistant(Agent):
         description=(
             "Consulta e lê o histórico completo de conversas, perguntas, análises e pareceres de um Caderno / Notebook específico na Central de Arquivos. "
             "Use OBRIGATORIAMENTE sempre que o usuário perguntar: 'o que a gente conversou da última vez?', "
-            "'o que nós conversamos neste caderno?', 'o que discutimos sobre o Porto Panorama?', "
-            "'qual foi a última coisa que falamos sobre motos/regras/vagas?', 'o que tem registrado no chat desse caderno?'. "
-            "`nome_caderno`: nome do caderno que deseja consultar (se vazio ou 'atual', consulta o caderno ativo no momento, como 'Porto Panorama')."
+            "'o que nós conversamos neste caderno?', 'o que discutimos neste caderno?', "
+            "'qual foi a última coisa que falamos sobre as regras/cláusulas deste documento?', 'o que tem registrado no chat desse caderno?'. "
+            "`nome_caderno`: nome do caderno que deseja consultar (se vazio ou 'atual', consulta o caderno ativo no momento, como 'Projeto X')."
         )
     )
     async def consultar_historico_conversa_caderno(self, nome_caderno: str = "") -> str:
@@ -6268,6 +6310,48 @@ class Assistant(Agent):
             if not resolvido:
                 return f"Não encontrei o caderno '{termo}' para consultar o histórico."
             nb_id, nb_nome = resolvido
+
+            # Guarda anti-troca alucinada: se já há um caderno ativo (ex.: MIDE) e o modelo tentar trocar
+            # para OUTRO caderno sem o usuário ter mencionado o nome desse outro caderno na última fala,
+            # mantém o foco no caderno atual!
+            atual_id = self._active_notebook_id or ""
+            ultima_fala = (getattr(self, "_ultima_fala_usuario", "") or "").strip()
+            ultima_ts = float(getattr(self, "_ultima_fala_usuario_ts", 0.0) or 0.0)
+            if (
+                atual_id
+                and atual_id != "geral"
+                and nb_id != atual_id
+                and ultima_fala
+                and (time.monotonic() - ultima_ts) < 120.0
+            ):
+                fala_norm = power_tools._normalizar_texto(ultima_fala)
+                fala_fon = self._chave_fonetica_caderno(ultima_fala)
+                alvo_norm = power_tools._normalizar_texto(nb_nome)
+                alvo_fon = self._chave_fonetica_caderno(nb_nome)
+                tokens_alvo = [t for t in re.split(r"\s+", alvo_norm) if len(t) >= 3]
+                tokens_fon = [t for t in re.split(r"\s+", alvo_fon) if len(t) >= 3]
+                mencionou_novo = (
+                    (alvo_norm and alvo_norm in fala_norm)
+                    or (alvo_fon and alvo_fon in fala_fon)
+                    or any(t in fala_norm for t in tokens_alvo)
+                    or any(t in fala_fon for t in tokens_fon)
+                )
+                if not mencionou_novo:
+                    logger_memoria.warning(
+                        "evento=troca_caderno_bloqueada atual=%s tentado=%s ultima_fala=%s",
+                        atual_id,
+                        nb_id,
+                        ultima_fala,
+                    )
+                    nb_id = atual_id
+                    nb_nome = atual_id.capitalize()
+                    meta_atual = os.path.join(_backend_dir, "workspace_arquivos", "notebooks", nb_id, "notebook.json")
+                    if os.path.isfile(meta_atual):
+                        try:
+                            with open(meta_atual, "r", encoding="utf-8") as fm:
+                                nb_nome = json.load(fm).get("name", nb_nome)
+                        except Exception:
+                            pass
 
         pasta_nb = os.path.join(_backend_dir, "workspace_arquivos", "notebooks", nb_id)
         chat_path = os.path.join(pasta_nb, "chat_history.json")
@@ -6338,7 +6422,7 @@ class Assistant(Agent):
             "Limpa apenas o histórico de conversas e mensagens de um Caderno / Notebook, "
             "MANTENDO TODOS OS ARQUIVOS E DOCUMENTOS INTACTOS. "
             "Use sempre que o usuário pedir: 'limpe o histórico do caderno X', 'apague as mensagens do caderno tal', "
-            "'limpar a conversa do caderno Porto Panorama', 'zere o chat do caderno'. "
+            "'limpar a conversa do caderno X', 'zere o chat do caderno'. "
             "`nome_caderno`: nome do caderno (se vazio ou 'atual', limpa o caderno ativo no momento)."
         )
     )
@@ -6385,10 +6469,10 @@ class Assistant(Agent):
     @function_tool(
         description=(
             "Move ou transfere um arquivo/documento de um Caderno para outro Caderno na Central de Arquivos. "
-            "Use sempre que o usuário pedir: 'mova o boleto para o caderno Porto Panorama', "
+            "Use sempre que o usuário pedir: 'mova o boleto para o caderno Y', "
             "'transfira o contrato para o caderno tal', 'passa o arquivo X para o caderno Y'. "
             "`nome_arquivo`: nome ou parte do nome do arquivo a ser movido (ex.: 'Boleto_39060.pdf'). "
-            "`caderno_destino`: nome do caderno que receberá o arquivo (ex.: 'Porto Panorama'). "
+            "`caderno_destino`: nome do caderno que receberá o arquivo (ex.: 'Projeto X'). "
             "`caderno_origem`: nome do caderno onde o arquivo está atualmente (se vazio, busca no caderno ativo ou em qualquer caderno)."
         )
     )
@@ -6797,9 +6881,9 @@ class Assistant(Agent):
 
     @function_tool(
         description=(
-            "Lista todos os arquivos e cadernos presentes na Central de Arquivos / Notebooks do Jarvis na tela. "
-            "Use quando o usuário perguntar: 'quais arquivos estão no painel?', 'o que tem na central de arquivos?', "
-            "'quais documentos eu enviei?', 'quais cadernos tenho?'."
+            "Lista os arquivos presentes no Caderno / Notebook ativo na tela (ou de todos os cadernos se nenhum caderno específico estiver focado). "
+            "Use SOMENTE quando o usuário perguntar quais arquivos existem ('quais arquivos estão aqui?', 'quais documentos eu enviei?'). "
+            "Para RESPONDER DÚVIDAS ou ANALISAR o conteúdo dos arquivos/contratos/termos do caderno ativo, use `analisar_ou_processar_arquivo_workspace(comando=...)`."
         )
     )
     async def listar_arquivos_workspace(self) -> str:
@@ -6807,13 +6891,42 @@ class Assistant(Agent):
         if not os.path.isdir(pasta_ws):
             return "A Central de Arquivos está vazia no momento."
 
-        itens = []
         pasta_nb = os.path.join(pasta_ws, "notebooks")
+        nb_ativo = self._active_notebook_id or "geral"
+
+        # Se há um caderno específico ativo, prioriza e isola os arquivos DELE para não misturar assuntos
+        if nb_ativo and nb_ativo != "geral" and os.path.isdir(os.path.join(pasta_nb, nb_ativo)):
+            nb_dir = os.path.join(pasta_nb, nb_ativo)
+            nome_nb = nb_ativo.capitalize()
+            meta_path = os.path.join(nb_dir, "notebook.json")
+            if os.path.isfile(meta_path):
+                try:
+                    with open(meta_path, "r", encoding="utf-8") as fm:
+                        nome_nb = json.load(fm).get("name") or nome_nb
+                except Exception:
+                    pass
+            itens_ativos = []
+            for f in sorted(os.listdir(nb_dir)):
+                if f in ("notebook.json", "chat_history.json"):
+                    continue
+                caminho = os.path.join(nb_dir, f)
+                if os.path.isfile(caminho):
+                    nome_limpo = re.sub(r"^[a-zA-Z0-9]{8}-", "", f)
+                    tamanho_kb = round(os.path.getsize(caminho) / 1024, 1)
+                    itens_ativos.append(f"- {nome_limpo} ({tamanho_kb} KB)")
+            if itens_ativos:
+                return (
+                    f"Arquivos do caderno ativo '{nome_nb}' ({len(itens_ativos)}):\n"
+                    + "\n".join(itens_ativos)
+                    + "\n(Para responder dúvidas sobre o conteúdo destes arquivos, use `analisar_ou_processar_arquivo_workspace`.)"
+                )
+            return f"O caderno ativo '{nome_nb}' ainda não possui arquivos enviados."
+
+        itens = []
         if os.path.isdir(pasta_nb):
             for nb in os.listdir(pasta_nb):
                 nb_dir = os.path.join(pasta_nb, nb)
                 if os.path.isdir(nb_dir):
-                    # Tenta ler nome amigável do notebook.json
                     nome_nb = nb.capitalize()
                     meta_path = os.path.join(nb_dir, "notebook.json")
                     if os.path.isfile(meta_path):
@@ -6832,7 +6945,6 @@ class Assistant(Agent):
                             tamanho_kb = round(os.path.getsize(caminho) / 1024, 1)
                             itens.append(f"- {nome_limpo} ({tamanho_kb} KB) [Caderno: {nome_nb}]")
 
-        # Verifica também arquivos na raiz (legados)
         for f in os.listdir(pasta_ws):
             caminho = os.path.join(pasta_ws, f)
             if os.path.isfile(caminho):
@@ -6912,21 +7024,36 @@ class Assistant(Agent):
 
         arquivos_candidatos = []
         pasta_nb = os.path.join(pasta_ws, "notebooks")
-        if os.path.isdir(pasta_nb):
-            for nb in os.listdir(pasta_nb):
-                nb_dir = os.path.join(pasta_nb, nb)
-                if os.path.isdir(nb_dir):
-                    for f in os.listdir(nb_dir):
-                        if f in ("notebook.json", "chat_history.json"):
-                            continue
-                        caminho = os.path.join(nb_dir, f)
-                        if os.path.isfile(caminho):
-                            arquivos_candidatos.append((os.path.getmtime(caminho), f, caminho))
+        nb_ativo = self._active_notebook_id or ""
+        nb_ativo_dir = os.path.join(pasta_nb, nb_ativo) if (nb_ativo and os.path.isdir(pasta_nb)) else ""
 
-        for f in os.listdir(pasta_ws):
-            caminho = os.path.join(pasta_ws, f)
-            if os.path.isfile(caminho):
-                arquivos_candidatos.append((os.path.getmtime(caminho), f, caminho))
+        # ISOLAMENTO DE CADERNO: se há um caderno ativo com arquivos, analisa EXCLUSIVAMENTE os arquivos dele!
+        # Isso evita misturar PDFs de outros cadernos (ex.: condomínio vs mesa proprietária).
+        if nb_ativo_dir and os.path.isdir(nb_ativo_dir):
+            for f in os.listdir(nb_ativo_dir):
+                if f in ("notebook.json", "chat_history.json"):
+                    continue
+                caminho = os.path.join(nb_ativo_dir, f)
+                if os.path.isfile(caminho):
+                    arquivos_candidatos.append((os.path.getmtime(caminho), f, caminho))
+
+        # Só busca nos demais cadernos se o caderno ativo não tiver arquivos
+        if not arquivos_candidatos:
+            if os.path.isdir(pasta_nb):
+                for nb in os.listdir(pasta_nb):
+                    nb_dir = os.path.join(pasta_nb, nb)
+                    if os.path.isdir(nb_dir):
+                        for f in os.listdir(nb_dir):
+                            if f in ("notebook.json", "chat_history.json"):
+                                continue
+                            caminho = os.path.join(nb_dir, f)
+                            if os.path.isfile(caminho):
+                                arquivos_candidatos.append((os.path.getmtime(caminho), f, caminho))
+
+            for f in os.listdir(pasta_ws):
+                caminho = os.path.join(pasta_ws, f)
+                if os.path.isfile(caminho):
+                    arquivos_candidatos.append((os.path.getmtime(caminho), f, caminho))
 
         if not arquivos_candidatos:
             return "Nenhum arquivo encontrado na Central de Arquivos. Arraste ou cole arquivos no painel."
