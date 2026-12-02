@@ -4128,20 +4128,30 @@ class Assistant(Agent):
 
     @function_tool(
         description=(
-            "Fecha uma aba ou site específico no navegador de internet (ex.: 'drive do google', 'google drive', 'youtube', 'gmail', ou 'atual' para fechar a aba que está aberta na tela). "
-            "Use SEMPRE esta ferramenta quando o usuário pedir para fechar um site, aba, página da web ou serviço como Google Drive, YouTube, Gmail, etc. "
-            "Esta ferramenta fecha APENAS a aba solicitada, preservando todas as outras abas e mantendo o Jarvis ativo."
+            "Fecha uma aba ou site específico no navegador. Por padrão (Opção B), se o Chrome dedicado do JARVIS "
+            "estiver aberto e o usuário NÃO pedir explicitamente 'no meu Chrome', fecha primeiro a aba dentro do "
+            "Chrome dedicado do JARVIS (aceita nome do site, 'atual' ou 'extras' para limpar abas extras). "
+            "Se o usuário disser explicitamente 'no meu Chrome' ou se o Chrome dedicado não estiver aberto, "
+            "fecha a aba no Chrome pessoal do usuário."
         )
     )
-    async def fechar_aba_ou_site(self, site_ou_aba: str = "atual"):
+    async def fechar_aba_ou_site(self, site_ou_aba: str = "atual", no_chrome_pessoal: bool = False):
         alvo = (site_ou_aba or "atual").strip().lower()
-        print(f"[AÇÃO] O Jarvis está fechando a aba/site do navegador: '{alvo}'")
+        print(f"[AÇÃO] O Jarvis está fechando a aba/site do navegador: '{alvo}' (pessoal={no_chrome_pessoal})")
 
-        # 1. Tenta fechar via extensão do Chrome (fecha qualquer aba em segundo plano na mesma janela sem precisar destacar!)
+        # 0. Por padrão (sem pedido explícito de 'meu Chrome'), tenta primeiro no Chrome dedicado do JARVIS
+        if not no_chrome_pessoal and "meu chrome" not in alvo and "pessoal" not in alvo:
+            res_jarvis = await jarvis_web_agent.fechar_aba_chrome_jarvis(alvo)
+            if res_jarvis.get("ok"):
+                return res_jarvis.get("mensagem", f"Aba '{site_ou_aba}' fechada no Chrome do JARVIS.")
+            if res_jarvis.get("aberto") and ("jarvis" in alvo or alvo in {"extras", "outras", "duplicadas", "limpar"}):
+                return res_jarvis.get("mensagem", f"Não encontrei '{site_ou_aba}' no Chrome do JARVIS.")
+
+        # 1. Tenta fechar via extensão do Chrome pessoal
         try:
             fechou = await asyncio.to_thread(jarvis_chrome.close_tab, alvo)
             if fechou:
-                return f"Aba '{site_ou_aba}' fechada com SUCESSO no navegador."
+                return f"Aba '{site_ou_aba}' fechada com SUCESSO no seu Chrome pessoal."
         except Exception as e:
             logger_memoria.warning("evento=fechar_aba_extensao status=falha motivo=%s", e)
 
@@ -11297,6 +11307,17 @@ class Assistant(Agent):
             f"Chrome conectado ao Agente Web ({info.get('total_abas', 0)} abas abertas):\n"
             + "\n".join(titulos)
         )
+
+    @function_tool(
+        description=(
+            "Fecha EXCLUSIVAMENTE o navegador Chrome dedicado do JARVIS sem nunca encerrar o Chrome pessoal "
+            "do usuário. Use quando o usuário pedir para fechar o navegador do Jarvis ou fechar o navegador "
+            "após uma consulta do Agente Web."
+        )
+    )
+    async def fechar_navegador_jarvis(self) -> str:
+        res = await jarvis_web_agent.fechar_navegador_chrome_jarvis()
+        return res.get("mensagem", "Chrome dedicado do JARVIS fechado.")
 
     @function_tool(
         description=(

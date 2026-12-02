@@ -60,6 +60,7 @@ DOMINIOS_HUB: dict[str, dict[str, Any]] = {
             "remover_credencial_site_cofre",
             "agendar_monitoramento_site",
             "fechar_aba_ou_site",
+            "fechar_navegador_jarvis",
             "pesquisar_noticias_tempo_real",
             "pesquisar_e_comparar_compras",
             "pesquisar_assunto_para_aula",
