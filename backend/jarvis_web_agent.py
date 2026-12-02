@@ -22,6 +22,8 @@ import json
 import logging
 import os
 import re
+import shutil
+import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -33,11 +35,17 @@ logger = logging.getLogger("jarvis_web_agent")
 
 _COFRE_SERVICE_PREFIX = "JARVIS_WEB_COFRE::"
 _COFRE_INDEX_PATH = Path(__file__).parent / "cofre_sites_index.json"
+_JARVIS_CHROME_PORT = int(os.environ.get("JARVIS_CHROME_PORT", "9223"))
+_JARVIS_CHROME_PROFILE_DIR = Path(
+    os.environ.get("JARVIS_CHROME_PROFILE_DIR")
+    or str(Path(os.environ.get("LOCALAPPDATA") or str(Path.home())) / "JARVIS_Chrome_Profile")
+)
 
-# Conexão CDP persistente: evita que o Chrome 136+ peça "Permitir depuração remota" a cada comando
+# Contexto persistente do Chrome dedicado do JARVIS (ZERO popup 'Permitir', logins salvos para sempre)
 _PERSISTENT_PW: Any = None
+_PERSISTENT_CONTEXT: Any = None
 _PERSISTENT_BROWSER: Any = None
-_PERSISTENT_CDP_URL: str = ""
+_PERSISTENT_MODE: str = ""
 _CDP_LOCK: asyncio.Lock | None = None
 
 
@@ -48,43 +56,64 @@ def _get_cdp_lock() -> asyncio.Lock:
     return _CDP_LOCK
 
 
-async def _obter_browser_cdp_persistente(timeout_ms: int = 35000) -> tuple[Any, str]:
+async def _obter_contexto_chrome_jarvis(timeout_ms: int = 35000) -> tuple[Any, str]:
     """
-    Retorna a instância Playwright Browser conectada via CDP, reutilizando a conexão
-    já autorizada pelo usuário no Chrome para não disparar o popup 'Permitir' novamente.
+    Retorna o BrowserContext persistente do JARVIS:
+    - Padrão (recomendado): abre/reutiliza o Google Chrome real com perfil dedicado
+      `%LOCALAPPDATA%\\JARVIS_Chrome_Profile` via `launch_persistent_context(channel="chrome")`.
+      Zero popup 'Permitir', zero configuração manual e todos os logins persistem entre reinícios.
+    - Opcional (`JARVIS_CHROME_USE_DEFAULT_PROFILE=1` ou `JARVIS_CHROME_CDP_URL`): conecta via CDP.
     """
-    global _PERSISTENT_PW, _PERSISTENT_BROWSER, _PERSISTENT_CDP_URL
+    global _PERSISTENT_PW, _PERSISTENT_CONTEXT, _PERSISTENT_BROWSER, _PERSISTENT_MODE
 
-    cdp_url, origem = descobrir_url_cdp_chrome()
-    if not cdp_url:
-        raise RuntimeError(origem)
+    usar_cdp = (
+        (os.environ.get("JARVIS_CHROME_USE_DEFAULT_PROFILE") or "").strip() == "1"
+        or bool((os.environ.get("JARVIS_CHROME_CDP_URL") or "").strip())
+    )
 
     lock = _get_cdp_lock()
     async with lock:
-        if _PERSISTENT_BROWSER is not None and _PERSISTENT_CDP_URL == cdp_url:
+        # Reutiliza contexto já aberto e saudável
+        if _PERSISTENT_CONTEXT is not None:
             try:
-                if _PERSISTENT_BROWSER.is_connected():
-                    return _PERSISTENT_BROWSER, origem
+                # Verifica se o contexto ainda responde
+                _ = _PERSISTENT_CONTEXT.pages
+                return _PERSISTENT_CONTEXT, _PERSISTENT_MODE
             except Exception:
-                pass
-
-        # Limpa conexão antiga se caiu ou mudou o DevToolsActivePort
-        if _PERSISTENT_BROWSER is not None:
-            try:
-                await _PERSISTENT_BROWSER.close()
-            except Exception:
-                pass
-            _PERSISTENT_BROWSER = None
+                _PERSISTENT_CONTEXT = None
 
         if _PERSISTENT_PW is None:
             from playwright.async_api import async_playwright
             _PERSISTENT_PW = await async_playwright().start()
 
-        _PERSISTENT_BROWSER = await _PERSISTENT_PW.chromium.connect_over_cdp(
-            cdp_url, timeout=timeout_ms
+        if usar_cdp:
+            cdp_url, origem = descobrir_url_cdp_chrome()
+            if not cdp_url:
+                raise RuntimeError(origem)
+            _PERSISTENT_BROWSER = await _PERSISTENT_PW.chromium.connect_over_cdp(
+                cdp_url, timeout=timeout_ms
+            )
+            if not _PERSISTENT_BROWSER.contexts:
+                raise RuntimeError("Nenhuma janela aberta no Chrome conectado via CDP.")
+            _PERSISTENT_CONTEXT = _PERSISTENT_BROWSER.contexts[0]
+            _PERSISTENT_MODE = f"cdp:{origem}"
+            return _PERSISTENT_CONTEXT, _PERSISTENT_MODE
+
+        # Modo padrão: Chrome dedicado persistente (ZERO popup 'Permitir' nunca!)
+        _JARVIS_CHROME_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+        _PERSISTENT_CONTEXT = await _PERSISTENT_PW.chromium.launch_persistent_context(
+            user_data_dir=str(_JARVIS_CHROME_PROFILE_DIR),
+            channel="chrome",
+            headless=False,
+            no_viewport=True,
+            args=[
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-blink-features=AutomationControlled",
+            ],
         )
-        _PERSISTENT_CDP_URL = cdp_url
-        return _PERSISTENT_BROWSER, origem
+        _PERSISTENT_MODE = f"jarvis_chrome_persistente:{_JARVIS_CHROME_PROFILE_DIR}"
+        return _PERSISTENT_CONTEXT, _PERSISTENT_MODE
 
 _MODELOS_WEB_AGENT_PADRAO = (
     "gemini-3.8-flash",
@@ -234,17 +263,94 @@ def _candidatos_devtools_active_port() -> list[Path]:
     return caminhos
 
 
+def _encontrar_executavel_chrome() -> str | None:
+    """Localiza o executável do Google Chrome no Windows."""
+    candidatos = [
+        Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+        Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+    ]
+    for c in candidatos:
+        if c.exists():
+            return str(c)
+    return shutil.which("chrome") or shutil.which("chrome.exe")
+
+
+def _consultar_cdp_http(porta: int, timeout: float = 1.2) -> str | None:
+    try:
+        resp = httpx.get(f"http://127.0.0.1:{porta}/json/version", timeout=timeout)
+        if resp.status_code == 200:
+            dados = resp.json()
+            ws_url = dados.get("webSocketDebuggerUrl")
+            return ws_url or f"http://127.0.0.1:{porta}"
+    except Exception:
+        pass
+    return None
+
+
+def _garantir_chrome_dedicado_jarvis() -> tuple[str | None, str]:
+    """
+    Garante que o Chrome dedicado do JARVIS esteja rodando na porta `_JARVIS_CHROME_PORT`
+    com perfil persistente próprio (`JARVIS_Chrome_Profile`).
+    Vantagens: ZERO popup de 'Permitir depuração remota', logins persistem entre reinícios
+    e não interfere nas abas pessoais do usuário.
+    """
+    ws_existente = _consultar_cdp_http(_JARVIS_CHROME_PORT)
+    if ws_existente:
+        return ws_existente, f"jarvis_chrome_dedicado:{_JARVIS_CHROME_PORT}"
+
+    chrome_exe = _encontrar_executavel_chrome()
+    if not chrome_exe:
+        return None, "Executável do Google Chrome não encontrado neste computador."
+
+    try:
+        _JARVIS_CHROME_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            chrome_exe,
+            f"--remote-debugging-port={_JARVIS_CHROME_PORT}",
+            f"--user-data-dir={_JARVIS_CHROME_PROFILE_DIR}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-session-crashed-bubble",
+        ]
+        creationflags = 0
+        if os.name == "nt":
+            creationflags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        subprocess.Popen(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=creationflags,
+        )
+        # Aguarda o Chrome dedicado subir e expor o endpoint CDP
+        for _ in range(30):
+            time.sleep(0.35)
+            ws_novo = _consultar_cdp_http(_JARVIS_CHROME_PORT, timeout=0.8)
+            if ws_novo:
+                return ws_novo, f"jarvis_chrome_dedicado:{_JARVIS_CHROME_PORT}"
+        return None, f"Chrome dedicado do JARVIS demorou para responder na porta {_JARVIS_CHROME_PORT}."
+    except Exception as e:
+        return None, f"Falha ao iniciar o Chrome dedicado do JARVIS: {e}"
+
+
 def descobrir_url_cdp_chrome() -> tuple[str | None, str]:
     """
-    Descobre a URL CDP (ws:// ou http://) do Google Chrome com depuração remota ativa.
-
-    Retorna (cdp_url, origem). Se não encontrar, retorna (None, motivo).
+    Descobre (ou inicia automaticamente) a URL CDP do Chrome dedicado do JARVIS.
+    Se `JARVIS_CHROME_USE_DEFAULT_PROFILE=1` estiver definido, tenta primeiro o perfil padrão.
     """
     env_url = (os.environ.get("JARVIS_CHROME_CDP_URL") or "").strip()
     if env_url:
         return env_url, "env:JARVIS_CHROME_CDP_URL"
 
-    # 1) Chrome 136+ com chrome://inspect/#remote-debugging grava DevToolsActivePort
+    usar_perfil_padrao = (os.environ.get("JARVIS_CHROME_USE_DEFAULT_PROFILE") or "").strip() == "1"
+
+    # Modo padrão (recomendado): Chrome dedicado do JARVIS na porta 9223 (ZERO popup 'Permitir')
+    if not usar_perfil_padrao:
+        ws_ded, origem_ded = _garantir_chrome_dedicado_jarvis()
+        if ws_ded:
+            return ws_ded, origem_ded
+
+    # Fallback: DevToolsActivePort do perfil padrão (Chrome 136+)
     for arquivo in _candidatos_devtools_active_port():
         try:
             if arquivo.exists():
@@ -255,53 +361,38 @@ def descobrir_url_cdp_chrome() -> tuple[str | None, str]:
         except Exception as e:
             logger.debug("Falha lendo %s: %s", arquivo, e)
 
-    # 2) Fallback: Chrome iniciado com --remote-debugging-port=9222
-    for porta in (9222, 9223):
-        try:
-            resp = httpx.get(f"http://127.0.0.1:{porta}/json/version", timeout=1.5)
-            if resp.status_code == 200:
-                dados = resp.json()
-                ws_url = dados.get("webSocketDebuggerUrl")
-                if ws_url:
-                    return ws_url, f"http://127.0.0.1:{porta}/json/version"
-                return f"http://127.0.0.1:{porta}", f"http://127.0.0.1:{porta}"
-        except Exception:
-            continue
+    # Fallback HTTP 9222/9223
+    for porta in (_JARVIS_CHROME_PORT, 9222):
+        ws_http = _consultar_cdp_http(porta)
+        if ws_http:
+            return ws_http, f"http://127.0.0.1:{porta}/json/version"
 
     return (
         None,
-        "Google Chrome não está com a depuração remota ativa. Abra o Chrome, acesse "
-        "chrome://inspect/#remote-debugging e ative a depuração remota.",
+        "Não foi possível conectar ou iniciar o Google Chrome dedicado do JARVIS.",
     )
 
 
 async def verificar_conexao_chrome_cdp() -> dict[str, Any]:
-    """Testa rapidamente se o Playwright consegue conectar ao Chrome do usuário via CDP (reutilizando conexão persistente)."""
+    """Verifica/inicia o Chrome dedicado do JARVIS e lista as abas abertas (zero popup)."""
     try:
-        browser, origem = await _obter_browser_cdp_persistente(timeout_ms=35000)
-        contexts = browser.contexts
+        context, origem = await _obter_contexto_chrome_jarvis(timeout_ms=35000)
         paginas = []
-        for ctx in contexts:
-            for p in ctx.pages:
-                try:
-                    paginas.append({"url": p.url, "titulo": await p.title()})
-                except Exception:
-                    paginas.append({"url": p.url, "titulo": ""})
+        for p in context.pages:
+            try:
+                paginas.append({"url": p.url, "titulo": await p.title()})
+            except Exception:
+                paginas.append({"url": p.url, "titulo": ""})
         return {
             "conectado": True,
             "origem": origem,
-            "cdp_url": _PERSISTENT_CDP_URL,
             "total_abas": len(paginas),
             "abas": paginas[:15],
         }
     except Exception as e:
         return {
             "conectado": False,
-            "erro": (
-                f"Não foi possível conectar ao Chrome via CDP ({e}). "
-                "Confirme que o Chrome está aberto com chrome://inspect/#remote-debugging ativado "
-                "e clique em 'Permitir' se o Chrome exibir o aviso na tela."
-            ),
+            "erro": f"Não foi possível iniciar/conectar ao Chrome do JARVIS ({e}).",
         }
 
 
@@ -744,38 +835,13 @@ async def executar_agente_web(
         }
 
     max_passos = max(1, min(int(max_passos or 10), 18))
-    cdp_url, origem = descobrir_url_cdp_chrome()
-    if not cdp_url:
-        return {
-            "ok": False,
-            "status": "erro",
-            "resumo": origem,
-        }
-
-    try:
-        from playwright.async_api import async_playwright
-    except ImportError:
-        return {
-            "ok": False,
-            "status": "erro",
-            "resumo": "O Playwright não está instalado no ambiente Python do JARVIS.",
-        }
 
     inicio = time.monotonic()
     historico: list[dict[str, Any]] = []
     login_tentado_dominios: set[str] = set()
 
     try:
-        browser, origem = await _obter_browser_cdp_persistente(timeout_ms=35000)
-
-        if not browser.contexts:
-            return {
-                "ok": False,
-                "status": "erro",
-                "resumo": "Não encontrei nenhuma janela aberta no Chrome conectado via CDP.",
-            }
-
-        context = browser.contexts[0]
+        context, origem = await _obter_contexto_chrome_jarvis(timeout_ms=35000)
         url_norm = _normalizar_url(url)
         page = None
 
