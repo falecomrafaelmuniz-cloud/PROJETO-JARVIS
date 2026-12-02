@@ -5718,16 +5718,95 @@ class Assistant(Agent):
             return f"Texto inserido e enviado com Enter: '{preview}'."
         return f"Texto inserido no cursor: '{preview}'."
 
+    @staticmethod
+    def _chave_fonetica_caderno(texto: str) -> str:
+        t = unicodedata.normalize("NFKD", (texto or "").lower())
+        t = "".join(c for c in t if not unicodedata.combining(c))
+        t = re.sub(r"[^a-z0-9\s]+", " ", t)
+        t = re.sub(r"\s+", " ", t).strip()
+        # Equivalências fonéticas comuns de transcrição STT em pt-BR (ex.: "midi" <-> "mide")
+        t = t.replace("ph", "f").replace("y", "i").replace("k", "c").replace("w", "v")
+        t = t.replace("z", "s").replace("e", "i").replace("o", "u")
+        t = re.sub(r"(.)\1+", r"\1", t)
+        return t
+
+    def _extrair_contexto_arquivos_caderno(
+        self, nb_id: str, max_chars_total: int = 12000, max_chars_por_arquivo: int = 6000
+    ) -> tuple[list[str], str]:
+        """Lista os arquivos de um caderno e extrai o texto dos documentos (PDF/DOCX/TXT) para contexto imediato."""
+        pasta_nb = os.path.join(_backend_dir, "workspace_arquivos", "notebooks", nb_id)
+        if not os.path.isdir(pasta_nb):
+            return [], ""
+
+        nomes_arquivos: list[str] = []
+        trechos: list[str] = []
+        total_usado = 0
+
+        for fname in sorted(os.listdir(pasta_nb)):
+            if fname in ("notebook.json", "chat_history.json"):
+                continue
+            caminho = os.path.join(pasta_nb, fname)
+            if not os.path.isfile(caminho):
+                continue
+            nome_limpo = re.sub(r"^[a-zA-Z0-9]{8}-", "", fname)
+            tamanho_kb = round(os.path.getsize(caminho) / 1024, 1)
+            nomes_arquivos.append(f"{nome_limpo} ({tamanho_kb} KB)")
+
+            if total_usado >= max_chars_total:
+                continue
+
+            ext = os.path.splitext(fname)[1].lower()
+            texto_extraido = ""
+            try:
+                if ext == ".pdf" and pypdf is not None:
+                    reader = pypdf.PdfReader(caminho)
+                    partes_pdf = []
+                    for idx, pg in enumerate(reader.pages[:20]):
+                        t_pg = (pg.extract_text() or "").strip()
+                        if t_pg:
+                            partes_pdf.append(f"[Pág. {idx + 1}] {t_pg}")
+                        if sum(len(x) for x in partes_pdf) >= max_chars_por_arquivo:
+                            break
+                    texto_extraido = "\n".join(partes_pdf)
+                elif ext in (".txt", ".md", ".csv", ".json", ".log"):
+                    with open(caminho, "r", encoding="utf-8", errors="ignore") as ftxt:
+                        texto_extraido = ftxt.read(max_chars_por_arquivo)
+                elif ext in (".docx", ".xlsx", ".xls"):
+                    texto_extraido = power_tools.ler_documento_office_local(caminho) or ""
+            except Exception as err_ext:
+                logger_memoria.warning("evento=extrair_arquivo_caderno arquivo=%s erro=%s", nome_limpo, err_ext)
+
+            texto_extraido = re.sub(r"\s{3,}", "\n", texto_extraido).strip()
+            if texto_extraido:
+                restante = min(max_chars_por_arquivo, max_chars_total - total_usado)
+                recorte = texto_extraido[:restante]
+                if len(texto_extraido) > restante:
+                    recorte += "\n... [documento continua — use analisar_ou_processar_arquivo_workspace para detalhes de seções específicas]"
+                trechos.append(f"=== ARQUIVO: {nome_limpo} ===\n{recorte}")
+                total_usado += len(recorte)
+
+        return nomes_arquivos, "\n\n".join(trechos)
+
     def _resolver_caderno_por_nome(self, termo: str) -> tuple[str, str] | None:
-        """Resolve o ID e o Nome amigável de um caderno a partir de um termo buscado (ex.: 'porto panorama' -> ('porto-panorama-mwi8nju3', 'PORTO PANORAMA'))"""
+        """Resolve o ID e o Nome amigável de um caderno com busca exata, parcial, fonética e aproximada (ex.: 'midi' -> 'MIDE')."""
+        import difflib
+
         pasta_nb = os.path.join(_backend_dir, "workspace_arquivos", "notebooks")
         if not os.path.isdir(pasta_nb):
             return None
 
-        termo_limpo = termo.lower().strip()
-        termo_busca = re.sub(r"\b(caderno|notebook|do|da|de|dos|das|o|a|os|as|painel|abra|abre|mostrar|mostre|entra|seleciona)\b", "", termo_limpo).strip()
+        termo_limpo = (termo or "").lower().strip()
+        termo_busca = re.sub(
+            r"\b(caderno|notebook|do|da|de|dos|das|o|a|os|as|painel|abra|abre|mostrar|mostre|entra|seleciona|focar|foca|no|na|arquivo|arquivos)\b",
+            " ",
+            termo_limpo,
+        )
+        termo_busca = re.sub(r"\s+", " ", termo_busca).strip()
         if not termo_busca:
             termo_busca = termo_limpo
+
+        termo_norm = power_tools._normalizar_texto(termo_busca)
+        termo_fon = self._chave_fonetica_caderno(termo_busca)
 
         candidatos = []
         for nb_id in os.listdir(pasta_nb):
@@ -5744,42 +5823,81 @@ class Assistant(Agent):
                         pass
                 candidatos.append((nb_id, nome))
 
+        # 1. Match exato (normalizado)
         for nb_id, nome in candidatos:
-            if termo_busca == nome.lower() or termo_busca == nb_id.lower():
+            nome_norm = power_tools._normalizar_texto(nome)
+            id_norm = power_tools._normalizar_texto(nb_id)
+            if termo_norm and (termo_norm == nome_norm or termo_norm == id_norm):
                 return nb_id, nome
 
+        # 2. Match por substring normalizada
         for nb_id, nome in candidatos:
-            if termo_busca in nome.lower() or termo_busca in nb_id.lower() or nome.lower() in termo_busca:
+            nome_norm = power_tools._normalizar_texto(nome)
+            id_norm = power_tools._normalizar_texto(nb_id)
+            if termo_norm and (termo_norm in nome_norm or termo_norm in id_norm or (len(nome_norm) >= 3 and nome_norm in termo_norm)):
                 return nb_id, nome
+
+        # 3. Match fonético exato (ex.: "MIDI" -> "MIDE")
+        if termo_fon:
+            for nb_id, nome in candidatos:
+                if termo_fon == self._chave_fonetica_caderno(nome):
+                    return nb_id, nome
+
+        # 4. Match por similaridade aproximada (difflib)
+        melhor_score = 0.0
+        melhor_cand = None
+        for nb_id, nome in candidatos:
+            nome_norm = power_tools._normalizar_texto(nome)
+            s1 = difflib.SequenceMatcher(None, termo_norm, nome_norm).ratio()
+            s2 = difflib.SequenceMatcher(None, termo_fon, self._chave_fonetica_caderno(nome)).ratio()
+            score = max(s1, s2)
+            if score > melhor_score:
+                melhor_score = score
+                melhor_cand = (nb_id, nome)
+
+        if melhor_cand and melhor_score >= 0.72:
+            return melhor_cand
 
         return None
 
     @function_tool(
         description=(
-            "Abre a Central de Arquivos na tela e seleciona/abre diretamente um caderno ou notebook específico pelo nome "
-            "(ex.: 'Porto Panorama', 'Imóvel', 'Geral', 'Contrato'). "
-            "Use OBRIGATORIAMENTE sempre que o usuário pedir: 'abra o caderno X', 'mostra o notebook Y', "
-            "'entra no caderno Z', 'seleciona o caderno Porto Panorama', 'abre o caderno do Porto Panorama'."
-            "`nome_caderno`: o nome ou termo de busca do caderno (ex.: 'Porto Panorama', 'Geral')."
+            "Abre e FOCA na Central de Arquivos em um caderno/notebook específico pelo nome (aceita variações fonéticas, ex.: 'MIDI' encontra 'MIDE') "
+            "E CARREGA AUTOMATICAMENTE os arquivos (PDFs, contratos, documentos) e o conteúdo real de dentro desse caderno para você conversar focado no assunto. "
+            "Use OBRIGATORIAMENTE sempre que o usuário pedir: 'abra o caderno X', 'vamos focar no caderno X', 'vê os arquivos do caderno X', "
+            "'você consegue ver os termos/arquivos que coloquei no caderno X?', 'mostra o notebook Y', 'entra no caderno Z'. "
+            "`nome_caderno`: nome ou termo aproximado do caderno (ex.: 'MIDE', 'Porto Panorama', 'Geral'). Se vazio, foca no caderno ativo atual."
         )
     )
-    async def abrir_ou_selecionar_caderno(self, nome_caderno: str) -> str:
-        resolvido = self._resolver_caderno_por_nome(nome_caderno)
-        if not resolvido:
-            pasta_nb = os.path.join(_backend_dir, "workspace_arquivos", "notebooks")
-            existentes = []
-            if os.path.isdir(pasta_nb):
-                for f in os.listdir(pasta_nb):
-                    meta_p = os.path.join(pasta_nb, f, "notebook.json")
-                    if os.path.isfile(meta_p):
-                        try:
-                            with open(meta_p, "r", encoding="utf-8") as fm:
-                                existentes.append(json.load(fm).get("name", f))
-                        except Exception:
-                            pass
-            return f"Não encontrei um caderno com o nome '{nome_caderno}'. Cadernos existentes: {', '.join(existentes) if existentes else 'Geral'}."
+    async def abrir_ou_selecionar_caderno(self, nome_caderno: str = "") -> str:
+        termo = (nome_caderno or "").strip()
+        if not termo or termo.lower() in ("atual", "este", "aberto", "painel"):
+            nb_id = self._active_notebook_id or "geral"
+            nb_nome = nb_id.capitalize()
+            meta_p = os.path.join(_backend_dir, "workspace_arquivos", "notebooks", nb_id, "notebook.json")
+            if os.path.isfile(meta_p):
+                try:
+                    with open(meta_p, "r", encoding="utf-8") as fm:
+                        nb_nome = json.load(fm).get("name", nb_nome)
+                except Exception:
+                    pass
+        else:
+            resolvido = self._resolver_caderno_por_nome(termo)
+            if not resolvido:
+                pasta_nb = os.path.join(_backend_dir, "workspace_arquivos", "notebooks")
+                existentes = []
+                if os.path.isdir(pasta_nb):
+                    for f in os.listdir(pasta_nb):
+                        meta_p = os.path.join(pasta_nb, f, "notebook.json")
+                        if os.path.isfile(meta_p):
+                            try:
+                                with open(meta_p, "r", encoding="utf-8") as fm:
+                                    existentes.append(json.load(fm).get("name", f))
+                            except Exception:
+                                pass
+                return f"Não encontrei um caderno com o nome '{nome_caderno}'. Cadernos existentes: {', '.join(existentes) if existentes else 'Geral'}."
+            nb_id, nb_nome = resolvido
 
-        nb_id, nb_nome = resolvido
         self._active_notebook_id = nb_id
         self._workspace_panel_open = True
 
@@ -5811,7 +5929,24 @@ class Assistant(Agent):
         except Exception as e:
             logger_memoria.error("evento=abrir_caderno erro=%s", e)
 
-        return f"Caderno '{nb_nome}' aberto na tela com sucesso."
+        nomes_arqs, conteudo_arqs = await asyncio.to_thread(
+            self._extrair_contexto_arquivos_caderno, nb_id
+        )
+        if not nomes_arqs:
+            return (
+                f"Caderno '{nb_nome}' aberto e focado na tela. "
+                "No momento ele ainda não possui arquivos enviados. O usuário pode arrastar PDFs, contratos ou imagens para dentro dele."
+            )
+
+        lista_fmt = "\n".join(f"- {n}" for n in nomes_arqs)
+        bloco = (
+            f"Caderno '{nb_nome}' aberto e focado na tela!\n"
+            f"Arquivos dentro do caderno '{nb_nome}' ({len(nomes_arqs)}):\n{lista_fmt}\n\n"
+            "INSTRUÇÃO DE FOCO: A partir de agora, foque EXCLUSIVAMENTE neste caderno e nos arquivos abaixo "
+            "(não misture assuntos de outros cadernos). Confirme ao usuário os arquivos que você está vendo e converse usando o conteúdo real deles:\n\n"
+            f"{conteudo_arqs}"
+        )
+        return bloco
 
     @function_tool(
         description=(
@@ -6136,18 +6271,32 @@ class Assistant(Agent):
 
         pasta_nb = os.path.join(_backend_dir, "workspace_arquivos", "notebooks", nb_id)
         chat_path = os.path.join(pasta_nb, "chat_history.json")
+        nomes_arqs, conteudo_arqs = await asyncio.to_thread(
+            self._extrair_contexto_arquivos_caderno, nb_id, 8000, 4000
+        )
+        bloco_arquivos = ""
+        if nomes_arqs:
+            lista_fmt = "\n".join(f"- {n}" for n in nomes_arqs)
+            bloco_arquivos = (
+                f"\n\nArquivos presentes no caderno '{nb_nome}' ({len(nomes_arqs)}):\n{lista_fmt}\n\n"
+                f"Conteúdo extraído dos arquivos do caderno '{nb_nome}':\n{conteudo_arqs}"
+            )
 
         if not os.path.isfile(chat_path):
-            return f"O caderno '{nb_nome}' ainda não possui histórico de conversas."
+            if bloco_arquivos:
+                return f"O caderno '{nb_nome}' ainda não tem histórico de chat, MAS possui arquivos carregados:{bloco_arquivos}"
+            return f"O caderno '{nb_nome}' ainda não possui histórico de conversas nem arquivos."
 
         try:
             with open(chat_path, "r", encoding="utf-8") as fch:
                 msgs = json.load(fch)
         except Exception as e:
-            return f"Não foi possível ler as conversas do caderno '{nb_nome}' ({e})."
+            return f"Não foi possível ler as conversas do caderno '{nb_nome}' ({e}).{bloco_arquivos}"
 
         if not isinstance(msgs, list) or not msgs:
-            return f"O caderno '{nb_nome}' está vazio no momento (nenhuma conversa registrada)."
+            if bloco_arquivos:
+                return f"O caderno '{nb_nome}' ainda não tem conversas no chat, MAS possui arquivos carregados:{bloco_arquivos}"
+            return f"O caderno '{nb_nome}' está vazio no momento (nenhuma conversa nem arquivo registrado)."
 
         # Filtra mensagens válidas e relevantes (removendo ruídos pontuais)
         mensagens_relevantes = []
@@ -6164,6 +6313,8 @@ class Assistant(Agent):
             })
 
         if not mensagens_relevantes:
+            if bloco_arquivos:
+                return f"O caderno '{nb_nome}' ainda não tem conversas registradas, MAS possui arquivos carregados:{bloco_arquivos}"
             return f"O caderno '{nb_nome}' não tem conversas substantivas registradas ainda."
 
         # Pega as últimas 10 mensagens mais relevantes
@@ -6178,6 +6329,7 @@ class Assistant(Agent):
         resultado = (
             f"Histórico de conversas do caderno '{nb_nome}' (total de {len(mensagens_relevantes)} interações):\n\n"
             + "\n\n".join(bloco_formatado)
+            + bloco_arquivos
         )
         return resultado
 
