@@ -4184,7 +4184,32 @@ class Assistant(Agent):
         if nome_limpo in processos_protegidos:
             return f"Aviso: O processo '{nome_limpo}' é essencial para o funcionamento do Jarvis e não pode ser finalizado."
 
-        # Se pediu para fechar o navegador, fecha apenas a aba atual para não derrubar a chamada do Jarvis
+        # Fechamento isolado: Chrome do JARVIS vs Chrome pessoal (nunca derruba um quando pede o outro!)
+        if any(k in nome_limpo for k in ("chrome do jarvis", "navegador do jarvis", "seu chrome", "seu navegador")):
+            return await self.fechar_navegador_jarvis()
+
+        if any(k in nome_limpo for k in ("meu chrome", "chrome pessoal", "meu navegador")):
+            def _fechar_somente_chrome_pessoal() -> int:
+                fechados = 0
+                for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+                    try:
+                        if (proc.info.get("name") or "").lower() != "chrome.exe":
+                            continue
+                        cmd_str = " ".join(proc.info.get("cmdline") or []).lower()
+                        if "jarvis_chrome_profile" in cmd_str:
+                            continue  # Protege o Chrome dedicado do JARVIS!
+                        proc.terminate()
+                        fechados += 1
+                    except Exception:
+                        continue
+                return fechados
+
+            qtd = await asyncio.to_thread(_fechar_somente_chrome_pessoal)
+            if qtd > 0:
+                return "Seu Chrome pessoal foi fechado com sucesso, mantendo o Chrome dedicado do JARVIS protegido."
+            return "Seu Chrome pessoal já estava fechado."
+
+        # Se pediu para fechar o navegador genérico, fecha apenas a aba atual para não derrubar o outro Chrome
         if nome_limpo in {"chrome", "google chrome", "navegador", "edge", "msedge", "brave", "firefox"}:
             return await self.fechar_aba_ou_site("atual")
 

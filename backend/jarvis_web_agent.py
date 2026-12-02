@@ -370,17 +370,35 @@ def _sincronizar_tema_chrome_pessoal() -> None:
         logger.debug("Aviso ao sincronizar tema visual do Chrome: %s", e)
 
 
+def _contexto_esta_vivo(ctx: Any) -> bool:
+    """Verifica de verdade se o Chrome dedicado ainda está vivo (não foi fechado no X nem por fora)."""
+    if ctx is None:
+        return False
+    try:
+        paginas = list(ctx.pages)
+        if not paginas:
+            return False
+        # Testa uma avaliação mínima na última página para detectar browser morto
+        paginas[-1].evaluate("1")
+        return True
+    except Exception:
+        return False
+
+
 def _obter_contexto_sync() -> tuple[Any, str]:
     """Abre ou reutiliza o Chrome dedicado persistente do JARVIS (executado na thread _PW_EXECUTOR)."""
     global _PW_INSTANCE, _PW_CONTEXT, _PW_MODE
 
     with _PW_STATE_LOCK:
         if _PW_CONTEXT is not None:
-            try:
-                _ = _PW_CONTEXT.pages
+            if _contexto_esta_vivo(_PW_CONTEXT):
                 return _PW_CONTEXT, _PW_MODE
+            # Contexto morreu (ex.: janela fechada no X) -> limpa antes de relançar
+            try:
+                _PW_CONTEXT.close()
             except Exception:
-                _PW_CONTEXT = None
+                pass
+            _PW_CONTEXT = None
 
         if _PW_INSTANCE is None:
             from playwright.sync_api import sync_playwright
@@ -512,24 +530,23 @@ async def fechar_navegador_chrome_jarvis() -> dict[str, Any]:
 
 def _abrir_navegador_chrome_jarvis_sync() -> dict[str, Any]:
     """Abre (ou traz para frente) o Chrome dedicado do JARVIS sem mexer no Chrome pessoal."""
-    try:
-        context, _origem = _obter_contexto_sync()
-        paginas = list(context.pages)
-        if not paginas:
-            p = context.new_page()
-        else:
-            p = paginas[-1]
+    for tentativa in range(2):
         try:
+            context, _origem = _obter_contexto_sync()
+            paginas = list(context.pages)
+            p = paginas[-1] if paginas else context.new_page()
             p.bring_to_front()
-        except Exception:
-            pass
-        return {
-            "ok": True,
-            "total_abas": len(context.pages),
-            "mensagem": f"Chrome dedicado do JARVIS aberto na tela ({len(context.pages)} aba(s)).",
-        }
-    except Exception as e:
-        return {"ok": False, "mensagem": f"Não foi possível abrir o Chrome dedicado do JARVIS ({e})."}
+            return {
+                "ok": True,
+                "total_abas": len(context.pages),
+                "mensagem": f"Chrome dedicado do JARVIS aberto na tela ({len(context.pages)} aba(s)).",
+            }
+        except Exception as e:
+            if tentativa == 0:
+                _fechar_contexto_sync()
+                continue
+            return {"ok": False, "mensagem": f"Não foi possível abrir o Chrome dedicado do JARVIS ({e})."}
+    return {"ok": False, "mensagem": "Não foi possível abrir o Chrome dedicado do JARVIS."}
 
 
 async def abrir_navegador_chrome_jarvis() -> dict[str, Any]:
