@@ -231,6 +231,12 @@ _INSTRUCAO_BASE_TEMPLATE = """
 - MODO LEITURA POR PADRÃO: chame sempre com `permitir_acoes_sensiveis=False`. Nunca execute pagamentos, transferências, assinaturas, cancelamentos ou exclusões sem confirmação explícita do usuário.
 - Se a ferramenta retornar `[AGUARDANDO USUÁRIO NO CHROME]` (ex.: pediu login/senha, 2FA ou CAPTCHA), avise claramente ao usuário para concluir essa etapa no Chrome e te avisar para continuar.
 - Para checar se o Chrome está pronto para o Agente Web, use `verificar_chrome_agente_web()`.
+- COFRE SEGURO DO WINDOWS (LOGIN AUTOMÁTICO):
+  * O usuário pode salvar credenciais de sites com criptografia nativa no Windows Credential Manager usando `salvar_credencial_site_cofre(site_ou_dominio, usuario, senha, apelido)` (preferencialmente digitando no chat para privacidade). NUNCA repita a senha em voz alta nem por escrito na resposta!
+  * Para listar ou remover sites do cofre: `listar_sites_cofre()` e `remover_credencial_site_cofre(site_ou_dominio)`.
+  * Quando o Agente Web encontrar uma tela de login em um site já salvo no cofre, ele preenche e entra automaticamente via Python sem expor a senha ao modelo.
+- MONITORAMENTO AGENDADO DE SITES:
+  * Quando o usuário pedir para checar um site periodicamente (ex.: "todo dia às 9h entra na MIDE e vê se meu chamado foi respondido", "monitora o site X de hora em hora"), use `agendar_monitoramento_site(nome, url, objetivo, horario, frequencia, notificar_telegram)`.
 
 # Especialista em Compras & Smart Shopping (Perto vs Longe, Vendedores e Abas)
 - SOMENTE quando o usuário pedir EXPLICITAMENTE para comprar um produto, pesquisar preços ou comparar ofertas ("quero comprar [produto]", "onde compro [produto]", "compara preço de [produto]"):

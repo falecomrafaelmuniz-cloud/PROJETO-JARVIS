@@ -40,4 +40,5 @@ backend/video_studio_output/
 backend/clinica_odonto_db.json
 backend/clinica_arquivos/
 backend/trader_estado.json
+backend/cofre_sites_index.json
 solicitacoes_antigravity.json

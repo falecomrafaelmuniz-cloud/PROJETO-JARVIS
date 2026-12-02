@@ -10634,6 +10634,7 @@ class Assistant(Agent):
                     dominio = parsed.netloc.replace("www.", "")
                     nome_alvo = dominio.split(".")[0].capitalize() if dominio else alvo
                 except Exception:
+                    nome_alvo = alvo
             return {
                 "tipo": "site",
                 "url": url_site,
@@ -12379,6 +12380,89 @@ async def entrypoint(ctx: agents.JobContext):
         return (
             f"Chrome conectado ao Agente Web ({info.get('total_abas', 0)} abas abertas):\n"
             + "\n".join(titulos)
+        )
+
+    @function_tool(
+        description=(
+            "Salva com criptografia nativa no Gerenciador de Credenciais do Windows (keyring) o login e a senha "
+            "de um site para que o Agente Web CDP faça login automático sem nunca expor a senha ao modelo de IA "
+            "nem gravá-la em arquivos de texto ou Git. NUNCA repita a senha em voz alta nem no texto de resposta."
+        )
+    )
+    async def salvar_credencial_site_cofre(
+        self,
+        site_ou_dominio: str,
+        usuario: str,
+        senha: str,
+        apelido: str = "",
+    ) -> str:
+        res = await asyncio.to_thread(
+            jarvis_web_agent.salvar_credencial_cofre,
+            site_ou_dominio,
+            usuario,
+            senha,
+            apelido,
+        )
+        return res.get("mensagem", "Operação concluída no Cofre do Windows.")
+
+    @function_tool(
+        description=(
+            "Lista os sites e usuários cadastrados no Cofre Seguro do Windows do JARVIS "
+            "(por segurança, nunca exibe nem retorna senhas)."
+        )
+    )
+    async def listar_sites_cofre(self) -> str:
+        itens = await asyncio.to_thread(jarvis_web_agent.listar_credenciais_cofre)
+        if not itens:
+            return "Nenhum site cadastrado ainda no Cofre Seguro do Windows."
+        linhas = [
+            f"- {i.get('apelido', i.get('dominio'))} ({i.get('dominio')}) | Usuário: {i.get('usuario')}"
+            for i in itens
+        ]
+        return "Sites cadastrados no Cofre Seguro do Windows:\n" + "\n".join(linhas)
+
+    @function_tool(
+        description=(
+            "Remove uma credencial salva no Cofre Seguro do Windows (Gerenciador de Credenciais) pelo domínio ou apelido do site."
+        )
+    )
+    async def remover_credencial_site_cofre(self, site_ou_dominio: str) -> str:
+        res = await asyncio.to_thread(
+            jarvis_web_agent.remover_credencial_cofre,
+            site_ou_dominio,
+        )
+        return res.get("mensagem", "Credencial removida.")
+
+    @function_tool(
+        description=(
+            "Agenda uma rotina automática recorrente para o JARVIS entrar em um site pelo Chrome (via Agente Web CDP), "
+            "verificar uma informação ou status (ex.: chamado da MIDE, fatura, pedido) no horário escolhido "
+            "(diário ou de hora em hora) e opcionalmente avisar no Telegram."
+        )
+    )
+    async def agendar_monitoramento_site(
+        self,
+        nome: str,
+        url: str,
+        objetivo: str,
+        horario: str = "09:00",
+        frequencia: str = "diario",
+        notificar_telegram: bool = False,
+    ) -> str:
+        tarefa = await asyncio.to_thread(
+            gerenciador_automacoes.criar_ou_atualizar_agendamento_site,
+            nome=nome,
+            url=url,
+            objetivo=objetivo,
+            horario=horario,
+            frequencia=frequencia,
+            notificar_telegram=notificar_telegram,
+        )
+        freq_txt = "de hora em hora" if tarefa.get("frequencia") == "hora_em_hora" else f"todos os dias às {tarefa.get('horario')}"
+        tg_txt = " com aviso no Telegram" if notificar_telegram else ""
+        return (
+            f"Monitoramento agendado '{tarefa.get('nome')}' (ID {tarefa.get('id')}) criado com sucesso: "
+            f"vai consultar {tarefa.get('url')} {freq_txt}{tg_txt}."
         )
 
     async def processar_selecao_pelo_painel(self, modo: str = "resumir") -> None:

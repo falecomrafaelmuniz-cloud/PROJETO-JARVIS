@@ -17,6 +17,7 @@ Travas de segurança incluídas:
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 import json
 import logging
 import os
@@ -29,6 +30,9 @@ from urllib.parse import urlparse
 import httpx
 
 logger = logging.getLogger("jarvis_web_agent")
+
+_COFRE_SERVICE_PREFIX = "JARVIS_WEB_COFRE::"
+_COFRE_INDEX_PATH = Path(__file__).parent / "cofre_sites_index.json"
 
 _MODELOS_WEB_AGENT_PADRAO = (
     "gemini-3.8-flash",
@@ -284,6 +288,244 @@ def _normalizar_url(url: str) -> str:
     return u
 
 
+def _normalizar_dominio(site_ou_url: str) -> str:
+    bruto = (site_ou_url or "").strip().lower()
+    if not bruto:
+        return ""
+    if "://" in bruto:
+        host = (urlparse(bruto).netloc or "").lower()
+    else:
+        host = bruto.split("/")[0].strip()
+    host = host.split(":")[0].removeprefix("www.").strip(".")
+    return host
+
+
+def _carregar_indice_cofre() -> dict[str, dict[str, str]]:
+    if not _COFRE_INDEX_PATH.exists():
+        return {}
+    try:
+        dados = json.loads(_COFRE_INDEX_PATH.read_text(encoding="utf-8"))
+        if isinstance(dados, dict):
+            return dados
+    except Exception as e:
+        logger.warning("Falha lendo índice do cofre local: %s", e)
+    return {}
+
+
+def _salvar_indice_cofre(indice: dict[str, dict[str, str]]) -> None:
+    _COFRE_INDEX_PATH.write_text(
+        json.dumps(indice, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
+def salvar_credencial_cofre(
+    site_ou_dominio: str,
+    usuario: str,
+    senha: str,
+    apelido: str = "",
+) -> dict[str, Any]:
+    """
+    Salva a senha criptografada no Gerenciador de Credenciais do Windows (keyring).
+    Apenas metadados não sensíveis (domínio, usuário e apelido) ficam no índice local.
+    """
+    dominio = _normalizar_dominio(site_ou_dominio)
+    usr = (usuario or "").strip()
+    pwd = senha or ""
+    if not dominio or not usr or not pwd:
+        return {
+            "ok": False,
+            "mensagem": "Informe domínio/site, usuário e senha válidos para salvar no Cofre do Windows.",
+        }
+
+    try:
+        import keyring
+    except ImportError:
+        return {
+            "ok": False,
+            "mensagem": "Biblioteca 'keyring' não instalada no ambiente Python do JARVIS.",
+        }
+
+    service_name = f"{_COFRE_SERVICE_PREFIX}{dominio}"
+    try:
+        keyring.set_password(service_name, usr, pwd)
+        indice = _carregar_indice_cofre()
+        indice[dominio] = {
+            "dominio": dominio,
+            "usuario": usr,
+            "apelido": (apelido or dominio).strip(),
+            "atualizado_em": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        }
+        _salvar_indice_cofre(indice)
+        return {
+            "ok": True,
+            "dominio": dominio,
+            "usuario": usr,
+            "apelido": indice[dominio]["apelido"],
+            "mensagem": (
+                f"Credencial de '{indice[dominio]['apelido']}' ({dominio}) salva com criptografia "
+                "no Gerenciador de Credenciais do Windows."
+            ),
+        }
+    except Exception as e:
+        return {"ok": False, "mensagem": f"Falha ao salvar no Cofre do Windows: {e}"}
+
+
+def listar_credenciais_cofre() -> list[dict[str, str]]:
+    """Lista apenas domínios, apelidos e usuários cadastrados no Cofre (NUNCA retorna senhas)."""
+    indice = _carregar_indice_cofre()
+    return [dict(v) for v in indice.values()]
+
+
+def remover_credencial_cofre(site_ou_dominio: str) -> dict[str, Any]:
+    """Remove a credencial do Gerenciador de Credenciais do Windows e do índice local."""
+    alvo = (site_ou_dominio or "").strip().lower()
+    dominio = _normalizar_dominio(site_ou_dominio)
+    indice = _carregar_indice_cofre()
+
+    chave_encontrada = None
+    if dominio in indice:
+        chave_encontrada = dominio
+    else:
+        for k, v in indice.items():
+            if alvo and (alvo in k.lower() or alvo in (v.get("apelido") or "").lower()):
+                chave_encontrada = k
+                break
+
+    if not chave_encontrada:
+        return {"ok": False, "mensagem": f"Nenhuma credencial encontrada no cofre para '{site_ou_dominio}'."}
+
+    item = indice.pop(chave_encontrada)
+    try:
+        import keyring
+
+        service_name = f"{_COFRE_SERVICE_PREFIX}{chave_encontrada}"
+        try:
+            keyring.delete_password(service_name, item.get("usuario", ""))
+        except Exception:
+            pass
+    except ImportError:
+        pass
+
+    _salvar_indice_cofre(indice)
+    return {
+        "ok": True,
+        "mensagem": f"Credencial de '{item.get('apelido', chave_encontrada)}' ({chave_encontrada}) removida do Cofre do Windows.",
+    }
+
+
+def _buscar_credencial_para_url(url: str) -> tuple[str, str, str] | None:
+    """
+    Uso exclusivamente interno do Python: busca (dominio, usuario, senha) no Windows Credential Manager
+    para a URL atual. A senha NUNCA é enviada ao modelo Gemini nem gravada em logs.
+    """
+    host = _normalizar_dominio(url)
+    if not host:
+        return None
+
+    indice = _carregar_indice_cofre()
+    if not indice:
+        return None
+
+    # 1) Match exato de host (ex.: trader.grupomide.com.br)
+    candidato = indice.get(host)
+    dom_match = host if candidato else ""
+
+    # 2) Fallback: domínio pai (ex.: grupomide.com.br cobre trader.grupomide.com.br)
+    if not candidato:
+        for dom_salvo, meta in indice.items():
+            if host == dom_salvo or host.endswith("." + dom_salvo):
+                candidato = meta
+                dom_match = dom_salvo
+                break
+
+    if not candidato or not dom_match:
+        return None
+
+    try:
+        import keyring
+
+        usr = (candidato.get("usuario") or "").strip()
+        pwd = keyring.get_password(f"{_COFRE_SERVICE_PREFIX}{dom_match}", usr)
+        if usr and pwd:
+            return dom_match, usr, pwd
+    except Exception as e:
+        logger.warning("Falha ao ler credencial do Windows Vault para %s: %s", dom_match, e)
+    return None
+
+
+async def _tentar_login_automatico_cofre(page: Any, usuario: str, senha: str) -> bool:
+    """
+    Preenche usuário e senha diretamente via Playwright (sem passar a senha ao LLM)
+    e submete o formulário de login.
+    """
+    try:
+        campo_senha = page.locator('input[type="password"]:visible').first
+        if await campo_senha.count() == 0:
+            return False
+
+        # Tenta localizar o campo de usuário/e-mail/CPF visível na tela
+        seletores_usuario = [
+            'input[type="email"]:visible',
+            'input[autocomplete="username"]:visible',
+            'input[name*="email" i]:visible',
+            'input[name*="user" i]:visible',
+            'input[name*="login" i]:visible',
+            'input[name*="cpf" i]:visible',
+            'input[placeholder*="e-mail" i]:visible',
+            'input[placeholder*="email" i]:visible',
+            'input[placeholder*="usuário" i]:visible',
+            'input[placeholder*="cpf" i]:visible',
+            'input[type="text"]:visible',
+        ]
+        campo_usuario = None
+        for sel in seletores_usuario:
+            loc = page.locator(sel).first
+            try:
+                if await loc.count() > 0:
+                    campo_usuario = loc
+                    break
+            except Exception:
+                continue
+
+        if campo_usuario is not None:
+            await campo_usuario.click(timeout=4000)
+            await campo_usuario.fill(usuario, timeout=5000)
+
+        await campo_senha.click(timeout=4000)
+        await campo_senha.fill(senha, timeout=5000)
+
+        # Tenta clicar em botão de entrar/submit; se não achar, aperta Enter no campo de senha
+        clicou = False
+        seletores_submit = [
+            'button[type="submit"]:visible',
+            'input[type="submit"]:visible',
+            'button:has-text("Entrar"):visible',
+            'button:has-text("Acessar"):visible',
+            'button:has-text("Login"):visible',
+            'button:has-text("Sign in"):visible',
+            'button:has-text("Continuar"):visible',
+        ]
+        for sel_btn in seletores_submit:
+            btn = page.locator(sel_btn).first
+            try:
+                if await btn.count() > 0:
+                    await btn.click(timeout=5000)
+                    clicou = True
+                    break
+            except Exception:
+                continue
+
+        if not clicou:
+            await campo_senha.press("Enter")
+
+        await asyncio.sleep(2.5)
+        return True
+    except Exception as e:
+        logger.warning("Erro ao tentar login automático via cofre: %s", e)
+        return False
+
+
 def _modelos_disponiveis() -> list[str]:
     override = (os.environ.get("GEMINI_WEB_AGENT_MODEL") or "").strip()
     lista: list[str] = []
@@ -495,6 +737,7 @@ async def executar_agente_web(
 
     inicio = time.monotonic()
     historico: list[dict[str, Any]] = []
+    login_tentado_dominios: set[str] = set()
     pw = None
     browser = None
 
@@ -605,6 +848,37 @@ async def executar_agente_web(
                     "passos_executados": passo - 1,
                     "historico": historico,
                 }
+
+            # Fase 2: Auto-login seguro via Gerenciador de Credenciais do Windows (sem expor a senha ao LLM)
+            if estado.get("hasPasswordInput"):
+                cred = _buscar_credencial_para_url(estado.get("url", page.url))
+                if cred and cred[0] not in login_tentado_dominios:
+                    dom_cofre, usr_cofre, pwd_cofre = cred
+                    login_tentado_dominios.add(dom_cofre)
+                    ok_login = await _tentar_login_automatico_cofre(page, usr_cofre, pwd_cofre)
+                    historico.append({
+                        "passo": passo,
+                        "acao": "auto_login_cofre",
+                        "dominio": dom_cofre,
+                        "ok": ok_login,
+                    })
+                    if ok_login:
+                        continue
+                else:
+                    return {
+                        "ok": True,
+                        "status": "aguardando_usuario",
+                        "motivo": "login",
+                        "resumo": (
+                            f"A página {estado.get('url')} pediu login e senha, e não há credencial válida "
+                            "salva para este site no Cofre do Windows (ou o site exigiu verificação extra). "
+                            "Faça login diretamente no Chrome e me avise para continuar — ou peça para eu "
+                            "salvar esse acesso no Cofre seguro do Windows."
+                        ),
+                        "url_final": estado.get("url", page.url),
+                        "passos_executados": passo - 1,
+                        "historico": historico,
+                    }
 
             screenshot_bytes: bytes | None = None
             # Usa visão se solicitado ou se a página quase não tiver texto (canvas/SPA pesada)

@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import io
 import json
@@ -335,8 +336,64 @@ def _desbloquear_pdf_se_protegido(
     return dados_bytes, False
 
 
+def executar_rotina_consulta_site(tarefa: dict) -> dict:
+    """Executa uma automação agendada de consulta autônoma em site via Agente Web CDP."""
+    agora = datetime.now(FUSO_BRASILIA)
+    timestamp_str = agora.strftime("%d/%m/%Y %H:%M:%S")
+    nome_rotina = tarefa.get("nome") or "Monitoramento de Site"
+    url = (tarefa.get("url") or "").strip()
+    objetivo = (tarefa.get("objetivo") or "").strip()
+    notificar_telegram = bool(tarefa.get("notificar_telegram", False))
+
+    print(f"\n[JARVIS AUTOMAÇÃO SITE] [{timestamp_str}] Executando '{nome_rotina}' ({url})...")
+
+    if not objetivo:
+        return {
+            "ok": False,
+            "arquivos_salvos": [],
+            "mensagem": "Objetivo da consulta de site não informado na automação.",
+        }
+
+    try:
+        import jarvis_web_agent
+
+        async def _rodar():
+            res = await jarvis_web_agent.executar_agente_web(
+                objetivo=objetivo,
+                url=url,
+                max_passos=8,
+                permitir_acoes_sensiveis=False,
+            )
+            if notificar_telegram and res.get("resumo"):
+                try:
+                    import jarvis_power_tools as power_tools
+
+                    texto_tg = f"🤖 JARVIS — {nome_rotina}\n\n{res.get('resumo', '')}"
+                    await power_tools.enviar_mensagem_telegram(texto_tg)
+                except Exception as e_tg:
+                    print(f"[JARVIS AUTOMAÇÃO SITE] Aviso ao notificar Telegram: {e_tg}")
+            return res
+
+        resultado = asyncio.run(_rodar())
+        return {
+            "ok": bool(resultado.get("ok")),
+            "arquivos_salvos": [],
+            "url_final": resultado.get("url_final", url),
+            "mensagem": resultado.get("resumo") or "Consulta de site concluída.",
+        }
+    except Exception as erro:
+        return {
+            "ok": False,
+            "arquivos_salvos": [],
+            "mensagem": f"Falha na automação de site '{nome_rotina}': {erro}",
+        }
+
+
 def executar_rotina_automacao(tarefa: dict) -> dict:
     """Executa dinamicamente uma automação configurada pelo usuário."""
+    if (tarefa.get("tipo") or "").strip().lower() == "consulta_site":
+        return executar_rotina_consulta_site(tarefa)
+
     agora = datetime.now(FUSO_BRASILIA)
     timestamp_str = agora.strftime("%d/%m/%Y %H:%M:%S")
     nome_rotina = tarefa.get("nome") or "Automação"
@@ -650,6 +707,73 @@ class GerenciadorAgendamentosJARVIS:
                 "horario": horario_limpo,
                 "ativo": bool(ativo),
                 "senha_anexo": senha_limpa,
+                "criado_em_ts": time.time(),
+                "ids_processados": [],
+                "ultima_execucao_data": "",
+                "ultima_execucao_ts": 0.0,
+                "ultimo_resultado": "Aguardando execução",
+            }
+            self.tarefas.append(nova)
+            self.salvar_tarefas()
+            return dict(nova)
+
+    def criar_ou_atualizar_agendamento_site(
+        self,
+        nome: str,
+        url: str,
+        objetivo: str,
+        horario: str = "09:00",
+        frequencia: str = "diario",
+        notificar_telegram: bool = False,
+        ativo: bool = True,
+        id_tarefa: str = "",
+    ) -> dict:
+        """Cria ou atualiza uma rotina agendada de consulta autônoma em site via CDP."""
+        freq_norm = (frequencia or "diario").strip().lower()
+        if "hora" in freq_norm:
+            freq_norm = "hora_em_hora"
+        else:
+            freq_norm = "diario"
+
+        horario_limpo = (horario or "09:00").strip()
+        if len(horario_limpo) == 4 and ":" in horario_limpo:
+            horario_limpo = "0" + horario_limpo
+
+        with self._lock:
+            self.carregar_tarefas()
+            if id_tarefa:
+                for t in self.tarefas:
+                    if t.get("id") == id_tarefa:
+                        if t.get("horario") != horario_limpo:
+                            t["ultima_execucao_data"] = ""
+                        t.update(
+                            {
+                                "tipo": "consulta_site",
+                                "nome": nome or t.get("nome", "Monitoramento de Site"),
+                                "url": (url or t.get("url", "")).strip(),
+                                "objetivo": (objetivo or t.get("objetivo", "")).strip(),
+                                "frequencia": freq_norm,
+                                "horario": horario_limpo,
+                                "notificar_telegram": bool(notificar_telegram),
+                                "ativo": bool(ativo),
+                            }
+                        )
+                        self.salvar_tarefas()
+                        return dict(t)
+
+            novo_id = id_tarefa or f"web-{uuid.uuid4().hex[:8]}"
+            nova = {
+                "id": novo_id,
+                "tipo": "consulta_site",
+                "nome": (nome or f"Monitorar {url}").strip(),
+                "url": (url or "").strip(),
+                "objetivo": (objetivo or "").strip(),
+                "remetente_ou_busca": (url or nome or "").strip(),
+                "pasta_drive": "",
+                "frequencia": freq_norm,
+                "horario": horario_limpo,
+                "notificar_telegram": bool(notificar_telegram),
+                "ativo": bool(ativo),
                 "criado_em_ts": time.time(),
                 "ids_processados": [],
                 "ultima_execucao_data": "",
