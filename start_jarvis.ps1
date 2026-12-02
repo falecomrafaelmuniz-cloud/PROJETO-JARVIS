@@ -266,17 +266,17 @@ try {
         Write-Warning "O worker do Jarvis está iniciando..."
     }
 
-    # Se o frontend estiver rodando com configuração antiga, em modo dev ou se atualizou agora, reinicia o node
-    $needBuild = $wasUpdatedOnStartup -or (Test-JarvisBuildNeeded -WebDir $webDirectory)
-    if ((Test-JarvisWeb) -and ($needBuild -or (Test-JarvisWebRunningDev) -or (-not (Test-JarvisWebConfig)))) {
-        Write-Host "Reiniciando servidor web para aplicar otimizações/atualizações..." -ForegroundColor Yellow
+    # Se o frontend estiver rodando com configuração antiga ou se atualizou agora via git, reinicia o node
+    $needBuild = $wasUpdatedOnStartup
+    if ((Test-JarvisWeb) -and ($needBuild -or (-not (Test-JarvisWebConfig)))) {
+        Write-Host "Reiniciando servidor web para aplicar atualizações..." -ForegroundColor Yellow
         Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
             Where-Object { $_.CommandLine -match 'next|pnpm|start-server\.js' } |
             ForEach-Object { & taskkill /F /T /PID $_.ProcessId 2>$null | Out-Null }
         Start-Sleep -Seconds 1
     }
 
-    # 2. Inicia o Servidor Web (Frontend Next.js em modo produção otimizado)
+    # 2. Inicia o Servidor Web (Frontend Next.js em modo produção otimizado quando BUILD_ID existir)
     if (Test-JarvisWeb) {
         Write-Host "[2/3] Interface web do Jarvis já está ativa e respondendo." -ForegroundColor Green
     }
@@ -299,15 +299,18 @@ try {
         if ($needBuild) {
             Write-Host "[2/3] Compilando interface gráfica otimizada (Next.js production build)..." -ForegroundColor Yellow
             Push-Location $webDirectory
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
             try {
                 if ($hasPnpm) {
-                    & pnpm.cmd build 2>$null | Out-Null
+                    & pnpm.cmd build 2>&1 | Out-Null
                 } else {
-                    & npm.cmd run build 2>$null | Out-Null
+                    & npm.cmd run build 2>&1 | Out-Null
                 }
             } catch {
                 # Fallback automático para dev caso o build falhe
             } finally {
+                $ErrorActionPreference = $prevEap
                 Pop-Location
             }
         }
