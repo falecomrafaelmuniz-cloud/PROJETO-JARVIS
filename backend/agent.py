@@ -557,6 +557,8 @@ class Assistant(Agent):
         self._active_notebook_id: str = "geral"
         self._workspace_panel_open: bool = False
         self._ultimo_texto_notebook_transcrito: str = ""
+        self._ultima_fala_usuario: str = ""
+        self._ultima_fala_usuario_ts: float = 0.0
         cfg_voz_inicial = _carregar_config_voz()
         self._estilo_voz: str = cfg_voz_inicial["style"]
         self._nome_voz: str = cfg_voz_inicial["voice"]
@@ -3280,18 +3282,14 @@ class Assistant(Agent):
     @function_tool(
         description=(
             "Especialista em Compras & Smart Shopping do Jarvis. "
-            "Pesquisa opções de compra de qualquer produto comparando ofertas em lojas próximas/locais (retirada rápida na cidade) "
-            "versus grandes marketplaces online (Mercado Livre, Amazon Brasil, Google Shopping). "
-            "Abre automaticamente no navegador Chrome 3 abas comparativas com os produtos encontrados, "
-            "audita os vendedores (identifica Loja Oficial, medalhas MercadoLíder Platinum/Gold, reputação e nota), "
-            "analisa volume de vendas do anúncio (quantos já foram vendidos) e avaliações de compradores reais. "
-            "REGRA OBRIGATÓRIA: Chame IMEDIATAMENTE sempre que o usuário mencionar compra ou busca de produto "
-            "(ex.: 'quero comprar [X]', 'compra um [X]', 'compra uma [X]', 'preciso comprar [X]', 'onde compro [X]', 'pesquise para comprar [X]'). "
-            "NUNCA faça perguntas de volta (não pergunte marca, modelo, voltagem ou preço): chame esta ferramenta na hora com o termo falado. "
-            "NÃO é necessário ter caderno aberto para usar esta ferramenta. "
-            "`produto`: produto ou termo dito pelo usuário (ex.: 'furadeira', 'fone de ouvido', 'notebook Dell'). Passe o termo exato falado sem perguntar nada ao usuário. "
-            "`cidade_ou_local`: cidade ou região para busca local/perto (opcional; se vazio, detecta automaticamente a cidade do usuário). "
-            "`abrir_abas`: se True (padrão), abre abas comparativas no Chrome com os produtos encontrados."
+            "Use SOMENTE quando o usuário pedir EXPLICITAMENTE para comprar um produto, pesquisar preços ou comparar ofertas "
+            "(ex.: 'quero comprar [produto]', 'onde compro [produto]', 'pesquise preço de [produto]'). "
+            "NUNCA acione esta ferramenta para dúvidas sobre contratos, cadernos, documentos, arquivos ou conversas gerais. "
+            "Pesquisa opções em lojas locais versus marketplaces online (Mercado Livre, Amazon Brasil, Google Shopping), "
+            "audita reputação de vendedores e abre até 3 abas comparativas no Chrome. "
+            "`produto`: termo exato do produto pedido pelo usuário. "
+            "`cidade_ou_local`: cidade para busca local (opcional). "
+            "`abrir_abas`: se True (padrão), abre as abas comparativas no Chrome."
         )
     )
     async def pesquisar_e_comparar_compras(
@@ -3303,6 +3301,35 @@ class Assistant(Agent):
         prod = (produto or "").strip()
         if not prod:
             return "Por favor, informe o produto ou modelo que deseja pesquisar para compra."
+
+        # Guarda determinística anti-alucinação: só executa se a fala recente do usuário realmente
+        # tiver intenção de compra/preço ou mencionar o produto solicitado.
+        ultima_fala = (getattr(self, "_ultima_fala_usuario", "") or "").strip()
+        ultima_ts = float(getattr(self, "_ultima_fala_usuario_ts", 0.0) or 0.0)
+        if ultima_fala and (time.monotonic() - ultima_ts) < 120.0:
+            fala_norm = power_tools._normalizar_texto(ultima_fala)
+            prod_norm = power_tools._normalizar_texto(prod)
+            palavras_compra = (
+                "comprar", "compra", "compro", "preco", "barato", "loja",
+                "mercado livre", "mercadolivre", "amazon", "shopping",
+                "quanto custa", "onde acho", "comparar", "oferta", "produto",
+                "promocao", "frete",
+            )
+            tem_intencao_compra = any(p in fala_norm for p in palavras_compra)
+            palavras_prod = [w for w in re.split(r"\s+", prod_norm) if len(w) >= 4]
+            tem_produto_na_fala = bool(palavras_prod) and any(w in fala_norm for w in palavras_prod)
+            if not tem_intencao_compra and not tem_produto_na_fala:
+                logger_memoria.warning(
+                    "evento=compra_bloqueada_alucinacao produto=%s ultima_fala=%s",
+                    prod,
+                    ultima_fala,
+                )
+                return (
+                    f"[BLOQUEIO DE SEGURANÇA — NÃO EXECUTADO] O usuário NÃO pediu para comprar nem pesquisar '{prod}'. "
+                    f"A última fala do usuário foi: '{ultima_fala}'. "
+                    "NÃO abra abas de compra e NÃO fale sobre Amazon, Mercado Livre ou lojas. "
+                    "Responda diretamente e de forma útil ao que o usuário realmente perguntou."
+                )
 
         # 1. Determina a localização do usuário para busca local (perto)
         cidade = (cidade_ou_local or "").strip()
@@ -11699,6 +11726,9 @@ async def entrypoint(ctx: agents.JobContext):
         texto = getattr(ev, "transcript", "") or ""
         is_final = bool(getattr(ev, "is_final", False))
         logger_memoria.info("evento=user_input_transcribed texto=%s", texto)
+        if str(texto).strip():
+            assistant._ultima_fala_usuario = str(texto).strip()
+            assistant._ultima_fala_usuario_ts = time.monotonic()
         _verificar_texto_abrir_rascunho(str(texto), True, assistant)
         if assistant._rascunho_whatsapp.get("ativo") and not assistant._rascunho_whatsapp.get("enviando"):
             _agendar_processamento_wa(str(texto), imediato=is_final)
@@ -11736,6 +11766,10 @@ async def entrypoint(ctx: agents.JobContext):
             assistant._memoria_curta.registrar("USUARIO" if role == "user" else "JARVIS", str(texto))
         _verificar_texto_abrir_rascunho(str(texto), role == "user", assistant)
         if role == "user":
+            txt_u = str(texto).strip()
+            if txt_u and not txt_u.startswith("[SISTEMA INTERNO") and not txt_u.startswith("Inicialização concluída"):
+                assistant._ultima_fala_usuario = txt_u
+                assistant._ultima_fala_usuario_ts = time.monotonic()
             if assistant._rascunho_whatsapp.get("ativo") and not assistant._rascunho_whatsapp.get("enviando"):
                 _agendar_processamento_wa(str(texto), imediato=True)
             else:

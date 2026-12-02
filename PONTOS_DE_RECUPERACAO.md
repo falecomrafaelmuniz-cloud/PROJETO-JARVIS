@@ -4,7 +4,16 @@ Este documento registra os marcos estáveis do projeto para que você possa rest
 
 ---
 
-## 📌 Ponto de Recuperação Atual (29/11/2026 - Pré-Unificação de Menu & Memória Real)
+## 📌 Ponto de Recuperação Atual (02/12/2026 - Pré-Otimização de Prompts & Blindagem Anti-Alucinação)
+
+- **Identificador / Tag Git:** `ponto-de-recuperacao-pre-otimizacao-prompts-2026-12-02`
+- **Commit Base:** `586331e` (`v3.0.195`)
+- **Como restaurar:** `git checkout ponto-de-recuperacao-pre-otimizacao-prompts-2026-12-02`
+- **O que está preservado:** LiveKit local estável (`JobExecutorType.THREAD`, `load_fnc=0.0`), lazy-load do TikTok Live e frontend Next.js em modo produção (`pnpm start`), antes da limpeza/enxugamento do `prompts.py` e blindagem anti-alucinação de compras.
+
+---
+
+## 📌 Ponto de Recuperação Anterior (29/11/2026 - Pré-Unificação de Menu & Memória Real)
 
 - **Identificador / Tag Git:** `ponto-de-recuperacao-pre-unificacao-2026-11-29`
 - **Commit Base:** `2d7f488` (`v3.0.161`)
