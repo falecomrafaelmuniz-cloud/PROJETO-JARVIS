@@ -11310,6 +11310,17 @@ class Assistant(Agent):
 
     @function_tool(
         description=(
+            "Abre ou traz para frente EXCLUSIVAMENTE o navegador Chrome dedicado do JARVIS (com as cores "
+            "sincronizadas do usuário), sem mexer no Chrome pessoal. Use quando o usuário disser "
+            "'abre o seu navegador' ou 'mostra o navegador do Jarvis'."
+        )
+    )
+    async def abrir_navegador_jarvis(self) -> str:
+        res = await jarvis_web_agent.abrir_navegador_chrome_jarvis()
+        return res.get("mensagem", "Chrome dedicado do JARVIS aberto.")
+
+    @function_tool(
+        description=(
             "Fecha EXCLUSIVAMENTE o navegador Chrome dedicado do JARVIS sem nunca encerrar o Chrome pessoal "
             "do usuário. Use quando o usuário pedir para fechar o navegador do Jarvis ou fechar o navegador "
             "após uma consulta do Agente Web."

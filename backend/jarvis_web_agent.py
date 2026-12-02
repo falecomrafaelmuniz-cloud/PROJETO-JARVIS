@@ -510,6 +510,102 @@ async def fechar_navegador_chrome_jarvis() -> dict[str, Any]:
     return {"ok": True, "mensagem": "Fechei apenas o Chrome dedicado do JARVIS. Seu Chrome pessoal continua intacto!"}
 
 
+def _abrir_navegador_chrome_jarvis_sync() -> dict[str, Any]:
+    """Abre (ou traz para frente) o Chrome dedicado do JARVIS sem mexer no Chrome pessoal."""
+    try:
+        context, _origem = _obter_contexto_sync()
+        paginas = list(context.pages)
+        if not paginas:
+            p = context.new_page()
+        else:
+            p = paginas[-1]
+        try:
+            p.bring_to_front()
+        except Exception:
+            pass
+        return {
+            "ok": True,
+            "total_abas": len(context.pages),
+            "mensagem": f"Chrome dedicado do JARVIS aberto na tela ({len(context.pages)} aba(s)).",
+        }
+    except Exception as e:
+        return {"ok": False, "mensagem": f"Não foi possível abrir o Chrome dedicado do JARVIS ({e})."}
+
+
+async def abrir_navegador_chrome_jarvis() -> dict[str, Any]:
+    """Abre ou traz para frente o Chrome dedicado do JARVIS."""
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(_PW_EXECUTOR, _abrir_navegador_chrome_jarvis_sync)
+
+
+def _tokens_dominio(texto: str) -> list[str]:
+    limpo = re.sub(r"^https?://", "", (texto or "").lower())
+    limpo = limpo.split("/")[0]
+    brutos = re.split(r"[^a-z0-9]+", limpo)
+    stop = {"www", "com", "br", "net", "org", "gov", "io", "app", "http", "https"}
+    return [t for t in brutos if len(t) >= 3 and t not in stop]
+
+
+def _encontrar_aba_parecida(context: Any, url_norm: str, objetivo: str = "") -> Any | None:
+    """Encontra uma aba já aberta com host exato ou parecido (tolera erros de transcrição como mid/midi/mide)."""
+    alvo_host = (urlparse(url_norm).netloc or "").lower().removeprefix("www.") if url_norm else ""
+    tokens_alvo = _tokens_dominio(url_norm)
+
+    # 1) Match exato de host
+    if alvo_host:
+        for p in context.pages:
+            try:
+                p_host = (urlparse(p.url).netloc or "").lower().removeprefix("www.")
+                if p_host == alvo_host:
+                    return p
+            except Exception:
+                continue
+
+    # 2) Match aproximado (ex.: 'trader.mide.com.br' ou 'trader.grupo.mid.com.br' -> 'trader.grupomide.com.br')
+    melhor_p = None
+    melhor_score = 0
+    for p in context.pages:
+        try:
+            p_url = (p.url or "").lower()
+            if not p_url.startswith(("http://", "https://")):
+                continue
+            p_host = (urlparse(p_url).netloc or "").removeprefix("www.")
+            score = 0
+            for tk in tokens_alvo:
+                if tk in p_host:
+                    score += 2
+                elif len(tk) >= 4 and tk[:3] in p_host:
+                    score += 1
+            if score > melhor_score:
+                melhor_score = score
+                melhor_p = p
+        except Exception:
+            continue
+
+    if melhor_p is not None and melhor_score >= 2:
+        return melhor_p
+    return None
+
+
+def _navegar_com_fallback_dns(page: Any, url_norm: str, objetivo: str) -> None:
+    """Navega para a URL; se der erro de DNS por erro de transcrição de voz, busca no Google automaticamente."""
+    from urllib.parse import quote_plus
+
+    try:
+        page.goto(url_norm, wait_until="domcontentloaded", timeout=18000)
+        time.sleep(0.8)
+    except Exception as e:
+        erro_txt = str(e)
+        if any(k in erro_txt for k in ("ERR_NAME_NOT_RESOLVED", "ERR_INVALID_URL", "ERR_ADDRESS_UNREACHABLE")):
+            termos = " ".join(_tokens_dominio(url_norm)) or objetivo[:60]
+            google_url = f"https://www.google.com/search?q={quote_plus(termos)}"
+            logger.info("DNS falhou para '%s'; usando fallback Google: %s", url_norm, google_url)
+            page.goto(google_url, wait_until="domcontentloaded", timeout=18000)
+            time.sleep(0.9)
+        else:
+            raise
+
+
 # ---------------------------------------------------------------------------
 # Decisão Gemini + Helpers
 # ---------------------------------------------------------------------------
@@ -762,15 +858,7 @@ def _executar_agente_web_sync(
         page = None
 
         if url_norm:
-            alvo_host = (urlparse(url_norm).netloc or "").lower().removeprefix("www.")
-            for p in context.pages:
-                try:
-                    p_host = (urlparse(p.url).netloc or "").lower().removeprefix("www.")
-                    if alvo_host and p_host == alvo_host:
-                        page = p
-                        break
-                except Exception:
-                    continue
+            page = _encontrar_aba_parecida(context, url_norm, objetivo_limpo)
 
             if page is None:
                 # Reutiliza aba about:blank inicial se existir
@@ -781,16 +869,17 @@ def _executar_agente_web_sync(
                 if page is None:
                     page = context.new_page()
                 page.bring_to_front()
-                page.goto(url_norm, wait_until="domcontentloaded", timeout=20000)
-                time.sleep(0.8)
+                _navegar_com_fallback_dns(page, url_norm, objetivo_limpo)
             else:
                 try:
                     page.bring_to_front()
                 except Exception:
                     pass
-                if urlparse(url_norm).path not in ("", "/") and urlparse(page.url).path != urlparse(url_norm).path:
-                    page.goto(url_norm, wait_until="domcontentloaded", timeout=20000)
-                    time.sleep(0.7)
+                # Só navega se o host for exatamente o mesmo e o caminho pedido for diferente
+                p_host = (urlparse(page.url).netloc or "").lower().removeprefix("www.")
+                alvo_host = (urlparse(url_norm).netloc or "").lower().removeprefix("www.")
+                if p_host == alvo_host and urlparse(url_norm).path not in ("", "/") and urlparse(page.url).path != urlparse(url_norm).path:
+                    _navegar_com_fallback_dns(page, url_norm, objetivo_limpo)
         else:
             paginas_validas = [
                 p for p in context.pages

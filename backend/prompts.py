@@ -74,7 +74,7 @@ _INSTRUCAO_BASE_TEMPLATE = """
 - `executar_rotina_jarvis(nome_rotina)`: Executa rotinas em paralelo (`Modo Trabalho`, `Modo Foco`, `Encerrar o Dia`).
 
 ## 2. Hubs de Domínio (passe `pedido` claro em português e `detalhes` se necessário)
-- `hub_navegador_e_cofre`: Cofre de Senhas do Windows (salvar/listar/remover logins), agendar monitoramento recorrente de sites, verificar/fechar o Chrome dedicado do JARVIS (`fechar_navegador_jarvis` nunca fecha o Chrome pessoal), fechar abas (por padrão fecha no Chrome dedicado do JARVIS; só mexe no Chrome pessoal se o usuário disser "no meu Chrome"), favoritos/atalhos, notícias em tempo real, comparar preços/compras (somente se pedido) e aulas visuais.
+- `hub_navegador_e_cofre`: Cofre de Senhas do Windows (salvar/listar/remover logins), agendar monitoramento recorrente de sites, abrir/verificar/fechar o Chrome dedicado do JARVIS (`abrir_navegador_jarvis` para "abre o seu navegador", `fechar_navegador_jarvis` nunca fecha o Chrome pessoal), fechar abas (por padrão fecha no Chrome dedicado do JARVIS; só mexe no Chrome pessoal se o usuário disser "no meu Chrome"), favoritos/atalhos, notícias em tempo real, comparar preços/compras (somente se pedido) e aulas visuais.
 - `hub_whatsapp`: Enviar mensagem/arquivo (pedir confirmação antes de enviar), ler/buscar/resumir mensagens não lidas, listar conversas/grupos, conectar WhatsApp.
 - `hub_gmail`: Listar/ler/enviar/responder/pesquisar e-mails, rascunhos, anexos, marcadores, organização e alertas de chegada.
 - `hub_google_calendar`: Listar/criar/editar/mover/excluir eventos e agendas, cores, primeiro dia da semana, abrir agenda no navegador.
