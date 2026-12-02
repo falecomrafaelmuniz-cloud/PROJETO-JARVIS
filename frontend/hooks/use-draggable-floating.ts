@@ -36,18 +36,25 @@ function detectEdge(clientX: number, clientY: number, rect: DOMRect, circular = 
     return 'none';
   }
 
-  const thresholdX = Math.min(13, Math.max(6, rect.width * 0.16));
-  const thresholdY = Math.min(13, Math.max(6, rect.height * 0.18));
+  const thresholdX = Math.min(16, Math.max(10, rect.width * 0.08));
+  const thresholdY = Math.min(16, Math.max(10, rect.height * 0.08));
+  const cornerX = Math.min(24, Math.max(16, rect.width * 0.12));
+  const cornerY = Math.min(24, Math.max(16, rect.height * 0.12));
 
   const nearLeft = clientX - rect.left <= thresholdX;
   const nearRight = rect.right - clientX <= thresholdX;
   const nearTop = clientY - rect.top <= thresholdY;
   const nearBottom = rect.bottom - clientY <= thresholdY;
 
-  if (nearTop && nearLeft) return 'nw';
-  if (nearTop && nearRight) return 'ne';
-  if (nearBottom && nearLeft) return 'sw';
-  if (nearBottom && nearRight) return 'se';
+  const cornerLeft = clientX - rect.left <= cornerX;
+  const cornerRight = rect.right - clientX <= cornerX;
+  const cornerTop = clientY - rect.top <= cornerY;
+  const cornerBottom = rect.bottom - clientY <= cornerY;
+
+  if (cornerTop && cornerLeft) return 'nw';
+  if (cornerTop && cornerRight) return 'ne';
+  if (cornerBottom && cornerLeft) return 'sw';
+  if (cornerBottom && cornerRight) return 'se';
   if (nearLeft) return 'w';
   if (nearRight) return 'e';
   if (nearTop) return 'n';

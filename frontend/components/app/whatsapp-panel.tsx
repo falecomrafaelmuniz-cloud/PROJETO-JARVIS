@@ -206,7 +206,7 @@ function WaMediaPreview({ msg }: { msg: WaMessage }) {
 export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
   const room = useRoomContext();
   const [minimized, toggleMinimized] = usePanelMinimized('jarvis-panel-min-whatsapp-v1', false);
-  const { style: dragStyle, isDragging, dragHandlers } =
+  const { style: dragStyle, isDragging, isResizingEdge, dragHandlers } =
     useDraggableFloating('jarvis-pos-whatsapp-v1');
 
   const [status, setStatus] = useState<WaStatus>({ connected: false });
@@ -471,15 +471,16 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
     <div
       style={dragStyle}
       data-hud-panel="whatsapp"
-      data-no-drag="true"
+      {...dragHandlers}
+      title="Arraste pela barra superior para mover · Puxe qualquer borda ou canto para aumentar ou diminuir"
       className={cn(
         'pointer-events-auto fixed top-14 left-1/2 z-40 w-[94vw] max-w-[820px] -translate-x-1/2 rounded-2xl border border-emerald-500/35 bg-zinc-950/92 text-zinc-100 shadow-[0_20px_60px_rgba(0,0,0,0.85)] backdrop-blur-xl transition-shadow',
-        isDragging && 'ring-2 ring-emerald-400/60'
+        (isDragging || isResizingEdge) && 'ring-2 ring-emerald-400/75 border-emerald-400/75'
       )}
     >
       {/* Header arrastável */}
       <div
-        {...dragHandlers}
+        data-drag-handle="true"
         className="flex cursor-grab items-center justify-between border-b border-emerald-500/20 px-4 py-2.5 active:cursor-grabbing"
       >
         <div className="flex items-center gap-2.5">

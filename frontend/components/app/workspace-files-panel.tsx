@@ -84,6 +84,7 @@ export function WorkspaceFilesPanel({
   const {
     style: dragStyle,
     isDragging,
+    isResizingEdge,
     dragHandlers,
   } = useDraggableFloating('jarvis-pos-workspace-files-v3');
 
@@ -656,16 +657,20 @@ export function WorkspaceFilesPanel({
 
   return (
     <div
-      style={dragStyle} data-hud-panel="files"
+      style={dragStyle}
+      data-hud-panel="files"
+      {...dragHandlers}
+      title="Arraste pela barra superior para mover · Puxe qualquer borda ou canto para aumentar ou diminuir"
       className={cn(
         'fixed z-50 flex flex-col overflow-hidden rounded-xl border border-cyan-500/40 bg-[#030a16]/95 backdrop-blur-xl shadow-[0_0_35px_rgba(6,182,212,0.25)] transition-shadow duration-300 font-sans text-white select-none',
         isDragging && 'opacity-90 shadow-[0_0_45px_rgba(6,182,212,0.4)]',
+        isResizingEdge && 'ring-2 ring-cyan-300/80 border-cyan-300/80',
         'w-[840px] max-w-[96vw] h-[580px] max-h-[88vh] top-12 left-[calc(50%-420px)] max-md:left-2'
       )}
     >
       {/* BARRA SUPERIOR HUD: Título, Seletor de Cadernos e Controles */}
       <div
-        {...dragHandlers}
+        data-drag-handle="true"
         className="flex items-center justify-between border-b border-cyan-500/30 bg-gradient-to-r from-cyan-950/60 via-slate-900/80 to-cyan-950/60 px-3 py-2 cursor-grab active:cursor-grabbing"
       >
         <div className="flex items-center gap-2.5">

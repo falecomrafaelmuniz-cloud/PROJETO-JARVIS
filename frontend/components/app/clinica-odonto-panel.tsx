@@ -253,7 +253,7 @@ function denteBadgeClass(status?: string): string {
 
 export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPanelProps) {
   const [minimized, toggleMinimized] = usePanelMinimized('jarvis-panel-min-clinica-v1', false);
-  const { style: dragStyle, isDragging, dragHandlers } =
+  const { style: dragStyle, isDragging, isResizingEdge, dragHandlers } =
     useDraggableFloating('jarvis-pos-clinica-v1');
 
   const [resumo, setResumo] = useState({ total_pacientes: 0, evolucoes_hoje: 0 });
@@ -991,15 +991,16 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
     <div
       style={dragStyle}
       data-hud-panel="clinica"
-      data-no-drag="true"
+      {...dragHandlers}
+      title="Arraste pela barra superior para mover · Puxe qualquer borda ou canto para aumentar ou diminuir"
       className={cn(
         'pointer-events-auto fixed top-10 left-1/2 z-40 w-[96vw] max-w-[1000px] -translate-x-1/2 rounded-2xl border border-cyan-500/35 bg-zinc-950/95 text-zinc-100 shadow-[0_24px_70px_rgba(0,0,0,0.9)] backdrop-blur-xl transition-shadow',
-        isDragging && 'ring-2 ring-cyan-400/60'
+        (isDragging || isResizingEdge) && 'ring-2 ring-cyan-400/75 border-cyan-400/75'
       )}
     >
       {/* Header arrastável */}
       <div
-        {...dragHandlers}
+        data-drag-handle="true"
         className="flex cursor-grab flex-wrap items-center justify-between gap-2 border-b border-cyan-500/20 px-4 py-2.5 active:cursor-grabbing"
       >
         <div className="flex items-center gap-2.5">
