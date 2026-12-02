@@ -234,6 +234,7 @@ lk_google_realtime.RealtimeSession._main_task = _robust_gemini_main_task
 from google_workspace import GoogleWorkspaceError, google_workspace
 from jarvis_automacoes import gerenciador_automacoes
 from jarvis_browser import JarvisBrowserError, jarvis_chrome
+import jarvis_web_agent
 import jarvis_power_tools as power_tools
 import clinica_odonto
 from prompts import (
@@ -10633,8 +10634,6 @@ class Assistant(Agent):
                     dominio = parsed.netloc.replace("www.", "")
                     nome_alvo = dominio.split(".")[0].capitalize() if dominio else alvo
                 except Exception:
-                    nome_alvo = alvo
-
             return {
                 "tipo": "site",
                 "url": url_site,
@@ -12330,6 +12329,57 @@ async def entrypoint(ctx: agents.JobContext):
             url = f"https://web.whatsapp.com/send?phone={num}&text={msg_q}" if num else "https://web.whatsapp.com"
             return await self.abrir_site(url, nome_site="WhatsApp")
         return f"Ação '{acao}' não reconhecida."
+
+    @function_tool(
+        description=(
+            "Navega de forma autônoma em sites diretamente no Google Chrome já aberto e logado do usuário "
+            "(via Chrome DevTools Protocol / CDP), podendo clicar em menus, rolar páginas, ler painéis, "
+            "contratos, chamados, faturas, pedidos ou qualquer informação na tela. "
+            "Por segurança, opera em MODO LEITURA por padrão (permitir_acoes_sensiveis=False) e pausa "
+            "automaticamente se aparecer tela de login/senha, 2FA, CAPTCHA ou ação sensível (pagar, "
+            "transferir, assinar, cancelar, excluir). Só passe permitir_acoes_sensiveis=True após "
+            "confirmação explícita do usuário."
+        )
+    )
+    async def navegar_e_consultar_site(
+        self,
+        objetivo: str,
+        url: str = "",
+        permitir_acoes_sensiveis: bool = False,
+        max_passos: int = 10,
+    ) -> str:
+        resultado = await jarvis_web_agent.executar_agente_web(
+            objetivo=objetivo,
+            url=url,
+            max_passos=max_passos,
+            permitir_acoes_sensiveis=permitir_acoes_sensiveis,
+        )
+        status = resultado.get("status", "erro")
+        resumo = (resultado.get("resumo") or "").strip()
+        url_final = (resultado.get("url_final") or "").strip()
+        if status == "aguardando_usuario":
+            return f"[AGUARDANDO USUÁRIO NO CHROME] {resumo}"
+        if not resultado.get("ok"):
+            return f"[ERRO AGENTE WEB] {resumo}"
+        sufixo = f"\n(Página consultada: {url_final})" if url_final else ""
+        return f"{resumo}{sufixo}"
+
+    @function_tool(
+        description=(
+            "Verifica se o Google Chrome do usuário está conectado ao Agente Web do JARVIS via "
+            "depuração remota (CDP) e lista as abas atualmente abertas."
+        )
+    )
+    async def verificar_chrome_agente_web(self) -> str:
+        info = await jarvis_web_agent.verificar_conexao_chrome_cdp()
+        if not info.get("conectado"):
+            return f"Chrome não conectado ao Agente Web: {info.get('erro', 'erro desconhecido')}"
+        abas = info.get("abas") or []
+        titulos = [f"- {a.get('titulo') or '(sem título)'} ({a.get('url')})" for a in abas[:8]]
+        return (
+            f"Chrome conectado ao Agente Web ({info.get('total_abas', 0)} abas abertas):\n"
+            + "\n".join(titulos)
+        )
 
     async def processar_selecao_pelo_painel(self, modo: str = "resumir") -> None:
         texto = await asyncio.to_thread(power_tools.capturar_texto_selecionado_windows)
