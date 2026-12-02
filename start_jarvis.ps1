@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$SkipElectron,
     [switch]$SkipAutoUpdate
 )
@@ -62,11 +62,45 @@ function Test-LiveKitServer {
 
 function Test-JarvisWeb {
     try {
-        $resp = Invoke-RestMethod -Uri "http://localhost:3000/api/connection-details" -Method Post -ContentType "application/json" -Body "{}" -TimeoutSec 2 -ErrorAction Stop
-        return ($null -ne $resp.serverUrl)
+        $resp = Invoke-RestMethod -Uri "http://localhost:3000/api/connection-details" -Method Post -ContentType "application/json" -Body "{}" -TimeoutSec 3 -ErrorAction Stop
+        if ($null -eq $resp.serverUrl) { return $false }
+        $page = Invoke-WebRequest -Uri "http://localhost:3000/" -UseBasicParsing -TimeoutSec 4 -ErrorAction Stop
+        return ($page.StatusCode -ge 200 -and $page.StatusCode -lt 400)
     } catch {
         return $false
     }
+}
+
+function Test-JarvisWebRunningDev {
+    $devProcs = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -match 'next(\\"|\s).*dev' -or $_.CommandLine -match 'pnpm\.cjs.*dev' })
+    return ($devProcs.Count -gt 0)
+}
+
+function Test-JarvisBuildNeeded {
+    param([string]$WebDir)
+    $buildId = Join-Path $WebDir '.next\BUILD_ID'
+    if (-not (Test-Path -LiteralPath $buildId -PathType Leaf)) {
+        return $true
+    }
+    $buildTime = (Get-Item -LiteralPath $buildId).LastWriteTime
+    $watchDirs = @('app', 'components', 'hooks', 'lib', 'styles')
+    foreach ($sub in $watchDirs) {
+        $p = Join-Path $WebDir $sub
+        if (Test-Path -LiteralPath $p -PathType Container) {
+            $newer = Get-ChildItem -LiteralPath $p -Recurse -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.LastWriteTime -gt $buildTime } |
+                Select-Object -First 1
+            if ($newer) { return $true }
+        }
+    }
+    foreach ($cfg in @('package.json', 'next.config.ts', 'next.config.mjs', 'app-config.ts')) {
+        $cp = Join-Path $WebDir $cfg
+        if ((Test-Path -LiteralPath $cp -PathType Leaf) -and ((Get-Item -LiteralPath $cp).LastWriteTime -gt $buildTime)) {
+            return $true
+        }
+    }
+    return $false
 }
 
 function Test-JarvisWebConfig {
@@ -214,7 +248,7 @@ try {
         -WindowStyle Hidden | Out-Null
 
     # Aguarda o agente Python importar as bibliotecas e registrar conexão ativa na porta 7880 do LiveKit
-    $workerDeadline = (Get-Date).AddSeconds(35)
+    $workerDeadline = (Get-Date).AddSeconds(90)
     $workerReady = $false
     while ((Get-Date) -lt $workerDeadline) {
         Start-Sleep -Milliseconds 500
@@ -232,40 +266,60 @@ try {
         Write-Warning "O worker do Jarvis está iniciando..."
     }
 
-    # Se o frontend estiver rodando com configuração antiga ou se atualizou agora, reinicia o node
-    if ((Test-JarvisWeb) -and ($wasUpdatedOnStartup -or (-not (Test-JarvisWebConfig)))) {
-        Write-Host "Reiniciando servidor web para aplicar atualizações..." -ForegroundColor Yellow
+    # Se o frontend estiver rodando com configuração antiga, em modo dev ou se atualizou agora, reinicia o node
+    $needBuild = $wasUpdatedOnStartup -or (Test-JarvisBuildNeeded -WebDir $webDirectory)
+    if ((Test-JarvisWeb) -and ($needBuild -or (Test-JarvisWebRunningDev) -or (-not (Test-JarvisWebConfig)))) {
+        Write-Host "Reiniciando servidor web para aplicar otimizações/atualizações..." -ForegroundColor Yellow
         Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
             Where-Object { $_.CommandLine -match 'next|pnpm|start-server\.js' } |
             ForEach-Object { & taskkill /F /T /PID $_.ProcessId 2>$null | Out-Null }
         Start-Sleep -Seconds 1
     }
 
-    # 2. Inicia o Servidor Web (Frontend Next.js) em modo silencioso
+    # 2. Inicia o Servidor Web (Frontend Next.js em modo produção otimizado)
     if (Test-JarvisWeb) {
         Write-Host "[2/3] Interface web do Jarvis já está ativa e respondendo." -ForegroundColor Green
     }
     else {
-        # Encerra qualquer instância residual/duplicada de Next.js (portas 3000, 3001, 3002...) para evitar corrupção do .next
+        # Encerra qualquer instância residual/duplicada de Next.js (portas 3000, 3001, 3002...)
         $staleNext = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
             Where-Object { $_.CommandLine -match 'next|pnpm|start-server\.js' })
         $conn3000 = @(Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue)
 
         if ($staleNext.Count -gt 0 -or $conn3000.Count -gt 0) {
-            Write-Host "Encerrando instâncias residuais do frontend e limpando cache .next corrompido..." -ForegroundColor Yellow
+            Write-Host "Encerrando instâncias residuais do frontend..." -ForegroundColor Yellow
             $staleNext | ForEach-Object { & taskkill /F /T /PID $_.ProcessId 2>$null | Out-Null }
             foreach ($c in $conn3000) {
                 Stop-Process -Id $c.OwningProcess -Force -ErrorAction SilentlyContinue
             }
             Start-Sleep -Milliseconds 1000
-            $nextCacheDir = Join-Path $webDirectory '.next'
-            if (Test-Path -LiteralPath $nextCacheDir) {
-                Remove-Item -LiteralPath $nextCacheDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+
+        $hasPnpm = [bool](Get-Command pnpm.cmd -ErrorAction SilentlyContinue)
+        if ($needBuild) {
+            Write-Host "[2/3] Compilando interface gráfica otimizada (Next.js production build)..." -ForegroundColor Yellow
+            Push-Location $webDirectory
+            try {
+                if ($hasPnpm) {
+                    & pnpm.cmd build 2>$null | Out-Null
+                } else {
+                    & npm.cmd run build 2>$null | Out-Null
+                }
+            } catch {
+                # Fallback automático para dev caso o build falhe
+            } finally {
+                Pop-Location
             }
         }
 
-        Write-Host "[2/3] Ligando a Interface Gráfica Next.js (Modo Silencioso)..." -ForegroundColor Yellow
-        $pkgCommand = if (Get-Command pnpm.cmd -ErrorAction SilentlyContinue) { 'pnpm dev' } else { 'npm run dev' }
+        $buildReady = Test-Path -LiteralPath (Join-Path $webDirectory '.next\BUILD_ID') -PathType Leaf
+        if ($buildReady) {
+            Write-Host "[2/3] Ligando a Interface Gráfica Next.js (Modo Produção Rápido)..." -ForegroundColor Yellow
+            $pkgCommand = if ($hasPnpm) { 'pnpm start' } else { 'npm run start' }
+        } else {
+            Write-Host "[2/3] Ligando a Interface Gráfica Next.js (Modo Dev Fallback)..." -ForegroundColor Yellow
+            $pkgCommand = if ($hasPnpm) { 'pnpm dev' } else { 'npm run dev' }
+        }
         Start-Process -FilePath $env:ComSpec `
             -ArgumentList @('/c', "title [JARVIS 2/2] FRONTEND (Next.js) && $pkgCommand") `
             -WorkingDirectory $webDirectory `

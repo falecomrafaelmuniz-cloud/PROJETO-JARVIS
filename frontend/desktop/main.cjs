@@ -32,7 +32,7 @@ function checkUrlReady(url, maxRetries = 40, intervalMs = 600) {
         }
       });
       req.on('error', () => retry());
-      req.setTimeout(500, () => {
+      req.setTimeout(3000, () => {
         req.destroy();
         retry();
       });

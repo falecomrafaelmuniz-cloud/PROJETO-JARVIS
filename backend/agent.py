@@ -2,6 +2,15 @@ import sys
 import os
 import socket
 
+# Garante que conexões locais (LiveKit 127.0.0.1:7880 / WhatsApp bridge / localhost) nunca passem por proxy
+_no_proxy_atual = os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or ""
+_no_proxy_itens = [x.strip() for x in _no_proxy_atual.split(",") if x.strip()]
+for _host_local in ("127.0.0.1", "localhost", "::1"):
+    if _host_local not in _no_proxy_itens:
+        _no_proxy_itens.append(_host_local)
+os.environ["NO_PROXY"] = ",".join(_no_proxy_itens)
+os.environ["no_proxy"] = os.environ["NO_PROXY"]
+
 # Prioriza IPv4 (AF_INET) sobre IPv6 (AF_INET6) mantendo IPv6 como fallback:
 # evita TimeoutError ("timed out during opening handshake") no WebSocket do Gemini Live
 # em redes Windows onde o DNS retorna registros AAAA antes de IPv4 mas o roteamento IPv6 falha.
@@ -55,7 +64,23 @@ from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 from urllib.parse import quote as url_quote
 from jarvis_antigravity import obter_antigravity_engine, AntigravityEngine
-from jarvis_tiktok_live import tiktok_manager
+
+
+class _LazyTikTokManager:
+    """Importa jarvis_tiktok_live sob demanda (evita ~10s de atraso no boot do Jarvis)."""
+    _real = None
+
+    def _load(self):
+        if self._real is None:
+            from jarvis_tiktok_live import tiktok_manager as _tm
+            self._real = _tm
+        return self._real
+
+    def __getattr__(self, name):
+        return getattr(self._load(), name)
+
+
+tiktok_manager = _LazyTikTokManager()
 
 from livekit import agents, rtc
 from livekit.agents import (
@@ -298,7 +323,7 @@ def _salvar_config_voz(
         )
     return novo
 
-load_dotenv()
+load_dotenv(os.path.join(os.path.dirname(_backend_dir), ".env"), override=True)
 
 # Silencia logs barulhentos de APIs do Google e clientes HTTP para manter o terminal limpo
 for _noisy in [
@@ -12010,4 +12035,13 @@ async def entrypoint(ctx: agents.JobContext):
             )
 
 if __name__ == "__main__":
-    agents.cli.run_app(agents.WorkerOptions(entrypoint_fnc=entrypoint, num_idle_processes=0))
+    agents.cli.run_app(
+        agents.WorkerOptions(
+            entrypoint_fnc=entrypoint,
+            job_executor_type=agents.JobExecutorType.THREAD,
+            load_fnc=lambda _: 0.0,
+            load_threshold=1.0,
+            initialize_process_timeout=60.0,
+            num_idle_processes=1,
+        )
+    )
