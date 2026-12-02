@@ -34,6 +34,58 @@ logger = logging.getLogger("jarvis_web_agent")
 _COFRE_SERVICE_PREFIX = "JARVIS_WEB_COFRE::"
 _COFRE_INDEX_PATH = Path(__file__).parent / "cofre_sites_index.json"
 
+# Conexão CDP persistente: evita que o Chrome 136+ peça "Permitir depuração remota" a cada comando
+_PERSISTENT_PW: Any = None
+_PERSISTENT_BROWSER: Any = None
+_PERSISTENT_CDP_URL: str = ""
+_CDP_LOCK: asyncio.Lock | None = None
+
+
+def _get_cdp_lock() -> asyncio.Lock:
+    global _CDP_LOCK
+    if _CDP_LOCK is None:
+        _CDP_LOCK = asyncio.Lock()
+    return _CDP_LOCK
+
+
+async def _obter_browser_cdp_persistente(timeout_ms: int = 35000) -> tuple[Any, str]:
+    """
+    Retorna a instância Playwright Browser conectada via CDP, reutilizando a conexão
+    já autorizada pelo usuário no Chrome para não disparar o popup 'Permitir' novamente.
+    """
+    global _PERSISTENT_PW, _PERSISTENT_BROWSER, _PERSISTENT_CDP_URL
+
+    cdp_url, origem = descobrir_url_cdp_chrome()
+    if not cdp_url:
+        raise RuntimeError(origem)
+
+    lock = _get_cdp_lock()
+    async with lock:
+        if _PERSISTENT_BROWSER is not None and _PERSISTENT_CDP_URL == cdp_url:
+            try:
+                if _PERSISTENT_BROWSER.is_connected():
+                    return _PERSISTENT_BROWSER, origem
+            except Exception:
+                pass
+
+        # Limpa conexão antiga se caiu ou mudou o DevToolsActivePort
+        if _PERSISTENT_BROWSER is not None:
+            try:
+                await _PERSISTENT_BROWSER.close()
+            except Exception:
+                pass
+            _PERSISTENT_BROWSER = None
+
+        if _PERSISTENT_PW is None:
+            from playwright.async_api import async_playwright
+            _PERSISTENT_PW = await async_playwright().start()
+
+        _PERSISTENT_BROWSER = await _PERSISTENT_PW.chromium.connect_over_cdp(
+            cdp_url, timeout=timeout_ms
+        )
+        _PERSISTENT_CDP_URL = cdp_url
+        return _PERSISTENT_BROWSER, origem
+
 _MODELOS_WEB_AGENT_PADRAO = (
     "gemini-3.8-flash",
     "gemini-3.5-flash-lite",
@@ -224,24 +276,9 @@ def descobrir_url_cdp_chrome() -> tuple[str | None, str]:
 
 
 async def verificar_conexao_chrome_cdp() -> dict[str, Any]:
-    """Testa rapidamente se o Playwright consegue conectar ao Chrome do usuário via CDP."""
-    cdp_url, origem = descobrir_url_cdp_chrome()
-    if not cdp_url:
-        return {"conectado": False, "erro": origem}
-
+    """Testa rapidamente se o Playwright consegue conectar ao Chrome do usuário via CDP (reutilizando conexão persistente)."""
     try:
-        from playwright.async_api import async_playwright
-    except ImportError:
-        return {
-            "conectado": False,
-            "erro": "Biblioteca 'playwright' não instalada no ambiente Python do JARVIS.",
-        }
-
-    pw = None
-    browser = None
-    try:
-        pw = await async_playwright().start()
-        browser = await pw.chromium.connect_over_cdp(cdp_url, timeout=8000)
+        browser, origem = await _obter_browser_cdp_persistente(timeout_ms=35000)
         contexts = browser.contexts
         paginas = []
         for ctx in contexts:
@@ -253,30 +290,19 @@ async def verificar_conexao_chrome_cdp() -> dict[str, Any]:
         return {
             "conectado": True,
             "origem": origem,
-            "cdp_url": cdp_url,
+            "cdp_url": _PERSISTENT_CDP_URL,
             "total_abas": len(paginas),
             "abas": paginas[:15],
         }
     except Exception as e:
         return {
             "conectado": False,
-            "origem": origem,
             "erro": (
                 f"Não foi possível conectar ao Chrome via CDP ({e}). "
-                "Confirme que o Chrome está aberto com chrome://inspect/#remote-debugging ativado."
+                "Confirme que o Chrome está aberto com chrome://inspect/#remote-debugging ativado "
+                "e clique em 'Permitir' se o Chrome exibir o aviso na tela."
             ),
         }
-    finally:
-        if browser is not None:
-            try:
-                await browser.close()
-            except Exception:
-                pass
-        if pw is not None:
-            try:
-                await pw.stop()
-            except Exception:
-                pass
 
 
 def _normalizar_url(url: str) -> str:
@@ -738,12 +764,9 @@ async def executar_agente_web(
     inicio = time.monotonic()
     historico: list[dict[str, Any]] = []
     login_tentado_dominios: set[str] = set()
-    pw = None
-    browser = None
 
     try:
-        pw = await async_playwright().start()
-        browser = await pw.chromium.connect_over_cdp(cdp_url, timeout=10000)
+        browser, origem = await _obter_browser_cdp_persistente(timeout_ms=35000)
 
         if not browser.contexts:
             return {
@@ -1064,18 +1087,8 @@ async def executar_agente_web(
             "status": "erro",
             "resumo": (
                 f"Falha ao navegar no Chrome via CDP ({e}). "
-                "Confirme que o Chrome está aberto com chrome://inspect/#remote-debugging ativado."
+                "Confirme que o Chrome está aberto com chrome://inspect/#remote-debugging ativado "
+                "e clique em 'Permitir' se o Chrome mostrar a janela de confirmação na tela."
             ),
             "historico": historico,
         }
-    finally:
-        if browser is not None:
-            try:
-                await browser.close()
-            except Exception:
-                pass
-        if pw is not None:
-            try:
-                await pw.stop()
-            except Exception:
-                pass
