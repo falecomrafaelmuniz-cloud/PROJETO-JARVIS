@@ -260,7 +260,8 @@ export function JarvisSidebar({
             />
             <SidebarItem
               icon={TrendingUp}
-              label="Financeiro / Quant"
+              label="Financeiro / Trader B3"
+              subtitle="Mini Dólar (CME) & Mini Índice"
               active={Boolean(panels?.trader)}
               onClick={() => onSelectAction('finance')}
             />

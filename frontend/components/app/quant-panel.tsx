@@ -8,6 +8,7 @@ import {
   Gauge,
 } from 'lucide-react';
 import { PanelHeaderControls, usePanelMinimized } from '@/components/app/panel-header-controls';
+import { CmeDolarTab } from '@/components/app/cme-dolar-tab';
 import { useDraggableFloating } from '@/hooks/use-draggable-floating';
 import { cn } from '@/lib/shadcn/utils';
 
@@ -155,7 +156,36 @@ export function QuantPanel({ isOpen, onClose }: QuantPanelProps) {
   const [quantData, setQuantData] = useState<QuantResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<string>('');
+  const [activeTab, setActiveTab] = useState<'win' | 'wdo'>('wdo');
   const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('jarvis-quant-active-tab-v1');
+      if (saved === 'win' || saved === 'wdo') {
+        setActiveTab(saved);
+      }
+    } catch {}
+
+    const onSwitchTab = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>)?.detail;
+      if (detail === 'win' || detail === 'wdo') {
+        setActiveTab(detail);
+        try {
+          localStorage.setItem('jarvis-quant-active-tab-v1', detail);
+        } catch {}
+      }
+    };
+    window.addEventListener('jarvis-trader-tab', onSwitchTab);
+    return () => window.removeEventListener('jarvis-trader-tab', onSwitchTab);
+  }, []);
+
+  const selectTab = (tab: 'win' | 'wdo') => {
+    setActiveTab(tab);
+    try {
+      localStorage.setItem('jarvis-quant-active-tab-v1', tab);
+    } catch {}
+  };
 
   const fetchQuantData = useCallback(async () => {
     if (!isOpen) return;
@@ -262,21 +292,25 @@ export function QuantPanel({ isOpen, onClose }: QuantPanelProps) {
               <span className="flex size-2.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#10b981]" />
             </div>
             <p className="text-[10px] text-white/50">
-              Mini Ãndice (WIN) Â· CorrelaÃ§Ãµes Globais
+              {activeTab === 'wdo'
+                ? 'Mini Dólar (WDO) · 12 Preços Macro CME Group (6L)'
+                : 'Mini Índice (WIN) · Correlações Globais'}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            data-no-drag="true"
-            onClick={fetchQuantData}
-            title="Atualizar cotações agora"
-            className="flex size-6 items-center justify-center rounded-md border border-cyan-300/20 bg-cyan-400/10 text-cyan-200/80 transition hover:border-cyan-300/45 hover:bg-cyan-400/20 hover:text-cyan-100"
-          >
-            <RefreshCw className={cn('size-3', loading && 'animate-spin text-cyan-300')} />
-          </button>
+          {activeTab === 'win' && (
+            <button
+              type="button"
+              data-no-drag="true"
+              onClick={fetchQuantData}
+              title="Atualizar cotações agora"
+              className="flex size-6 items-center justify-center rounded-md border border-cyan-300/20 bg-cyan-400/10 text-cyan-200/80 transition hover:border-cyan-300/45 hover:bg-cyan-400/20 hover:text-cyan-100"
+            >
+              <RefreshCw className={cn('size-3', loading && 'animate-spin text-cyan-300')} />
+            </button>
+          )}
           <PanelHeaderControls
             minimized={minimized}
             onToggleMinimize={toggleMinimized}
@@ -288,6 +322,41 @@ export function QuantPanel({ isOpen, onClose }: QuantPanelProps) {
 
       {!minimized && (
         <>
+          {/* ABAS DE NAVEGAÇÃO B3: MINI DÓLAR (WDO CME) vs MINI ÍNDICE (WIN) */}
+          <div
+            data-no-drag="true"
+            className="flex items-center gap-2 border-b border-cyan-500/20 bg-slate-950/75 px-3.5 py-2"
+          >
+            <button
+              type="button"
+              onClick={() => selectTab('wdo')}
+              className={cn(
+                'flex-1 rounded-lg border px-3 py-1.5 font-mono text-xs font-extrabold tracking-wide uppercase transition cursor-pointer',
+                activeTab === 'wdo'
+                  ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-100 shadow-[0_0_12px_rgba(6,182,212,0.25)]'
+                  : 'border-white/10 bg-white/[0.03] text-white/55 hover:bg-white/[0.08] hover:text-white/85'
+              )}
+            >
+              💵 Mini Dólar (WDO) · 12 Preços CME (6L)
+            </button>
+            <button
+              type="button"
+              onClick={() => selectTab('win')}
+              className={cn(
+                'flex-1 rounded-lg border px-3 py-1.5 font-mono text-xs font-extrabold tracking-wide uppercase transition cursor-pointer',
+                activeTab === 'win'
+                  ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-100 shadow-[0_0_12px_rgba(16,185,129,0.25)]'
+                  : 'border-white/10 bg-white/[0.03] text-white/55 hover:bg-white/[0.08] hover:text-white/85'
+              )}
+            >
+              📊 Mini Índice (WIN) · Termômetro B3
+            </button>
+          </div>
+
+          {activeTab === 'wdo' ? (
+            <CmeDolarTab />
+          ) : (
+            <>
           {/* ======================================================== */}
           {/* SEÃ‡ÃƒO FIXA: ACELERADOR DE VIÃ‰S QUANT (TACÃ”METRO / SPEEDOMETER) */}
           {/* Fica sempre visÃ­vel no topo e NUNCA Ã© escondido pelo scroll! */}
@@ -532,6 +601,8 @@ export function QuantPanel({ isOpen, onClose }: QuantPanelProps) {
               </div>
             </div>
           </div>
+          </>
+          )}
         </>
       )}
     </aside>

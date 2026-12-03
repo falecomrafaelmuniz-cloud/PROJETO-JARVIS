@@ -6724,8 +6724,13 @@ class Assistant(Agent):
             "atividade": ("activity", "Painel de Atividades"),
             "activity": ("activity", "Painel de Atividades"),
             "tarefas": ("activity", "Painel de Atividades"),
-            "trader": ("trader", "Painel Trader"),
-            "quant": ("trader", "Painel Trader"),
+            "trader": ("trader", "Painel Trader B3"),
+            "quant": ("trader", "Painel Trader B3"),
+            "b3": ("trader", "Painel Trader B3"),
+            "dolar": ("trader", "Painel Trader B3 · Mini Dólar"),
+            "dólar": ("trader", "Painel Trader B3 · Mini Dólar"),
+            "wdo": ("trader", "Painel Trader B3 · Mini Dólar"),
+            "cme": ("trader", "Painel Trader B3 · Mini Dólar"),
             "relogio": ("clock", "Relógio HUD"),
             "relógio": ("clock", "Relógio HUD"),
             "clock": ("clock", "Relógio HUD"),
@@ -6782,6 +6787,8 @@ class Assistant(Agent):
             "panel": target_id,
             "action": acao_cmd,
         }
+        if target_id == "trader" and any(w in p_raw for w in ["dolar", "dólar", "wdo", "cme"]):
+            payload["tab"] = "wdo"
 
         try:
             if self.board_room and self.board_room.local_participant:
@@ -6796,6 +6803,53 @@ class Assistant(Agent):
 
         status_str = "aberto na tela" if acao_cmd == "open" else "fechado" if acao_cmd == "close" else "alternado"
         return f"{nome_amigavel} {status_str} com sucesso."
+
+    @function_tool(
+        description=(
+            "Coleta automaticamente na CME Group (Brazilian Real Futures - 6L, Quotes e Settlements) os 12 valores do Mini Dólar (WDO), "
+            "calcula os 12 preços Macro (1/2 AM, 1/2 AML, 1/2 MM Mín, 1/2 MML Mín, 1/2 MM Máx, 1/2 MML Máx), "
+            "abre o Painel Trader B3 na aba do Mini Dólar (WDO) e já copia o código do indicador NTSL pronto para colar no Profit (Ctrl+V). "
+            "Use sempre que o usuário pedir: 'calcule os 12 preços do dólar', 'pegue os dados da CME pro mini dólar', "
+            "'atualize os níveis macro do dólar', 'gere o indicador do dólar pro Profit'."
+        )
+    )
+    async def calcular_precos_macro_dolar_cme(self, copiar_para_profit: bool = True) -> str:
+        import asyncio
+        from jarvis_cme_dolar import copy_text_to_windows_clipboard, fetch_and_compute_cme_wdo
+
+        try:
+            if self.board_room and self.board_room.local_participant:
+                await self.board_room.local_participant.publish_data(
+                    json.dumps(
+                        {"type": "jarvis_hud_control", "panel": "trader", "action": "open", "tab": "wdo"},
+                        ensure_ascii=False,
+                    ).encode("utf-8"),
+                    reliable=True,
+                    topic="jarvis.hud",
+                )
+        except Exception:
+            pass
+
+        try:
+            res = await asyncio.to_thread(fetch_and_compute_cme_wdo, True)
+            copiado = False
+            if copiar_para_profit:
+                copiado = await asyncio.to_thread(copy_text_to_windows_clipboard, res["ntsl"])
+            resumo = ", ".join(
+                f"{lv['label']}: {lv['price']:.2f}" if lv["price"] else f"{lv['label']}: N/D"
+                for lv in res["levels"]
+            )
+            msg_clip = (
+                " O código NTSL já foi copiado para a sua área de transferência (basta dar Ctrl+V no Editor de Estratégias do Profit)."
+                if copiado
+                else ""
+            )
+            return (
+                f"12 Preços Macro do Mini Dólar calculados da CME ({res['c1']} e {res['c2']}, Settle {res['settle_date']}): "
+                f"{resumo}.{msg_clip} Painel Trader B3 aberto na aba Mini Dólar."
+            )
+        except Exception as e:
+            return f"Abri a aba Mini Dólar no Painel Trader B3, mas houve falha na coleta direta: {e}"
 
     @function_tool(
         description=(

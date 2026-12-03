@@ -556,6 +556,10 @@ export const SessionView = ({
             trader: 'trader',
             quant: 'trader',
             mercado: 'trader',
+            b3: 'trader',
+            dolar: 'trader',
+            wdo: 'trader',
+            cme: 'trader',
             clock: 'clock',
             relogio: 'clock',
             neural: 'neural',
@@ -631,6 +635,15 @@ export const SessionView = ({
               } catch {}
               return next;
             });
+            if (
+              panelId === 'trader' &&
+              (packet?.tab === 'wdo' || ['dolar', 'wdo', 'cme'].includes(target))
+            ) {
+              try {
+                localStorage.setItem('jarvis-quant-active-tab-v1', 'wdo');
+                window.dispatchEvent(new CustomEvent('jarvis-trader-tab', { detail: 'wdo' }));
+              } catch {}
+            }
           }
         }
 
