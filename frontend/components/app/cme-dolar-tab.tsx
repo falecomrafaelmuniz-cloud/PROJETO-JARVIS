@@ -453,6 +453,22 @@ export function CmeDolarTab() {
     }
   };
 
+  const [copiedAuto, setCopiedAuto] = useState<boolean>(false);
+  const handleCopyAutoIndicator = async () => {
+    try {
+      const res = await fetch('/Macro_Dolar_CME_Auto.ntsl', { cache: 'no-store' });
+      let code = await res.text();
+      const t1 = contracts[idx1]?.code || '6LF7';
+      const t2 = contracts[idx2]?.code || '6LG7';
+      code = code.replace('Asset("6LF7"', `Asset("${t1}"`).replace('Asset("6LG7"', `Asset("${t2}"`);
+      await navigator.clipboard.writeText(code);
+      setCopiedAuto(true);
+      setTimeout(() => setCopiedAuto(false), 3000);
+    } catch {
+      // ignore
+    }
+  };
+
   const handleDownloadNtsl = () => {
     const blob = new Blob([ntslCode], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -641,6 +657,16 @@ export function CmeDolarTab() {
           >
             {copiedSheet ? <Check className="size-3.5 text-emerald-300" /> : <Table className="size-3.5" />}
             {copiedSheet ? 'Copiado p/ F5!' : 'Planilha (F5)'}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCopyAutoIndicator}
+            title="Indicador que lê o 6L direto no Profit e plota sozinho todo dia (instalar 1 vez)"
+            className="flex items-center gap-1.5 rounded-lg border border-cyan-400/50 bg-cyan-500/20 px-2.5 py-1.5 text-xs font-bold text-cyan-100 transition hover:bg-cyan-500/35 cursor-pointer"
+          >
+            {copiedAuto ? <Check className="size-3.5 text-emerald-300" /> : <Copy className="size-3.5" />}
+            {copiedAuto ? 'Copiado! Cole no Profit 1x' : 'Indicador AUTOMÁTICO (1x)'}
           </button>
 
           <button

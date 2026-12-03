@@ -1,0 +1,83 @@
+// ============================================================================
+// MACRO DOLAR CME AUTOMATICO (6L) - MINI DOLAR (WDO)
+// Le o Brazilian Real Futures (6L) direto no Profit e plota os 12 precos
+// todos os dias sozinho. Configure 1 vez e nao precisa colar mais nada.
+//
+// AJUSTE APENAS NA VIRADA DE VENCIMENTO: os dois tickers abaixo.
+//   Exemplo: JAN/27 = "6LF7" | FEV/27 = "6LG7" | MAR/27 = "6LH7"
+// ============================================================================
+const
+  C1 = Asset("6LF7", feedBMF);   // 1o contrato do 6L
+  C2 = Asset("6LG7", feedBMF);   // 2o contrato do 6L
+
+input
+  ArredondarTick(true);
+  TracejarLiquidacao(true);
+  EspessuraLinha(2);
+
+var
+  vAM1, vAM2, vAML1, vAML2 : Float;
+  vMin1, vMin2, vMinL1, vMinL2 : Float;
+  vMax1, vMax2, vMaxL1, vMaxL2 : Float;
+  estiloLiq : Integer;
+  corAM, corMin, corMax : Integer;
+
+function Conv(x : Float) : Float;
+var r : Float;
+begin
+  if x > 0 then
+  begin
+    r := 1000 / x;
+    if ArredondarTick then
+      r := IntPortion(r * 2 + 0.5) / 2;
+    Result := r;
+  end
+  else
+    Result := 0;
+end;
+
+begin
+  corAM  := RGB(0, 255, 255);
+  corMin := RGB(0, 255, 0);
+  corMax := RGB(255, 0, 0);
+  if TracejarLiquidacao then estiloLiq := 1 else estiloLiq := 0;
+
+  // Congela os valores no 1o candle do dia (equivale a pegar antes da abertura)
+  if (Date <> Date[1]) then
+  begin
+    // Quotes (sessao atual da CME)
+    vAM1  := Conv(C1.Close);
+    vAM2  := Conv(C2.Close);
+    vMin1 := Conv(C1.HighD(0));   // 1/High = Minima do dolar
+    vMin2 := Conv(C2.HighD(0));
+    vMax1 := Conv(C1.LowD(0));    // 1/Low  = Maxima do dolar
+    vMax2 := Conv(C2.LowD(0));
+    // Settlements (sessao anterior da CME)
+    vAML1  := Conv(C1.CloseD(1));
+    vAML2  := Conv(C2.CloseD(1));
+    vMinL1 := Conv(C1.HighD(1));
+    vMinL2 := Conv(C2.HighD(1));
+    vMaxL1 := Conv(C1.LowD(1));
+    vMaxL2 := Conv(C2.LowD(1));
+  end;
+
+  if (Date = CurrentDate) then
+  begin
+    Plot(vAM1);    Plot2(vAM2);    Plot3(vAML1);   Plot4(vAML2);
+    Plot5(vMin1);  Plot6(vMin2);   Plot7(vMinL1);  Plot8(vMinL2);
+    Plot9(vMax1);  Plot10(vMax2);  Plot11(vMaxL1); Plot12(vMaxL2);
+
+    SetPlotColor(1, corAM);  SetPlotColor(2, corAM);  SetPlotColor(3, corAM);  SetPlotColor(4, corAM);
+    SetPlotColor(5, corMin); SetPlotColor(6, corMin); SetPlotColor(7, corMin); SetPlotColor(8, corMin);
+    SetPlotColor(9, corMax); SetPlotColor(10, corMax); SetPlotColor(11, corMax); SetPlotColor(12, corMax);
+
+    SetPlotStyle(3, estiloLiq);  SetPlotStyle(4, estiloLiq);
+    SetPlotStyle(7, estiloLiq);  SetPlotStyle(8, estiloLiq);
+    SetPlotStyle(11, estiloLiq); SetPlotStyle(12, estiloLiq);
+
+    SetPlotWidth(1, EspessuraLinha);  SetPlotWidth(2, EspessuraLinha);  SetPlotWidth(3, EspessuraLinha);
+    SetPlotWidth(4, EspessuraLinha);  SetPlotWidth(5, EspessuraLinha);  SetPlotWidth(6, EspessuraLinha);
+    SetPlotWidth(7, EspessuraLinha);  SetPlotWidth(8, EspessuraLinha);  SetPlotWidth(9, EspessuraLinha);
+    SetPlotWidth(10, EspessuraLinha); SetPlotWidth(11, EspessuraLinha); SetPlotWidth(12, EspessuraLinha);
+  end;
+end;
