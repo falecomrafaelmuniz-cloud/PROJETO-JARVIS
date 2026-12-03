@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$SkipElectron,
     [switch]$SkipAutoUpdate
 )
@@ -266,8 +266,8 @@ try {
         Write-Warning "O worker do Jarvis está iniciando..."
     }
 
-    # Se o frontend estiver rodando com configuração antiga ou se atualizou agora via git, reinicia o node
-    $needBuild = $wasUpdatedOnStartup
+    # Se o frontend estiver rodando com configuração antiga, código mais novo que o build, ou se atualizou via git, reinicia e recompila
+    $needBuild = $wasUpdatedOnStartup -or (Test-JarvisBuildNeeded -WebDir $webDirectory)
     if ((Test-JarvisWeb) -and ($needBuild -or (-not (Test-JarvisWebConfig)))) {
         Write-Host "Reiniciando servidor web para aplicar atualizações..." -ForegroundColor Yellow
         Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
