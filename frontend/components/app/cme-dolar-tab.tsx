@@ -418,13 +418,20 @@ export function CmeDolarTab() {
     [rawInputs, roundTick]
   );
 
-  const activeSortedLevels = useMemo(
-    () =>
-      levels
-        .filter((l): l is ComputedLevel & { wdoPrice: number } => Boolean(l.wdoPrice && l.wdoPrice > 0))
-        .sort((a, b) => b.wdoPrice - a.wdoPrice),
-    [levels]
-  );
+  const groupedRightLevels = useMemo(() => {
+    const valid = levels.filter(
+      (l): l is ComputedLevel & { wdoPrice: number } => Boolean(l.wdoPrice && l.wdoPrice > 0)
+    );
+    const sortDesc = (arr: Array<ComputedLevel & { wdoPrice: number }>) =>
+      [...arr].sort((a, b) => b.wdoPrice - a.wdoPrice);
+
+    return {
+      total: valid.length,
+      maximas: sortDesc(valid.filter((l) => l.group === 'MAX')),
+      aberturas: sortDesc(valid.filter((l) => l.group === 'AM' || l.group === 'CUPOM')),
+      minimas: sortDesc(valid.filter((l) => l.group === 'MIN')),
+    };
+  }, [levels]);
 
   const ntslCode = useMemo(
     () =>
@@ -499,7 +506,8 @@ export function CmeDolarTab() {
     amlVar: string;
     sKey: keyof RawInputsState;
     isC2: boolean;
-    badgeCls: string;
+    bgHex: string;
+    fgHex: string;
   }> = [
     {
       section: 'ABERTURA MACRO · Campo CME: LAST (Durar / Última) — Cor Ciano',
@@ -508,7 +516,8 @@ export function CmeDolarTab() {
       amlVar: 'p1_AML',
       sKey: 's1_last',
       isC2: false,
-      badgeCls: 'bg-cyan-400 text-slate-950',
+      bgHex: '#00FFFF',
+      fgHex: '#020617',
     },
     {
       amVar: 'p2_AM',
@@ -516,7 +525,8 @@ export function CmeDolarTab() {
       amlVar: 'p2_AML',
       sKey: 's2_last',
       isC2: true,
-      badgeCls: 'bg-cyan-400 text-slate-950',
+      bgHex: '#00FFFF',
+      fgHex: '#020617',
     },
     {
       section: 'MÍNIMA MACRO · Campo CME: HIGH (Alto) — Cor Verde',
@@ -525,7 +535,8 @@ export function CmeDolarTab() {
       amlVar: 'p1_MML_Min',
       sKey: 's1_high',
       isC2: false,
-      badgeCls: 'bg-[#00FF00] text-slate-950',
+      bgHex: '#00FF00',
+      fgHex: '#020617',
     },
     {
       amVar: 'p2_MM_Min',
@@ -533,7 +544,8 @@ export function CmeDolarTab() {
       amlVar: 'p2_MML_Min',
       sKey: 's2_high',
       isC2: true,
-      badgeCls: 'bg-[#00FF00] text-slate-950',
+      bgHex: '#00FF00',
+      fgHex: '#020617',
     },
     {
       section: 'MÁXIMA MACRO · Campo CME: LOW (Baixo) — Cor Vermelha',
@@ -542,7 +554,8 @@ export function CmeDolarTab() {
       amlVar: 'p1_MML_Max',
       sKey: 's1_low',
       isC2: false,
-      badgeCls: 'bg-red-600 text-white',
+      bgHex: '#FF0000',
+      fgHex: '#FFFFFF',
     },
     {
       amVar: 'p2_MM_Max',
@@ -550,7 +563,8 @@ export function CmeDolarTab() {
       amlVar: 'p2_MML_Max',
       sKey: 's2_low',
       isC2: true,
-      badgeCls: 'bg-red-600 text-white',
+      bgHex: '#FF0000',
+      fgHex: '#FFFFFF',
     },
   ];
 
@@ -766,7 +780,10 @@ export function CmeDolarTab() {
                     </div>
                   )}
                   <div className="grid grid-cols-12 items-center gap-1.5 text-xs">
-                    <div className={cn('col-span-2 rounded px-2 py-1 font-mono text-[11px] font-extrabold truncate', rp.badgeCls)}>
+                    <div
+                      className="col-span-2 rounded px-2 py-1 font-mono text-[11px] font-extrabold truncate"
+                      style={{ backgroundColor: rp.bgHex, color: rp.fgHex }}
+                    >
                       {am?.label}
                     </div>
                     <div className="col-span-1 text-center font-mono text-[11px] font-bold text-white/75">
@@ -777,14 +794,20 @@ export function CmeDolarTab() {
                         type="text"
                         value={rawInputs[rp.qKey]}
                         onChange={(e) => updateInput(rp.qKey, e.target.value)}
-                        className="w-full rounded border border-white/15 bg-slate-900/90 px-1.5 py-1 text-center font-mono text-xs text-white focus:border-cyan-400 outline-none"
+                        className="w-full rounded border border-white/15 bg-slate-900/90 px-1.5 py-1 text-center font-mono text-xs text-white focus:border-white/50 outline-none"
                       />
                     </div>
-                    <div className={cn('col-span-2 rounded px-1.5 py-1 text-center font-mono text-xs font-extrabold', rp.badgeCls)}>
+                    <div
+                      className="col-span-2 rounded px-1.5 py-1 text-center font-mono text-xs font-extrabold"
+                      style={{ backgroundColor: rp.bgHex, color: rp.fgHex }}
+                    >
                       {formatBrPrice(am?.wdoPrice ?? null, 2)}
                     </div>
 
-                    <div className={cn('col-span-2 rounded px-2 py-1 font-mono text-[11px] font-extrabold truncate', rp.badgeCls)}>
+                    <div
+                      className="col-span-2 rounded px-2 py-1 font-mono text-[11px] font-extrabold truncate"
+                      style={{ backgroundColor: rp.bgHex, color: rp.fgHex }}
+                    >
                       {aml?.label}
                     </div>
                     <div className="col-span-1">
@@ -792,10 +815,13 @@ export function CmeDolarTab() {
                         type="text"
                         value={rawInputs[rp.sKey]}
                         onChange={(e) => updateInput(rp.sKey, e.target.value)}
-                        className="w-full rounded border border-white/15 bg-slate-900/90 px-1 py-1 text-center font-mono text-[11px] text-white focus:border-cyan-400 outline-none"
+                        className="w-full rounded border border-white/15 bg-slate-900/90 px-1 py-1 text-center font-mono text-[11px] text-white focus:border-white/50 outline-none"
                       />
                     </div>
-                    <div className={cn('col-span-2 rounded px-1.5 py-1 text-center font-mono text-xs font-extrabold', rp.badgeCls)}>
+                    <div
+                      className="col-span-2 rounded px-1.5 py-1 text-center font-mono text-xs font-extrabold"
+                      style={{ backgroundColor: rp.bgHex, color: rp.fgHex }}
+                    >
                       {formatBrPrice(aml?.wdoPrice ?? null, 2)}
                     </div>
                   </div>
@@ -831,48 +857,119 @@ export function CmeDolarTab() {
           </div>
         </div>
 
-        {/* RÉGUA GRÁFICA VISUAL ORDENADA (PREVIEW DO GRÁFICO DO DÓLAR) */}
+        {/* RÉGUA GRÁFICA VISUAL AGRUPADA: MÁXIMAS ACIMA · CIANOS NO MEIO · MÍNIMAS ABAIXO */}
         <div className="lg:col-span-4 flex flex-col rounded-xl border border-white/15 bg-slate-950/85 p-2.5">
           <div className="mb-2 flex items-center justify-between border-b border-white/10 pb-1.5">
-            <span className="text-[11px] font-bold tracking-wider text-cyan-200 uppercase">
-              Mapa Gráfico WDO (Escala Ordenada)
+            <span className="text-[11px] font-bold tracking-wider text-white/90 uppercase">
+              Mapa Gráfico WDO (Máx · AM · Mín)
             </span>
             <span className="font-mono text-[10px] text-white/50">
-              {activeSortedLevels.length} linhas
+              {groupedRightLevels.total} linhas
             </span>
           </div>
 
-          <div className="flex flex-1 flex-col justify-between gap-1">
-            {activeSortedLevels.map((lv) => (
-              <div
-                key={lv.varName}
-                className="flex items-center gap-2 rounded-md bg-white/[0.03] px-2 py-1 hover:bg-white/[0.07]"
-              >
-                <span
-                  className="font-mono text-[11px] font-bold w-24 shrink-0 truncate"
-                  style={{ color: lv.hex }}
-                >
-                  {lv.label}
-                </span>
-                <div
-                  className="flex-1 h-0"
-                  style={{
-                    borderTopWidth: '2px',
-                    borderTopStyle: lv.isSettlement && dashSettlement ? 'dashed' : 'solid',
-                    borderTopColor: lv.hex,
-                  }}
-                />
-                <span
-                  className="rounded px-1.5 py-0.5 font-mono text-xs font-extrabold shrink-0"
-                  style={{
-                    backgroundColor: lv.hex,
-                    color: lv.group === 'MAX' ? '#FFFFFF' : '#020617',
-                  }}
-                >
-                  {formatBrPrice(lv.wdoPrice, 2)}
-                </span>
+          <div className="flex flex-1 flex-col justify-between gap-2">
+            {/* BLOCO SUPERIOR: MÁXIMAS (VERMELHO) */}
+            <div className="space-y-1">
+              <div className="px-1 text-[10px] font-extrabold tracking-wider uppercase" style={{ color: '#FF4D4D' }}>
+                ▲ Máximas Macro
               </div>
-            ))}
+              {groupedRightLevels.maximas.map((lv) => (
+                <div
+                  key={lv.varName}
+                  className="flex items-center gap-2 rounded-md bg-white/[0.03] px-2 py-1 hover:bg-white/[0.07]"
+                >
+                  <span
+                    className="font-mono text-[11px] font-bold w-24 shrink-0 truncate"
+                    style={{ color: lv.hex }}
+                  >
+                    {lv.label}
+                  </span>
+                  <div
+                    className="flex-1 h-0"
+                    style={{
+                      borderTopWidth: '2px',
+                      borderTopStyle: lv.isSettlement && dashSettlement ? 'dashed' : 'solid',
+                      borderTopColor: lv.hex,
+                    }}
+                  />
+                  <span
+                    className="rounded px-1.5 py-0.5 font-mono text-xs font-extrabold shrink-0"
+                    style={{ backgroundColor: lv.hex, color: '#FFFFFF' }}
+                  >
+                    {formatBrPrice(lv.wdoPrice, 2)}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* BLOCO DO MEIO: ABERTURAS MACRO (CIANO) */}
+            <div className="space-y-1 border-y border-white/10 py-1.5">
+              <div className="px-1 text-[10px] font-extrabold tracking-wider uppercase" style={{ color: '#00FFFF' }}>
+                ● Aberturas Macro (AM / AML)
+              </div>
+              {groupedRightLevels.aberturas.map((lv) => (
+                <div
+                  key={lv.varName}
+                  className="flex items-center gap-2 rounded-md bg-white/[0.04] px-2 py-1 hover:bg-white/[0.08]"
+                >
+                  <span
+                    className="font-mono text-[11px] font-bold w-24 shrink-0 truncate"
+                    style={{ color: lv.hex }}
+                  >
+                    {lv.label}
+                  </span>
+                  <div
+                    className="flex-1 h-0"
+                    style={{
+                      borderTopWidth: '2px',
+                      borderTopStyle: lv.isSettlement && dashSettlement ? 'dashed' : 'solid',
+                      borderTopColor: lv.hex,
+                    }}
+                  />
+                  <span
+                    className="rounded px-1.5 py-0.5 font-mono text-xs font-extrabold shrink-0"
+                    style={{ backgroundColor: lv.hex, color: '#020617' }}
+                  >
+                    {formatBrPrice(lv.wdoPrice, 2)}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* BLOCO INFERIOR: MÍNIMAS (VERDE) */}
+            <div className="space-y-1">
+              <div className="px-1 text-[10px] font-extrabold tracking-wider uppercase" style={{ color: '#00FF00' }}>
+                ▼ Mínimas Macro
+              </div>
+              {groupedRightLevels.minimas.map((lv) => (
+                <div
+                  key={lv.varName}
+                  className="flex items-center gap-2 rounded-md bg-white/[0.03] px-2 py-1 hover:bg-white/[0.07]"
+                >
+                  <span
+                    className="font-mono text-[11px] font-bold w-24 shrink-0 truncate"
+                    style={{ color: lv.hex }}
+                  >
+                    {lv.label}
+                  </span>
+                  <div
+                    className="flex-1 h-0"
+                    style={{
+                      borderTopWidth: '2px',
+                      borderTopStyle: lv.isSettlement && dashSettlement ? 'dashed' : 'solid',
+                      borderTopColor: lv.hex,
+                    }}
+                  />
+                  <span
+                    className="rounded px-1.5 py-0.5 font-mono text-xs font-extrabold shrink-0"
+                    style={{ backgroundColor: lv.hex, color: '#020617' }}
+                  >
+                    {formatBrPrice(lv.wdoPrice, 2)}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </div>
