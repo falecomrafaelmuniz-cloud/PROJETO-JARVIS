@@ -680,62 +680,63 @@ export function CmeDolarTab() {
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={handleCopyForSheet}
-            title="Copia o bloco F5:H12 pronto para colar na aba INSERIR DADOS da sua planilha"
-            className="flex items-center gap-1.5 rounded-lg border border-purple-400/40 bg-purple-500/20 px-2.5 py-1.5 text-xs font-bold text-purple-200 transition hover:bg-purple-500/30 cursor-pointer"
-          >
-            {copiedSheet ? <Check className="size-3.5 text-emerald-300" /> : <Table className="size-3.5" />}
-            {copiedSheet ? 'Copiado p/ F5!' : 'Planilha (F5)'}
-          </button>
-
-          <button
-            type="button"
-            onClick={handleCopyAutoIndicator}
-            title="Macro_Dolar_CMEproft_Auto: lê o 6L direto no Profit (instalar 1 vez)"
-            className="flex items-center gap-1.5 rounded-lg border border-cyan-400/50 bg-cyan-500/20 px-2.5 py-1.5 text-xs font-bold text-cyan-100 transition hover:bg-cyan-500/35 cursor-pointer"
-          >
-            {copiedAuto ? <Check className="size-3.5 text-emerald-300" /> : <Copy className="size-3.5" />}
-            {copiedAuto ? 'Copiado! Cole no Profit 1x' : 'CMEproft_Auto (1x)'}
-          </button>
-
-          <button
-            type="button"
             onClick={handleSendToProfitAuto}
             disabled={sendingProfit}
-            title="Envia Macro_Dolar_CMEweb_Auto direto para o Editor de Estratégias do Profit (Ctrl+A, Ctrl+V, Ctrl+S)"
+            title="Atualiza o Macro_Dolar_CMEweb_Auto direto no Editor de Estratégias do Profit (Ctrl+A, Ctrl+V, Ctrl+S)"
             className={cn(
-              'flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-extrabold tracking-wide transition cursor-pointer shadow-sm',
+              'flex items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs font-extrabold tracking-wide transition cursor-pointer shadow-sm',
               sendingProfit
-                ? 'border-amber-300/40 bg-amber-500/20 text-amber-200 opacity-70'
-                : 'border-amber-400/70 bg-amber-500/25 text-amber-200 hover:bg-amber-500/40'
+                ? 'border-emerald-300/40 bg-emerald-500/20 text-emerald-200 opacity-70'
+                : 'border-emerald-400/70 bg-emerald-500/25 text-emerald-100 hover:bg-emerald-500/40'
             )}
           >
-            <Zap className={cn('size-3.5', sendingProfit && 'animate-pulse')} />
-            {sendingProfit ? 'ENVIANDO P/ PROFIT...' : 'ENVIAR CMEweb_Auto P/ PROFIT'}
-          </button>
-
-          <button
-            type="button"
-            onClick={handleDownloadNtsl}
-            title="Baixar arquivo .ntsl do indicador"
-            className="flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-semibold text-white/80 transition hover:bg-white/15 cursor-pointer"
-          >
-            <Download className="size-3.5" />
-            .NTSL
+            <Zap className={cn('size-4 text-amber-300', sendingProfit && 'animate-pulse')} />
+            {sendingProfit ? 'ENVIANDO P/ PROFIT...' : 'ATUALIZAR PROFIT (CMEweb_Auto)'}
           </button>
 
           <button
             type="button"
             onClick={handleCopyNtsl}
+            title="Copiar código manualmente para Ctrl+V no Profit"
             className={cn(
-              'flex items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs font-extrabold tracking-wide transition cursor-pointer shadow-sm',
+              'flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer',
               copiedNtsl
-                ? 'border-emerald-300 bg-emerald-500 text-slate-950'
-                : 'border-emerald-400/60 bg-emerald-500/25 text-emerald-200 hover:bg-emerald-500/40'
+                ? 'border-emerald-300 bg-emerald-500/30 text-emerald-100'
+                : 'border-white/15 bg-white/5 text-white/75 hover:bg-white/15'
             )}
           >
-            {copiedNtsl ? <Check className="size-4" /> : <Copy className="size-3.5" />}
-            {copiedNtsl ? 'COPIADO! COLE NO PROFIT (CTRL+V)' : 'COPIAR INDICADOR P/ PROFIT'}
+            {copiedNtsl ? <Check className="size-3.5 text-emerald-300" /> : <Copy className="size-3.5" />}
+            {copiedNtsl ? 'Copiado!' : 'Copiar'}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCopyAutoIndicator}
+            title="Copiar Macro_Dolar_CMEproft_Auto (lê 6L direto no Profit)"
+            className="flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-white/75 transition hover:bg-white/15 cursor-pointer"
+          >
+            {copiedAuto ? <Check className="size-3.5 text-emerald-300" /> : <Copy className="size-3.5" />}
+            {copiedAuto ? 'Copiado!' : 'CMEproft_Auto'}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCopyForSheet}
+            title="Copiar bloco F5:H12 para a planilha"
+            className="flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-white/75 transition hover:bg-white/15 cursor-pointer"
+          >
+            {copiedSheet ? <Check className="size-3.5 text-emerald-300" /> : <Table className="size-3.5" />}
+            {copiedSheet ? 'Copiado!' : 'Planilha'}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownloadNtsl}
+            title="Baixar arquivo .ntsl"
+            className="flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2 py-1.5 text-xs font-medium text-white/75 transition hover:bg-white/15 cursor-pointer"
+          >
+            <Download className="size-3.5" />
+            .NTSL
           </button>
         </div>
       </div>
