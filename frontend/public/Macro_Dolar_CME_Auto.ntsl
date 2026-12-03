@@ -1,14 +1,14 @@
 // ============================================================================
 // MACRO DOLAR CME AUTOMATICO (6L) - MINI DOLAR (WDO)
-// Le o Brazilian Real Futures (6L) direto no Profit e plota os 12 precos
-// todos os dias sozinho. Configure 1 vez e nao precisa colar mais nada.
+// Le o Brazilian Real Futures (6L) direto no Profit (feedCME) e plota os 12
+// precos todos os dias sozinho. Configure 1 vez e nao precisa colar mais nada.
 //
 // AJUSTE APENAS NA VIRADA DE VENCIMENTO: os dois tickers abaixo.
 //   Exemplo: JAN/27 = "6LF7" | FEV/27 = "6LG7" | MAR/27 = "6LH7"
 // ============================================================================
 const
-  C1 = Asset("6LF7", feedBMF);   // 1o contrato do 6L
-  C2 = Asset("6LG7", feedBMF);   // 2o contrato do 6L
+  C1 = Asset("6LF7", feedCME);   // 1o contrato do 6L
+  C2 = Asset("6LG7", feedCME);   // 2o contrato do 6L
 
 input
   ArredondarTick(true);
@@ -22,13 +22,13 @@ var
   estiloLiq : Integer;
   corAM, corMin, corMax : Integer;
 
-function Conv(x : Float) : Float;
+function Conv(x : Float; arred : Boolean) : Float;
 var r : Float;
 begin
   if x > 0 then
   begin
     r := 1000 / x;
-    if ArredondarTick then
+    if arred then
       r := IntPortion(r * 2 + 0.5) / 2;
     Result := r;
   end
@@ -46,19 +46,19 @@ begin
   if (Date <> Date[1]) then
   begin
     // Quotes (sessao atual da CME)
-    vAM1  := Conv(C1.Close);
-    vAM2  := Conv(C2.Close);
-    vMin1 := Conv(C1.HighD(0));   // 1/High = Minima do dolar
-    vMin2 := Conv(C2.HighD(0));
-    vMax1 := Conv(C1.LowD(0));    // 1/Low  = Maxima do dolar
-    vMax2 := Conv(C2.LowD(0));
+    vAM1  := Conv(C1.Close, ArredondarTick);
+    vAM2  := Conv(C2.Close, ArredondarTick);
+    vMin1 := Conv(C1.HighD(0), ArredondarTick);   // 1/High = Minima do dolar
+    vMin2 := Conv(C2.HighD(0), ArredondarTick);
+    vMax1 := Conv(C1.LowD(0), ArredondarTick);    // 1/Low  = Maxima do dolar
+    vMax2 := Conv(C2.LowD(0), ArredondarTick);
     // Settlements (sessao anterior da CME)
-    vAML1  := Conv(C1.CloseD(1));
-    vAML2  := Conv(C2.CloseD(1));
-    vMinL1 := Conv(C1.HighD(1));
-    vMinL2 := Conv(C2.HighD(1));
-    vMaxL1 := Conv(C1.LowD(1));
-    vMaxL2 := Conv(C2.LowD(1));
+    vAML1  := Conv(C1.CloseD(1), ArredondarTick);
+    vAML2  := Conv(C2.CloseD(1), ArredondarTick);
+    vMinL1 := Conv(C1.HighD(1), ArredondarTick);
+    vMinL2 := Conv(C2.HighD(1), ArredondarTick);
+    vMaxL1 := Conv(C1.LowD(1), ArredondarTick);
+    vMaxL2 := Conv(C2.LowD(1), ArredondarTick);
   end;
 
   if (Date = CurrentDate) then
