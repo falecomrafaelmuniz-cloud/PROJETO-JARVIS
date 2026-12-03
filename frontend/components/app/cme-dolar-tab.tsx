@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Code2,
   Table,
+  Zap,
 } from 'lucide-react';
 import { cn } from '@/lib/shadcn/utils';
 import type { CmeContractData, CmeDolarPayload } from '@/app/api/cme-dolar/route';
@@ -113,8 +114,8 @@ function computeAllLevels(raw: RawInputsState, roundTick: boolean): ComputedLeve
     },
     {
       varName: 'p1_MM_Min',
-      label: '1 MM (Mín)',
-      ntslLabel: '1 MM (Min)',
+      label: '1 MinM',
+      ntslLabel: '1 MinM',
       desc: '1a Minima Macro (Quotes High - 1o Contr)',
       group: 'MIN',
       hex: '#00FF00',
@@ -123,8 +124,8 @@ function computeAllLevels(raw: RawInputsState, roundTick: boolean): ComputedLeve
     },
     {
       varName: 'p2_MM_Min',
-      label: '2 MM (Mín)',
-      ntslLabel: '2 MM (Min)',
+      label: '2 MinM',
+      ntslLabel: '2 MinM',
       desc: '2a Minima Macro (Quotes High - 2o Contr)',
       group: 'MIN',
       hex: '#00FF00',
@@ -133,8 +134,8 @@ function computeAllLevels(raw: RawInputsState, roundTick: boolean): ComputedLeve
     },
     {
       varName: 'p1_MML_Min',
-      label: '1 MML (Mín)',
-      ntslLabel: '1 MML (Min)',
+      label: '1 MinML',
+      ntslLabel: '1 MinML',
       desc: '1a Minima Macro Liquidacao (Settle High - 1o Contr)',
       group: 'MIN',
       hex: '#00FF00',
@@ -143,8 +144,8 @@ function computeAllLevels(raw: RawInputsState, roundTick: boolean): ComputedLeve
     },
     {
       varName: 'p2_MML_Min',
-      label: '2 MML (Mín)',
-      ntslLabel: '2 MML (Min)',
+      label: '2 MinML',
+      ntslLabel: '2 MinML',
       desc: '2a Minima Macro Liquidacao (Settle High - 2o Contr)',
       group: 'MIN',
       hex: '#00FF00',
@@ -153,8 +154,8 @@ function computeAllLevels(raw: RawInputsState, roundTick: boolean): ComputedLeve
     },
     {
       varName: 'p1_MM_Max',
-      label: '1 MM (Máx)',
-      ntslLabel: '1 MM (Max)',
+      label: '1 MaxM',
+      ntslLabel: '1 MaxM',
       desc: '1a Maxima Macro (Quotes Low - 1o Contr)',
       group: 'MAX',
       hex: '#FF0000',
@@ -163,8 +164,8 @@ function computeAllLevels(raw: RawInputsState, roundTick: boolean): ComputedLeve
     },
     {
       varName: 'p2_MM_Max',
-      label: '2 MM (Máx)',
-      ntslLabel: '2 MM (Max)',
+      label: '2 MaxM',
+      ntslLabel: '2 MaxM',
       desc: '2a Maxima Macro (Quotes Low - 2o Contr)',
       group: 'MAX',
       hex: '#FF0000',
@@ -173,8 +174,8 @@ function computeAllLevels(raw: RawInputsState, roundTick: boolean): ComputedLeve
     },
     {
       varName: 'p1_MML_Max',
-      label: '1 MML (Máx)',
-      ntslLabel: '1 MML (Max)',
+      label: '1 MaxML',
+      ntslLabel: '1 MaxML',
       desc: '1a Maxima Macro Liquidacao (Settle Low - 1o Contr)',
       group: 'MAX',
       hex: '#FF0000',
@@ -183,8 +184,8 @@ function computeAllLevels(raw: RawInputsState, roundTick: boolean): ComputedLeve
     },
     {
       varName: 'p2_MML_Max',
-      label: '2 MML (Máx)',
-      ntslLabel: '2 MML (Max)',
+      label: '2 MaxML',
+      ntslLabel: '2 MaxML',
       desc: '2a Maxima Macro Liquidacao (Settle Low - 2o Contr)',
       group: 'MAX',
       hex: '#FF0000',
@@ -316,8 +317,9 @@ function buildNtslIndicatorCode(
 
   for (const lv of levels) {
     const cv = colorVar[lv.group];
+    const st = lv.isSettlement ? 'estiloLiq' : '0';
     lines.push(
-      `    if ${lv.varName} > 0 then PlotText("${lv.ntslLabel}", ${cv}, 3, TamanhoFonte, ${lv.varName});`
+      `    if ${lv.varName} > 0 then HorizontalLineCustom(${lv.varName}, ${cv}, EspessuraLinha, ${st}, "${lv.ntslLabel}", TamanhoFonte, tpTopRight, 0, 0);`
     );
   }
 
@@ -454,9 +456,12 @@ export function CmeDolarTab() {
   };
 
   const [copiedAuto, setCopiedAuto] = useState<boolean>(false);
+  const [sendingProfit, setSendingProfit] = useState<boolean>(false);
+  const [profitStatus, setProfitStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+
   const handleCopyAutoIndicator = async () => {
     try {
-      const res = await fetch('/Macro_Dolar_CME_Auto.ntsl', { cache: 'no-store' });
+      const res = await fetch('/Macro_Dolar_CMEproft_Auto.ntsl', { cache: 'no-store' });
       let code = await res.text();
       const t1 = contracts[idx1]?.code || '6LF7';
       const t2 = contracts[idx2]?.code || '6LG7';
@@ -466,6 +471,30 @@ export function CmeDolarTab() {
       setTimeout(() => setCopiedAuto(false), 3000);
     } catch {
       // ignore
+    }
+  };
+
+  const handleSendToProfitAuto = async () => {
+    setSendingProfit(true);
+    setProfitStatus(null);
+    try {
+      await navigator.clipboard.writeText(ntslCode).catch(() => {});
+      const res = await fetch('/api/cme-dolar/send-profit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: ntslCode }),
+      });
+      const data = (await res.json()) as { ok?: boolean; message?: string; error?: string };
+      if (data.ok) {
+        setProfitStatus({ ok: true, msg: data.message || 'Atualizado e salvo no Profit!' });
+      } else {
+        setProfitStatus({ ok: false, msg: data.error || 'Não foi possível enviar ao Profit.' });
+      }
+    } catch {
+      setProfitStatus({ ok: false, msg: 'Erro ao conectar com o envio automático do Profit.' });
+    } finally {
+      setSendingProfit(false);
+      setTimeout(() => setProfitStatus(null), 5000);
     }
   };
 
@@ -662,11 +691,27 @@ export function CmeDolarTab() {
           <button
             type="button"
             onClick={handleCopyAutoIndicator}
-            title="Indicador que lê o 6L direto no Profit e plota sozinho todo dia (instalar 1 vez)"
+            title="Macro_Dolar_CMEproft_Auto: lê o 6L direto no Profit (instalar 1 vez)"
             className="flex items-center gap-1.5 rounded-lg border border-cyan-400/50 bg-cyan-500/20 px-2.5 py-1.5 text-xs font-bold text-cyan-100 transition hover:bg-cyan-500/35 cursor-pointer"
           >
             {copiedAuto ? <Check className="size-3.5 text-emerald-300" /> : <Copy className="size-3.5" />}
-            {copiedAuto ? 'Copiado! Cole no Profit 1x' : 'Indicador AUTOMÁTICO (1x)'}
+            {copiedAuto ? 'Copiado! Cole no Profit 1x' : 'CMEproft_Auto (1x)'}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSendToProfitAuto}
+            disabled={sendingProfit}
+            title="Envia Macro_Dolar_CMEweb_Auto direto para o Editor de Estratégias do Profit (Ctrl+A, Ctrl+V, Ctrl+S)"
+            className={cn(
+              'flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-extrabold tracking-wide transition cursor-pointer shadow-sm',
+              sendingProfit
+                ? 'border-amber-300/40 bg-amber-500/20 text-amber-200 opacity-70'
+                : 'border-amber-400/70 bg-amber-500/25 text-amber-200 hover:bg-amber-500/40'
+            )}
+          >
+            <Zap className={cn('size-3.5', sendingProfit && 'animate-pulse')} />
+            {sendingProfit ? 'ENVIANDO P/ PROFIT...' : 'ENVIAR CMEweb_Auto P/ PROFIT'}
           </button>
 
           <button
@@ -694,6 +739,19 @@ export function CmeDolarTab() {
           </button>
         </div>
       </div>
+
+      {profitStatus && (
+        <div
+          className={cn(
+            'rounded-lg border px-3 py-2 text-xs',
+            profitStatus.ok
+              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+              : 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+          )}
+        >
+          {profitStatus.msg}
+        </div>
+      )}
 
       {errorMsg && (
         <div className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-xs text-amber-200">

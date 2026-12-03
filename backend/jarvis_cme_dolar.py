@@ -138,14 +138,14 @@ def fetch_and_compute_cme_wdo(round_tick: bool = True) -> dict[str, Any]:
         ("p2_AM", "2 AM", "AM", False, c2["quotes"]["last"]),
         ("p1_AML", "1 AML", "AM", True, c1["settlements"]["last"]),
         ("p2_AML", "2 AML", "AM", True, c2["settlements"]["last"]),
-        ("p1_MM_Min", "1 MM (Min)", "MIN", False, c1["quotes"]["high"]),
-        ("p2_MM_Min", "2 MM (Min)", "MIN", False, c2["quotes"]["high"]),
-        ("p1_MML_Min", "1 MML (Min)", "MIN", True, c1["settlements"]["high"]),
-        ("p2_MML_Min", "2 MML (Min)", "MIN", True, c2["settlements"]["high"]),
-        ("p1_MM_Max", "1 MM (Max)", "MAX", False, c1["quotes"]["low"]),
-        ("p2_MM_Max", "2 MM (Max)", "MAX", False, c2["quotes"]["low"]),
-        ("p1_MML_Max", "1 MML (Max)", "MAX", True, c1["settlements"]["low"]),
-        ("p2_MML_Max", "2 MML (Max)", "MAX", True, c2["settlements"]["low"]),
+        ("p1_MM_Min", "1 MinM", "MIN", False, c1["quotes"]["high"]),
+        ("p2_MM_Min", "2 MinM", "MIN", False, c2["quotes"]["high"]),
+        ("p1_MML_Min", "1 MinML", "MIN", True, c1["settlements"]["high"]),
+        ("p2_MML_Min", "2 MinML", "MIN", True, c2["settlements"]["high"]),
+        ("p1_MM_Max", "1 MaxM", "MAX", False, c1["quotes"]["low"]),
+        ("p2_MM_Max", "2 MaxM", "MAX", False, c2["quotes"]["low"]),
+        ("p1_MML_Max", "1 MaxML", "MAX", True, c1["settlements"]["low"]),
+        ("p2_MML_Max", "2 MaxML", "MAX", True, c2["settlements"]["low"]),
     ]
 
     levels = []
@@ -213,11 +213,14 @@ def fetch_and_compute_cme_wdo(round_tick: bool = True) -> dict[str, Any]:
     lines.extend(["  end;", "  if LastBarOnChart and MostrarNomes then", "  begin"])
     for lv in levels:
         cvar = cmap[lv["group"]]
+        st_expr = "estiloLiq" if lv["is_settlement"] else "0"
         v = lv["var"]
-        lines.append(f'    if {v} > 0 then PlotText("{lv["label"]}", {cvar}, 3, TamanhoFonte, {v});')
+        lines.append(
+            f'    if {v} > 0 then HorizontalLineCustom({v}, {cvar}, EspessuraLinha, {st_expr}, "{lv["label"]}", TamanhoFonte, tpTopRight, 0, 0);'
+        )
     lines.extend(
         [
-            '    if pCupomLimpo > 0 then PlotText("Cupom Limpo", corCupom, 3, TamanhoFonte, pCupomLimpo);',
+            '    if pCupomLimpo > 0 then HorizontalLineCustom(pCupomLimpo, corCupom, EspessuraLinha, 0, "Cupom Limpo", TamanhoFonte, tpTopRight, 0, 0);',
             "  end;",
             "end;",
         ]

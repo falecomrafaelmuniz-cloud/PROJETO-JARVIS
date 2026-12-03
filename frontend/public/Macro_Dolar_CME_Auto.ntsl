@@ -1,83 +1,136 @@
 // ============================================================================
-// MACRO DOLAR CME AUTOMATICO (6L) - MINI DOLAR (WDO)
-// Le o Brazilian Real Futures (6L) direto no Profit (feedCME) e plota os 12
-// precos todos os dias sozinho. Configure 1 vez e nao precisa colar mais nada.
+// MACRO DOLAR CME AUTOMATICO NO PROFIT (Macro_Dolar_CMEproft_Auto)
+// Le o Brazilian Real Futures (6L) direto no Profit (feedCME) e plota os 12 precos.
 //
 // AJUSTE APENAS NA VIRADA DE VENCIMENTO: os dois tickers abaixo.
 //   Exemplo: JAN/27 = "6LF7" | FEV/27 = "6LG7" | MAR/27 = "6LH7"
 // ============================================================================
 const
-  C1 = Asset("6LF7", feedCME);   // 1o contrato do 6L
-  C2 = Asset("6LG7", feedCME);   // 2o contrato do 6L
+  C1 = Asset("6LF7", feedCME); // 1o contrato do 6L (CME)
+  C2 = Asset("6LG7", feedCME); // 2o contrato do 6L (CME)
 
 input
   ArredondarTick(true);
+  ApenasDiaAtual(true);
   TracejarLiquidacao(true);
+  MostrarNomes(true);
   EspessuraLinha(2);
+  TamanhoFonte(9);
 
 var
   vAM1, vAM2, vAML1, vAML2 : Float;
   vMin1, vMin2, vMinL1, vMinL2 : Float;
   vMax1, vMax2, vMaxL1, vMaxL2 : Float;
+
+  dHigh1, dLow1, dClose1 : Float;
+  dHigh2, dLow2, dClose2 : Float;
+  antHigh1, antLow1, antClose1 : Float;
+  antHigh2, antLow2, antClose2 : Float;
+
   estiloLiq : Integer;
   corAM, corMin, corMax : Integer;
+  devePlotar : Boolean;
 
-function Conv(x : Float; arred : Boolean) : Float;
-var r : Float;
+function Conv(x : Float; bArred : Boolean) : Float;
 begin
   if x > 0 then
   begin
-    r := 1000 / x;
-    if arred then
-      r := IntPortion(r * 2 + 0.5) / 2;
-    Result := r;
+    if bArred then
+      Conv := IntPortion((1000 / x) * 2 + 0.5) / 2
+    else
+      Conv := 1000 / x;
   end
   else
-    Result := 0;
+    Conv := 0;
 end;
 
 begin
-  corAM  := RGB(0, 255, 255);
-  corMin := RGB(0, 255, 0);
-  corMax := RGB(255, 0, 0);
-  if TracejarLiquidacao then estiloLiq := 1 else estiloLiq := 0;
+  corAM  := RGB(0, 255, 255); // Ciano (Abertura Macro)
+  corMin := RGB(0, 255, 0);   // Verde (Minima Macro)
+  corMax := RGB(255, 0, 0);   // Vermelho (Maxima Macro)
 
-  // Congela os valores no 1o candle do dia (equivale a pegar antes da abertura)
+  if TracejarLiquidacao then
+    estiloLiq := 1
+  else
+    estiloLiq := 0;
+
   if (Date <> Date[1]) then
   begin
-    // Quotes (sessao atual da CME)
-    vAM1  := Conv(C1.Close, ArredondarTick);
-    vAM2  := Conv(C2.Close, ArredondarTick);
-    vMin1 := Conv(C1.HighD(0), ArredondarTick);   // 1/High = Minima do dolar
-    vMin2 := Conv(C2.HighD(0), ArredondarTick);
-    vMax1 := Conv(C1.LowD(0), ArredondarTick);    // 1/Low  = Maxima do dolar
-    vMax2 := Conv(C2.LowD(0), ArredondarTick);
-    // Settlements (sessao anterior da CME)
-    vAML1  := Conv(C1.CloseD(1), ArredondarTick);
-    vAML2  := Conv(C2.CloseD(1), ArredondarTick);
-    vMinL1 := Conv(C1.HighD(1), ArredondarTick);
-    vMinL2 := Conv(C2.HighD(1), ArredondarTick);
-    vMaxL1 := Conv(C1.LowD(1), ArredondarTick);
-    vMaxL2 := Conv(C2.LowD(1), ArredondarTick);
+    antHigh1  := dHigh1;
+    antLow1   := dLow1;
+    antClose1 := dClose1;
+
+    antHigh2  := dHigh2;
+    antLow2   := dLow2;
+    antClose2 := dClose2;
+
+    dHigh1  := C1.high;
+    dLow1   := C1.low;
+    dClose1 := C1.close;
+
+    dHigh2  := C2.high;
+    dLow2   := C2.low;
+    dClose2 := C2.close;
+
+    vAM1  := Conv(C1.close, ArredondarTick);
+    vAM2  := Conv(C2.close, ArredondarTick);
+    vMin1 := Conv(dHigh1, ArredondarTick);
+    vMin2 := Conv(dHigh2, ArredondarTick);
+    vMax1 := Conv(dLow1, ArredondarTick);
+    vMax2 := Conv(dLow2, ArredondarTick);
+
+    vAML1  := Conv(antClose1, ArredondarTick);
+    vAML2  := Conv(antClose2, ArredondarTick);
+    vMinL1 := Conv(antHigh1, ArredondarTick);
+    vMinL2 := Conv(antHigh2, ArredondarTick);
+    vMaxL1 := Conv(antLow1, ArredondarTick);
+    vMaxL2 := Conv(antLow2, ArredondarTick);
+  end
+  else
+  begin
+    if (C1.high > dHigh1) or (dHigh1 = 0) then dHigh1 := C1.high;
+    if (C1.low < dLow1)   or (dLow1 = 0)  then dLow1  := C1.low;
+    if (C1.close > 0)                     then dClose1 := C1.close;
+
+    if (C2.high > dHigh2) or (dHigh2 = 0) then dHigh2 := C2.high;
+    if (C2.low < dLow2)   or (dLow2 = 0)  then dLow2  := C2.low;
+    if (C2.close > 0)                     then dClose2 := C2.close;
   end;
 
-  if (Date = CurrentDate) then
+  if ApenasDiaAtual then
+    devePlotar := (Date = CurrentDate)
+  else
+    devePlotar := true;
+
+  if devePlotar then
   begin
-    Plot(vAM1);    Plot2(vAM2);    Plot3(vAML1);   Plot4(vAML2);
-    Plot5(vMin1);  Plot6(vMin2);   Plot7(vMinL1);  Plot8(vMinL2);
-    Plot9(vMax1);  Plot10(vMax2);  Plot11(vMaxL1); Plot12(vMaxL2);
+    if vAM1   > 0 then begin PlotN(1, vAM1);   SetPlotColor(1, corAM);   SetPlotWidth(1, EspessuraLinha); SetPlotStyle(1, 0); end;
+    if vAM2   > 0 then begin PlotN(2, vAM2);   SetPlotColor(2, corAM);   SetPlotWidth(2, EspessuraLinha); SetPlotStyle(2, 0); end;
+    if vAML1  > 0 then begin PlotN(3, vAML1);  SetPlotColor(3, corAM);   SetPlotWidth(3, EspessuraLinha); SetPlotStyle(3, estiloLiq); end;
+    if vAML2  > 0 then begin PlotN(4, vAML2);  SetPlotColor(4, corAM);   SetPlotWidth(4, EspessuraLinha); SetPlotStyle(4, estiloLiq); end;
+    if vMin1  > 0 then begin PlotN(5, vMin1);  SetPlotColor(5, corMin);  SetPlotWidth(5, EspessuraLinha); SetPlotStyle(5, 0); end;
+    if vMin2  > 0 then begin PlotN(6, vMin2);  SetPlotColor(6, corMin);  SetPlotWidth(6, EspessuraLinha); SetPlotStyle(6, 0); end;
+    if vMinL1 > 0 then begin PlotN(7, vMinL1); SetPlotColor(7, corMin);  SetPlotWidth(7, EspessuraLinha); SetPlotStyle(7, estiloLiq); end;
+    if vMinL2 > 0 then begin PlotN(8, vMinL2); SetPlotColor(8, corMin);  SetPlotWidth(8, EspessuraLinha); SetPlotStyle(8, estiloLiq); end;
+    if vMax1  > 0 then begin PlotN(9, vMax1);  SetPlotColor(9, corMax);  SetPlotWidth(9, EspessuraLinha); SetPlotStyle(9, 0); end;
+    if vMax2  > 0 then begin PlotN(10, vMax2); SetPlotColor(10, corMax); SetPlotWidth(10, EspessuraLinha); SetPlotStyle(10, 0); end;
+    if vMaxL1 > 0 then begin PlotN(11, vMaxL1); SetPlotColor(11, corMax); SetPlotWidth(11, EspessuraLinha); SetPlotStyle(11, estiloLiq); end;
+    if vMaxL2 > 0 then begin PlotN(12, vMaxL2); SetPlotColor(12, corMax); SetPlotWidth(12, EspessuraLinha); SetPlotStyle(12, estiloLiq); end;
+  end;
 
-    SetPlotColor(1, corAM);  SetPlotColor(2, corAM);  SetPlotColor(3, corAM);  SetPlotColor(4, corAM);
-    SetPlotColor(5, corMin); SetPlotColor(6, corMin); SetPlotColor(7, corMin); SetPlotColor(8, corMin);
-    SetPlotColor(9, corMax); SetPlotColor(10, corMax); SetPlotColor(11, corMax); SetPlotColor(12, corMax);
-
-    SetPlotStyle(3, estiloLiq);  SetPlotStyle(4, estiloLiq);
-    SetPlotStyle(7, estiloLiq);  SetPlotStyle(8, estiloLiq);
-    SetPlotStyle(11, estiloLiq); SetPlotStyle(12, estiloLiq);
-
-    SetPlotWidth(1, EspessuraLinha);  SetPlotWidth(2, EspessuraLinha);  SetPlotWidth(3, EspessuraLinha);
-    SetPlotWidth(4, EspessuraLinha);  SetPlotWidth(5, EspessuraLinha);  SetPlotWidth(6, EspessuraLinha);
-    SetPlotWidth(7, EspessuraLinha);  SetPlotWidth(8, EspessuraLinha);  SetPlotWidth(9, EspessuraLinha);
-    SetPlotWidth(10, EspessuraLinha); SetPlotWidth(11, EspessuraLinha); SetPlotWidth(12, EspessuraLinha);
+  if LastBarOnChart and MostrarNomes then
+  begin
+    if vAM1   > 0 then HorizontalLineCustom(vAM1,   corAM,  EspessuraLinha, 0,         "1 AM",    TamanhoFonte, tpTopRight, 0, 0);
+    if vAM2   > 0 then HorizontalLineCustom(vAM2,   corAM,  EspessuraLinha, 0,         "2 AM",    TamanhoFonte, tpTopRight, 0, 0);
+    if vAML1  > 0 then HorizontalLineCustom(vAML1,  corAM,  EspessuraLinha, estiloLiq, "1 AML",   TamanhoFonte, tpTopRight, 0, 0);
+    if vAML2  > 0 then HorizontalLineCustom(vAML2,  corAM,  EspessuraLinha, estiloLiq, "2 AML",   TamanhoFonte, tpTopRight, 0, 0);
+    if vMin1  > 0 then HorizontalLineCustom(vMin1,  corMin, EspessuraLinha, 0,         "1 MinM",  TamanhoFonte, tpTopRight, 0, 0);
+    if vMin2  > 0 then HorizontalLineCustom(vMin2,  corMin, EspessuraLinha, 0,         "2 MinM",  TamanhoFonte, tpTopRight, 0, 0);
+    if vMinL1 > 0 then HorizontalLineCustom(vMinL1, corMin, EspessuraLinha, estiloLiq, "1 MinML", TamanhoFonte, tpTopRight, 0, 0);
+    if vMinL2 > 0 then HorizontalLineCustom(vMinL2, corMin, EspessuraLinha, estiloLiq, "2 MinML", TamanhoFonte, tpTopRight, 0, 0);
+    if vMax1  > 0 then HorizontalLineCustom(vMax1,  corMax, EspessuraLinha, 0,         "1 MaxM",  TamanhoFonte, tpTopRight, 0, 0);
+    if vMax2  > 0 then HorizontalLineCustom(vMax2,  corMax, EspessuraLinha, 0,         "2 MaxM",  TamanhoFonte, tpTopRight, 0, 0);
+    if vMaxL1 > 0 then HorizontalLineCustom(vMaxL1, corMax, EspessuraLinha, estiloLiq, "1 MaxML", TamanhoFonte, tpTopRight, 0, 0);
+    if vMaxL2 > 0 then HorizontalLineCustom(vMaxL2, corMax, EspessuraLinha, estiloLiq, "2 MaxML", TamanhoFonte, tpTopRight, 0, 0);
   end;
 end;
