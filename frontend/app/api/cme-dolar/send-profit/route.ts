@@ -34,6 +34,9 @@ public class ProfitWinHelper {
   [DllImport("user32.dll")]
   public static extern int GetWindowTextLength(IntPtr hWnd);
 
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
   [DllImport("user32.dll")]
   public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
@@ -46,22 +49,14 @@ public class ProfitWinHelper {
   [DllImport("user32.dll")]
   public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
-  public static Tuple<IntPtr, string> FindProfitWindow() {
+  public static Tuple<IntPtr, string, string> FindProfitWindow() {
     IntPtr bestHwnd = IntPtr.Zero;
     string bestTitle = "";
     int bestScore = 99;
+    var foundList = new System.Collections.Generic.List<string>();
 
     EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
       if (!IsWindowVisible(hWnd)) return true;
-
-      int len = GetWindowTextLength(hWnd);
-      string title = "";
-      if (len > 0) {
-        StringBuilder sb = new StringBuilder(len + 1);
-        GetWindowText(hWnd, sb, sb.Capacity);
-        title = sb.ToString();
-      }
-      string low = title.ToLowerInvariant();
 
       uint pid = 0;
       GetWindowThreadProcessId(hWnd, out pid);
@@ -70,26 +65,36 @@ public class ProfitWinHelper {
         procName = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant();
       } catch {}
 
-      bool isProfitProc = procName.Contains("profit");
-      if (!isProfitProc) return true;
+      if (!procName.Contains("profit")) return true;
 
-      int score = 2;
-      if (low.Contains("macro_dolar") || low.Contains("editor")) {
-        score = 0;
-      } else if (!low.Contains("profitpro") && !low.Contains("profitchart")) {
-        // Janela flutuante filha do Profit (como o Editor de Estrategias)
-        score = 1;
+      int len = GetWindowTextLength(hWnd);
+      string title = "";
+      if (len > 0) {
+        StringBuilder sb = new StringBuilder(len + 1);
+        GetWindowText(hWnd, sb, sb.Capacity);
+        title = sb.ToString();
+      }
+      StringBuilder cls = new StringBuilder(128);
+      GetClassName(hWnd, cls, cls.Capacity);
+      string clsName = cls.ToString();
+
+      string low = title.ToLowerInvariant();
+      string lowCls = clsName.ToLowerInvariant();
+      if (!string.IsNullOrEmpty(title)) {
+        foundList.Add(title + " (" + clsName + ")");
       }
 
-      if (score < bestScore) {
-        bestScore = score;
-        bestHwnd = hWnd;
-        bestTitle = string.IsNullOrEmpty(title) ? procName : title;
+      if (low.Contains("macro_dolar") || low.Contains("editor") || lowCls.Contains("editor")) {
+        if (0 < bestScore) {
+          bestScore = 0;
+          bestHwnd = hWnd;
+          bestTitle = string.IsNullOrEmpty(title) ? clsName : title;
+        }
       }
       return true;
     }, IntPtr.Zero);
 
-    return Tuple.Create(bestHwnd, bestTitle);
+    return Tuple.Create(bestHwnd, bestTitle, string.Join(" | ", foundList));
   }
 
   public static void SendCtrlKey(byte vk) {
@@ -107,9 +112,11 @@ public class ProfitWinHelper {
 $found = [ProfitWinHelper]::FindProfitWindow()
 $hwnd = $found.Item1
 $title = $found.Item2
+$allWins = $found.Item3
 
 if ($hwnd -eq [IntPtr]::Zero) {
-  Write-Output '{"ok":false,"error":"Janela do Profit / Editor nao encontrada. Codigo ja foi copiado para Ctrl+V."}'
+  $escapedWins = $allWins.Replace('"', '\"')
+  Write-Output "{""ok"":false,""error"":""Editor de Estrategias nao encontrado aberto no Profit. Codigo copiado para Ctrl+V. Janelas do Profit: $escapedWins""}"
   exit 0
 }
 
