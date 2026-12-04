@@ -20,6 +20,7 @@ export interface AutomationTask {
   horario: string;
   ativo: boolean;
   senha_anexo?: string;
+  filtro_conteudo_pdf?: string;
   grupo?: string;
   concluido_mes?: string;
   criado_em_ts?: number;
@@ -127,6 +128,7 @@ export async function POST(request: Request) {
       }
       const ativo = body.ativo !== undefined ? Boolean(body.ativo) : true;
       const senha_anexo = String(body.senha_anexo || '').trim();
+      const filtro_conteudo_pdf = String(body.filtro_conteudo_pdf || '').trim();
       const grupo = String(body.grupo || '').trim();
 
       if (!nome || !remetente_ou_busca || !pasta_drive) {
@@ -152,6 +154,7 @@ export async function POST(request: Request) {
             horario,
             ativo,
             senha_anexo,
+            filtro_conteudo_pdf,
             grupo,
             ultima_execucao_data: old.horario !== horario ? '' : old.ultima_execucao_data,
           };
@@ -172,6 +175,7 @@ export async function POST(request: Request) {
         horario,
         ativo,
         senha_anexo,
+        filtro_conteudo_pdf,
         grupo,
         concluido_mes: '',
         criado_em_ts: Date.now() / 1000,

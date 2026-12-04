@@ -40,6 +40,7 @@ export interface AutomationItem {
   horario: string;
   ativo: boolean;
   senha_anexo?: string;
+  filtro_conteudo_pdf?: string;
   grupo?: string;
   concluido_mes?: string;
   ultima_execucao_data: string;
@@ -85,6 +86,7 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
   const [frequencia, setFrequencia] = useState<'diario' | 'hora_em_hora'>('diario');
   const [horario, setHorario] = useState('08:00');
   const [senhaAnexo, setSenhaAnexo] = useState('');
+  const [filtroConteudoPdf, setFiltroConteudoPdf] = useState('');
   const [grupo, setGrupo] = useState('');
   const [activeTab, setActiveTab] = useState<'rotinas' | 'grupos'>('rotinas');
   const [groups, setGroups] = useState<AutomationGroup[]>([]);
@@ -185,6 +187,7 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
     setFrequencia('diario');
     setHorario('08:00');
     setSenhaAnexo('');
+    setFiltroConteudoPdf('');
     setGrupo('');
     setShowDrivePicker(false);
     setFormError('');
@@ -226,6 +229,7 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
     setFrequencia(item.frequencia || 'diario');
     setHorario(item.horario || '08:00');
     setSenhaAnexo(item.senha_anexo || '');
+    setFiltroConteudoPdf(item.filtro_conteudo_pdf || '');
     setGrupo(item.grupo || '');
     setShowDrivePicker(false);
     setFormError('');
@@ -267,6 +271,7 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
           frequencia,
           horario,
           senha_anexo: senhaAnexo.trim(),
+          filtro_conteudo_pdf: filtroConteudoPdf.trim(),
           grupo: grupo.trim(),
           ativo: true,
         }),
@@ -1250,6 +1255,22 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
             </div>
 
             <div className="space-y-1">
+              <label className="block font-mono text-[10px] tracking-wider text-slate-300 uppercase">
+                Filtro dentro do PDF (Opcional)
+              </label>
+              <input
+                type="text"
+                value={filtroConteudoPdf}
+                onChange={(e) => setFiltroConteudoPdf(e.target.value)}
+                placeholder="Ex: 11-97498-4567; 11-2216-4567 (só salva se achar no PDF)"
+                className="w-full rounded-lg border border-white/15 bg-black/70 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+              />
+              <p className="text-[10px] text-slate-400">
+                Útil quando o mesmo remetente manda mais de uma conta (ex: São Paulo vs Litoral). Separe múltiplos termos por <strong>;</strong>.
+              </p>
+            </div>
+
+            <div className="space-y-1">
               <label className="block font-mono text-[10px] tracking-wider text-amber-300 uppercase">
                 Grupo / Cadeia (Opcional)
               </label>
@@ -1398,6 +1419,11 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
                       <span>
                         Desbloqueio automático de PDF ativo (Senha: <strong>{item.senha_anexo}</strong>)
                       </span>
+                    </div>
+                  )}
+                  {item.filtro_conteudo_pdf && (
+                    <div className="text-[10px] text-cyan-200/80">
+                      Filtro PDF: <strong>{item.filtro_conteudo_pdf}</strong>
                     </div>
                   )}
                   {item.grupo && (

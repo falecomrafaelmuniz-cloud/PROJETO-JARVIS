@@ -411,6 +411,7 @@ def executar_rotina_automacao(tarefa: dict) -> dict:
     marcar_como_lido = bool(tarefa.get("marcar_como_lido", True))
     apenas_nao_lidos = bool(tarefa.get("apenas_nao_lidos", False))
     senha_anexo = str(tarefa.get("senha_anexo") or "").strip()
+    filtro_conteudo_pdf = str(tarefa.get("filtro_conteudo_pdf") or "").strip()
 
     print(f"\n[JARVIS AUTOMAÇÃO] [{timestamp_str}] Executando '{nome_rotina}'...")
 
@@ -554,6 +555,29 @@ def executar_rotina_automacao(tarefa: dict) -> dict:
                         dados_bytes, foi_desbloqueado = _desbloquear_pdf_se_protegido(
                             dados_bytes, senha_configurada=senha_anexo
                         )
+                        if filtro_conteudo_pdf and pypdf is not None:
+                            try:
+                                reader_f = pypdf.PdfReader(io.BytesIO(dados_bytes))
+                                texto_pdf = " ".join(
+                                    (pg.extract_text() or "") for pg in reader_f.pages[:4]
+                                )
+                                texto_pdf_norm = re.sub(r"\s+", " ", texto_pdf).lower()
+                                termos_filtro = [
+                                    t.strip().lower()
+                                    for t in re.split(r"[;,]+", filtro_conteudo_pdf)
+                                    if t.strip()
+                                ]
+                                if termos_filtro and not any(
+                                    termo in texto_pdf_norm for termo in termos_filtro
+                                ):
+                                    print(
+                                        f"[JARVIS AUTOMAÇÃO] Ignorando '{nome_arquivo}': não contém '{filtro_conteudo_pdf}'."
+                                    )
+                                    continue
+                            except Exception as exc_f:
+                                print(
+                                    f"[JARVIS AUTOMAÇÃO] Aviso ao filtrar PDF '{nome_arquivo}': {exc_f}"
+                                )
 
                     stream = io.BytesIO(dados_bytes)
 
