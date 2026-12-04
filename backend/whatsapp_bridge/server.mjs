@@ -178,7 +178,16 @@ function loadCache() {
       registerContact(c);
     }
     for (const ch of raw.chats || []) {
-      if (ch?.id) state.chats.set(ch.id, { ...ch, timestamp: toUnixSec(ch.timestamp, 0) });
+      if (ch?.id) {
+        const clean = jidNormalizedUser(ch.id);
+        const isGroup = clean.endsWith('@g.us');
+        state.chats.set(clean, {
+          ...ch,
+          id: clean,
+          name: isGroup ? (ch.subject || ch.name || displayNameForJid(clean)) : pickChatName(clean, ch.name, ''),
+          timestamp: toUnixSec(ch.timestamp, 0),
+        });
+      }
     }
     if (Array.isArray(raw.messages)) {
       state.messages = raw.messages
@@ -284,9 +293,15 @@ function displayNameForJid(jid) {
 }
 
 function pickChatName(jid, incomingName, prevName) {
-  if (incomingName && !isFallbackName(incomingName, jid)) return incomingName;
-  if (prevName && !isFallbackName(prevName, jid)) return prevName;
-  return displayNameForJid(jid);
+  const clean = jidNormalizedUser(jid);
+  const c = state.contacts.get(clean) || state.contacts.get(jid);
+  const linkedJid = clean.endsWith('@lid') ? state.lidToJid.get(clean) : '';
+  const linked = linkedJid ? state.contacts.get(linkedJid) : null;
+  const savedName = linked?.name || c?.name || '';
+  if (savedName && !isFallbackName(savedName, clean)) return savedName;
+  if (prevName && !isFallbackName(prevName, clean)) return prevName;
+  if (incomingName && !isFallbackName(incomingName, clean)) return incomingName;
+  return displayNameForJid(clean);
 }
 
 function recordMessages(msgs) {
@@ -1195,6 +1210,18 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && url.pathname === '/logout') {
     try {
       await state.sock?.logout();
+    } catch {}
+    state.connected = false;
+    state.qrString = '';
+    state.qrDataUrl = '';
+    state.chats.clear();
+    state.messages = [];
+    state.contacts.clear();
+    state.lidToJid.clear();
+    state.rawMediaMessages.clear();
+    state.downloadedMedia.clear();
+    try {
+      if (fs.existsSync(CACHE_FILE)) fs.unlinkSync(CACHE_FILE);
     } catch {}
     return sendJson(res, 200, { ok: true });
   }
