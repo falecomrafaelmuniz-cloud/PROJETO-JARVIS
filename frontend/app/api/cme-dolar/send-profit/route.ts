@@ -71,15 +71,14 @@ public class ProfitWinHelper {
       } catch {}
 
       bool isProfitProc = procName.Contains("profit");
-      int score = 99;
+      if (!isProfitProc) return true;
 
-      if (low.Contains("macro_dolar") || low.Contains("editor de estrat")) {
+      int score = 2;
+      if (low.Contains("macro_dolar") || low.Contains("editor")) {
         score = 0;
-      } else if (isProfitProc && !low.Contains("profitpro") && !low.Contains("profitchart")) {
+      } else if (!low.Contains("profitpro") && !low.Contains("profitchart")) {
         // Janela flutuante filha do Profit (como o Editor de Estrategias)
         score = 1;
-      } else if (isProfitProc || low.Contains("profit")) {
-        score = 2;
       }
 
       if (score < bestScore) {
