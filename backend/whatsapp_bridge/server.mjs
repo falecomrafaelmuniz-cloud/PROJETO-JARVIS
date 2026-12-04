@@ -151,6 +151,25 @@ function phoneForJid(jid) {
   return digits ? `+${digits}` : '';
 }
 
+function toUnixSec(val, fallback = 0) {
+  if (val === null || val === undefined) return fallback;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : fallback;
+  if (typeof val === 'string') {
+    const n = Number(val);
+    return Number.isFinite(n) ? n : fallback;
+  }
+  if (typeof val === 'object') {
+    if (typeof val.toNumber === 'function') {
+      const n = val.toNumber();
+      return Number.isFinite(n) ? n : fallback;
+    }
+    if (typeof val.low === 'number') {
+      return (val.high || 0) * 4294967296 + (val.low >>> 0);
+    }
+  }
+  return fallback;
+}
+
 function loadCache() {
   try {
     if (!fs.existsSync(CACHE_FILE)) return;
@@ -159,10 +178,12 @@ function loadCache() {
       registerContact(c);
     }
     for (const ch of raw.chats || []) {
-      if (ch?.id) state.chats.set(ch.id, ch);
+      if (ch?.id) state.chats.set(ch.id, { ...ch, timestamp: toUnixSec(ch.timestamp, 0) });
     }
     if (Array.isArray(raw.messages)) {
-      state.messages = raw.messages.slice(-2000);
+      state.messages = raw.messages
+        .map((m) => ({ ...m, timestamp: toUnixSec(m.timestamp, 0) }))
+        .slice(-8000);
     }
   } catch {}
 }
@@ -176,10 +197,13 @@ function scheduleSaveCache() {
       const sortedContacts = Array.from(state.contacts.values()).sort(
         (a, b) => (b.name ? 1 : 0) - (a.name ? 1 : 0)
       );
+      const sortedChats = Array.from(state.chats.values()).sort(
+        (a, b) => (b.timestamp || 0) - (a.timestamp || 0)
+      );
       const payload = {
         contacts: sortedContacts.slice(0, 5000),
-        chats: Array.from(state.chats.values()).slice(0, 800),
-        messages: state.messages.slice(-2000),
+        chats: sortedChats.slice(0, 1000),
+        messages: state.messages.slice(-8000),
       };
       fs.writeFileSync(CACHE_FILE, JSON.stringify(payload), 'utf8');
     } catch {}
@@ -271,7 +295,7 @@ function recordMessages(msgs) {
     const jid = msg?.key?.remoteJid;
     if (!jid || jid === 'status@broadcast') continue;
     const text = extractMessageText(msg);
-    const ts = Number(msg.messageTimestamp || Math.floor(Date.now() / 1000));
+    const ts = toUnixSec(msg.messageTimestamp, Math.floor(Date.now() / 1000));
     const cleanJid = jidNormalizedUser(jid);
     const isGroup = cleanJid.endsWith('@g.us');
     const participantJid = msg.key?.participant ? jidNormalizedUser(msg.key.participant) : cleanJid;
@@ -291,13 +315,15 @@ function recordMessages(msgs) {
       timestamp: 0,
       lastMessage: '',
     };
+    const prevTs = toUnixSec(existingChat.timestamp, 0);
+    const isNewer = ts >= prevTs;
     state.chats.set(cleanJid, {
       ...existingChat,
       name: isGroup
         ? displayNameForJid(cleanJid)
         : pickChatName(cleanJid, senderName, existingChat.name),
-      timestamp: Math.max(existingChat.timestamp || 0, ts),
-      lastMessage: text || existingChat.lastMessage,
+      timestamp: Math.max(prevTs, ts),
+      lastMessage: isNewer && text ? text : existingChat.lastMessage || text,
     });
 
     if (text) {
@@ -327,9 +353,9 @@ function recordMessages(msgs) {
               }
             : {}),
         });
-        if (state.messages.length > 2500) {
+        if (state.messages.length > 8500) {
           state.messages.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
-          state.messages = state.messages.slice(-2000);
+          state.messages = state.messages.slice(-8000);
         }
       } else if (mediaMeta && !existingMsg.hasMedia) {
         existingMsg.mediaType = mediaMeta.mediaType;
@@ -362,6 +388,7 @@ async function startSocket() {
       printQRInTerminal: false,
       browser: ['Jarvis', 'Desktop', '3.0.0'],
       syncFullHistory: true,
+      markOnlineOnConnect: false,
     });
     state.sock = sock;
 
@@ -456,7 +483,7 @@ async function startSocket() {
           subject: ch.subject || prev.subject || '',
           name: pickChatName(clean, ch.subject || ch.name, prev.name),
           unreadCount: ch.unreadCount ?? prev.unreadCount ?? 0,
-          timestamp: Number(ch.conversationTimestamp || prev.timestamp || 0),
+          timestamp: Math.max(toUnixSec(ch.conversationTimestamp, 0), toUnixSec(prev.timestamp, 0)),
           lastMessage: prev.lastMessage || '',
         });
       }
@@ -489,7 +516,7 @@ async function startSocket() {
           subject: ch.subject || prev.subject || '',
           name: pickChatName(clean, ch.subject || ch.name, prev.name),
           unreadCount: ch.unreadCount ?? prev.unreadCount ?? 0,
-          timestamp: Number(ch.conversationTimestamp || prev.timestamp || 0),
+          timestamp: Math.max(toUnixSec(ch.conversationTimestamp, 0), toUnixSec(prev.timestamp, 0)),
           lastMessage: prev.lastMessage || '',
         });
       }
@@ -507,7 +534,7 @@ async function startSocket() {
           subject: ch.subject || prev.subject || '',
           name: pickChatName(clean, ch.subject || ch.name, prev.name),
           unreadCount: ch.unreadCount ?? prev.unreadCount ?? 0,
-          timestamp: Number(ch.conversationTimestamp || prev.timestamp || 0),
+          timestamp: Math.max(toUnixSec(ch.conversationTimestamp, 0), toUnixSec(prev.timestamp, 0)),
         });
       }
       scheduleSaveCache();
