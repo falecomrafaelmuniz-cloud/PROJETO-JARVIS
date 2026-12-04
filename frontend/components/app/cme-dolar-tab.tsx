@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -386,10 +386,16 @@ export function CmeDolarTab() {
     []
   );
 
-  const fetchCme = useCallback(async () => {
+  const [autoSyncOnFetch, setAutoSyncOnFetch] = useState<boolean>(true);
+  const pendingAutoSyncRef = useRef<boolean>(false);
+
+  const fetchCme = useCallback(async (triggerProfitSync = false) => {
     try {
       setLoading(true);
       setErrorMsg('');
+      if (triggerProfitSync) {
+        pendingAutoSyncRef.current = true;
+      }
       const res = await fetch('/api/cme-dolar', { cache: 'no-store' });
       const data: CmeDolarPayload = await res.json();
       if (!res.ok || !data.ok || !Array.isArray(data.contracts) || data.contracts.length < 2) {
@@ -402,6 +408,7 @@ export function CmeDolarTab() {
       setIdx2(1);
       applyContractPair(data.contracts, 0, 1);
     } catch (err) {
+      pendingAutoSyncRef.current = false;
       setErrorMsg(err instanceof Error ? err.message : 'Erro ao consultar CME Group');
     } finally {
       setLoading(false);
@@ -409,7 +416,7 @@ export function CmeDolarTab() {
   }, [applyContractPair]);
 
   useEffect(() => {
-    fetchCme();
+    fetchCme(false);
   }, [fetchCme]);
 
   const c1Label = contracts[idx1]?.labelPt ?? '1º Contr';
@@ -474,7 +481,7 @@ export function CmeDolarTab() {
     }
   };
 
-  const handleSendToProfitAuto = async () => {
+  const handleSendToProfitAuto = useCallback(async () => {
     setSendingProfit(true);
     setProfitStatus(null);
     try {
@@ -496,7 +503,14 @@ export function CmeDolarTab() {
       setSendingProfit(false);
       setTimeout(() => setProfitStatus(null), 10000);
     }
-  };
+  }, [ntslCode]);
+
+  useEffect(() => {
+    if (pendingAutoSyncRef.current && autoSyncOnFetch && !loading) {
+      pendingAutoSyncRef.current = false;
+      void handleSendToProfitAuto();
+    }
+  }, [ntslCode, autoSyncOnFetch, loading, handleSendToProfitAuto]);
 
   const handleDownloadNtsl = () => {
     const blob = new Blob([ntslCode], { type: 'text/plain;charset=utf-8' });
@@ -624,7 +638,7 @@ export function CmeDolarTab() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={fetchCme}
+            onClick={() => void fetchCme(autoSyncOnFetch)}
             disabled={loading}
             className="flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-3 py-1.5 text-xs font-bold text-cyan-100 transition hover:bg-cyan-500/30 disabled:opacity-50 cursor-pointer"
           >
@@ -798,6 +812,18 @@ export function CmeDolarTab() {
               className="accent-cyan-400"
             />
             <span>Nomes no Gráfico</span>
+          </label>
+          <label
+            className="flex items-center gap-1.5 cursor-pointer"
+            title="Ao clicar em Buscar CME Agora, envia automaticamente para o Editor do Profit"
+          >
+            <input
+              type="checkbox"
+              checked={autoSyncOnFetch}
+              onChange={(e) => setAutoSyncOnFetch(e.target.checked)}
+              className="accent-emerald-400"
+            />
+            <span>Auto-enviar ao Profit</span>
           </label>
         </div>
 
