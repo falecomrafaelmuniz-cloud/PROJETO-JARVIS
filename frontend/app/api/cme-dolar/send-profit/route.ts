@@ -46,7 +46,6 @@ public class ProfitWinHelper {
   public struct RECT { public int Left, Top, Right, Bottom; }
 
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc enumProc, IntPtr lParam);
-  [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder strText, int maxCount);
   [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
@@ -59,40 +58,8 @@ public class ProfitWinHelper {
   [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
   [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
-  public static Tuple<IntPtr, string, int> FindCodeEditorChild(IntPtr parentHwnd) {
-    IntPtr foundChild = IntPtr.Zero;
-    string foundClass = "";
-    int bestChildScore = 99;
-    EnumChildWindows(parentHwnd, delegate(IntPtr child, IntPtr lp) {
-      if (!IsWindowVisible(child)) return true;
-      StringBuilder c = new StringBuilder(128);
-      GetClassName(child, c, c.Capacity);
-      string rawCls = c.ToString();
-      string cn = rawCls.ToLowerInvariant();
-      int cScore = 99;
-      if (cn.Contains("synedit") || cn.Contains("scintilla") || cn.Contains("codeeditor")) {
-        cScore = 0;
-      } else if (cn.Contains("chrome_renderwidgethosthwnd") || cn.Contains("chrome_widgetwin")) {
-        cScore = 1;
-      } else if (cn.Contains("memo") || cn.Contains("richedit")) {
-        cScore = 2;
-      }
-      if (cScore < bestChildScore) {
-        RECT r;
-        if (GetWindowRect(child, out r) && (r.Right - r.Left) > 150 && (r.Bottom - r.Top) > 100) {
-          bestChildScore = cScore;
-          foundChild = child;
-          foundClass = rawCls;
-        }
-      }
-      return true;
-    }, IntPtr.Zero);
-    return Tuple.Create(foundChild, foundClass, bestChildScore);
-  }
-
-  public static Tuple<IntPtr, IntPtr, string, string> FindProfitEditor() {
-    IntPtr bestParent = IntPtr.Zero;
-    IntPtr bestChild = IntPtr.Zero;
+  public static Tuple<IntPtr, string, string> FindProfitEditor() {
+    IntPtr bestHwnd = IntPtr.Zero;
     string bestTitle = "";
     int bestScore = 99;
     var foundList = new System.Collections.Generic.List<string>();
@@ -119,46 +86,40 @@ public class ProfitWinHelper {
 
       foundList.Add((string.IsNullOrEmpty(title) ? "(sem titulo)" : title) + " (" + clsName + ")");
 
-      var childRes = FindCodeEditorChild(hWnd);
-      IntPtr editorChild = childRes.Item1;
-      string editorCls = childRes.Item2;
-      int childScore = childRes.Item3;
-
       string low = title.ToLowerInvariant();
       string lowCls = clsName.ToLowerInvariant();
 
       int score = 99;
-      if (editorChild != IntPtr.Zero && childScore == 0) {
+      if (low.Contains("macro_dolar") || low.Contains("editor") || lowCls.Contains("editor") || lowCls.Contains("strategy")) {
         score = 0;
-      } else if (editorChild != IntPtr.Zero) {
+      } else if (lowCls == "tfinancialreportform") {
+        // No ProfitPRO 5.5, o Editor de Estrategias usa a janela TFinancialReportForm
         score = 1;
-      } else if (low.Contains("macro_dolar") || low.Contains("editor") || lowCls.Contains("editor") || lowCls.Contains("strategy")) {
-        score = 2;
       }
 
       if (score < bestScore) {
         bestScore = score;
-        bestParent = hWnd;
-        bestChild = editorChild;
-        bestTitle = (string.IsNullOrEmpty(title) ? clsName : title) + (string.IsNullOrEmpty(editorCls) ? "" : " [" + editorCls + "]");
+        bestHwnd = hWnd;
+        bestTitle = string.IsNullOrEmpty(title) ? clsName : title;
       }
       return true;
     }, IntPtr.Zero);
 
-    return Tuple.Create(bestParent, bestChild, bestTitle, string.Join(" | ", foundList));
+    return Tuple.Create(bestHwnd, bestTitle, string.Join(" | ", foundList));
   }
 
-  public static void ClickInsideChild(IntPtr childHwnd) {
-    if (childHwnd == IntPtr.Zero) return;
+  public static void ClickCodeArea(IntPtr hWnd) {
     RECT r;
-    if (GetWindowRect(childHwnd, out r)) {
-      int cx = r.Left + (r.Right - r.Left) / 4;
-      int cy = r.Top + (r.Bottom - r.Top) / 2;
+    if (GetWindowRect(hWnd, out r)) {
+      int w = r.Right - r.Left;
+      int h = r.Bottom - r.Top;
+      int cx = r.Left + (int)(w * 0.25);
+      int cy = r.Top + (int)(h * 0.45);
       SetCursorPos(cx, cy);
       System.Threading.Thread.Sleep(60);
-      mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTDOWN
+      mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
       System.Threading.Thread.Sleep(40);
-      mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTUP
+      mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
     }
   }
 
@@ -176,9 +137,8 @@ public class ProfitWinHelper {
 
 $found = [ProfitWinHelper]::FindProfitEditor()
 $hwnd = $found.Item1
-$hChild = $found.Item2
-$title = $found.Item3
-$allWins = $found.Item4
+$title = $found.Item2
+$allWins = $found.Item3
 
 if ($hwnd -eq [IntPtr]::Zero) {
   $escapedWins = $allWins.Replace('"', '\"')
@@ -192,7 +152,7 @@ if ($hwnd -eq [IntPtr]::Zero) {
 [ProfitWinHelper]::SetForegroundWindow($hwnd) | Out-Null
 Start-Sleep -Milliseconds 300
 
-[ProfitWinHelper]::ClickInsideChild($hChild)
+[ProfitWinHelper]::ClickCodeArea($hwnd)
 Start-Sleep -Milliseconds 150
 
 [ProfitWinHelper]::SendCtrlKey(0x41) # Ctrl+A
@@ -242,8 +202,8 @@ export async function POST(request: Request) {
 
   const tmpFile = join(tmpdir(), `jarvis_cme_ntsl_${Date.now()}.txt`);
   try {
-    const body = (await request.json()) as { code?: string };
-    const code = (body?.code ?? '').replace(/\r?\n/g, '\r\n');
+    const body = (await request.json()) as { code?: unknown };
+    const code = String(body?.code ?? '').replace(/\r?\n/g, '\r\n');
     if (!code.trim()) {
       return NextResponse.json({ ok: false, error: 'Código NTSL vazio.' }, { status: 400 });
     }
