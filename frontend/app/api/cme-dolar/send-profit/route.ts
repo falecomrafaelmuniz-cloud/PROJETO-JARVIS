@@ -72,8 +72,10 @@ public class ProfitWinHelper {
       int cScore = 99;
       if (cn.Contains("synedit") || cn.Contains("scintilla") || cn.Contains("codeeditor")) {
         cScore = 0;
-      } else if (cn.Contains("memo") || cn.Contains("richedit")) {
+      } else if (cn.Contains("chrome_renderwidgethosthwnd") || cn.Contains("chrome_widgetwin")) {
         cScore = 1;
+      } else if (cn.Contains("memo") || cn.Contains("richedit")) {
+        cScore = 2;
       }
       if (cScore < bestChildScore) {
         RECT r;
@@ -150,10 +152,10 @@ public class ProfitWinHelper {
     if (childHwnd == IntPtr.Zero) return;
     RECT r;
     if (GetWindowRect(childHwnd, out r)) {
-      int cx = (r.Left + r.Right) / 2;
-      int cy = (r.Top + r.Bottom) / 2;
+      int cx = r.Left + (r.Right - r.Left) / 4;
+      int cy = r.Top + (r.Bottom - r.Top) / 2;
       SetCursorPos(cx, cy);
-      System.Threading.Thread.Sleep(50);
+      System.Threading.Thread.Sleep(60);
       mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTDOWN
       System.Threading.Thread.Sleep(40);
       mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTUP
