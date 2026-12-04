@@ -6,8 +6,10 @@ import os
 import re
 import threading
 import time
+import urllib.request
 import uuid
 from datetime import datetime
+from email.mime.text import MIMEText
 from zoneinfo import ZoneInfo
 
 try:
@@ -28,6 +30,10 @@ FUSO_BRASILIA = ZoneInfo("America/Sao_Paulo")
 ARQUIVO_BANCO_TAREFAS = os.path.join(
     os.path.dirname(os.path.abspath(__file__)),
     "tarefas_agendadas.json",
+)
+ARQUIVO_GRUPOS_AUTOMACOES = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "grupos_automacoes.json",
 )
 
 MESES_PT = {
@@ -855,11 +861,21 @@ class GerenciadorAgendamentosJARVIS:
                     t["ultima_execucao_ts"] = time.time()
                     if isinstance(resultado.get("ids_processados"), list):
                         t["ids_processados"] = resultado["ids_processados"]
+                    if resultado.get("ok") and (resultado.get("arquivos_salvos") or []):
+                        t["concluido_mes"] = agora.strftime("%Y-%m")
                     t["ultimo_resultado"] = (
                         f"[{agora.strftime('%d/%m %H:%M')}] {resultado.get('mensagem', '')}"
                     )
                     break
             self.salvar_tarefas()
+
+        if resultado.get("ok") and (resultado.get("arquivos_salvos") or []):
+            try:
+                disparos = verificar_e_disparar_grupos()
+                if disparos:
+                    resultado["grupos_disparados"] = disparos
+            except Exception as exc:
+                print(f"[JARVIS GRUPO] Erro ao verificar grupos: {exc}")
 
         return resultado
 
@@ -900,6 +916,8 @@ class GerenciadorAgendamentosJARVIS:
                             item["ultima_execucao_ts"] = ts_atual
                             if isinstance(res.get("ids_processados"), list):
                                 item["ids_processados"] = res["ids_processados"]
+                            if res.get("ok") and (res.get("arquivos_salvos") or []):
+                                item["concluido_mes"] = agora.strftime("%Y-%m")
                             item["ultimo_resultado"] = (
                                 f"[{agora.strftime('%d/%m %H:%M')}] {res.get('mensagem', '')}"
                             )
@@ -912,7 +930,156 @@ class GerenciadorAgendamentosJARVIS:
                     }
                 )
 
+        if resultados_disparados:
+            try:
+                verificar_e_disparar_grupos()
+            except Exception as exc:
+                print(f"[JARVIS GRUPO] Erro ao verificar grupos: {exc}")
+
         return resultados_disparados
+
+
+def carregar_grupos() -> list[dict]:
+    if not os.path.exists(ARQUIVO_GRUPOS_AUTOMACOES):
+        return []
+    try:
+        with open(ARQUIVO_GRUPOS_AUTOMACOES, "r", encoding="utf-8") as f:
+            dados = json.load(f)
+            return dados if isinstance(dados, list) else []
+    except Exception:
+        return []
+
+
+def salvar_grupos(grupos: list[dict]) -> None:
+    with open(ARQUIVO_GRUPOS_AUTOMACOES, "w", encoding="utf-8") as f:
+        json.dump(grupos, f, indent=2, ensure_ascii=False)
+
+
+def _enviar_whatsapp_grupo(destino: str, mensagem: str) -> tuple[bool, str]:
+    payload = json.dumps({"target": destino, "message": mensagem}, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        "http://127.0.0.1:3011/send",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            if data.get("ok"):
+                return True, f"WhatsApp enviado para {destino}"
+            return False, f"WhatsApp erro: {data.get('error', 'desconhecido')}"
+    except Exception as exc:
+        return False, f"WhatsApp indisponível ({exc})"
+
+
+def _enviar_email_grupo(destino: str, assunto: str, mensagem: str) -> tuple[bool, str]:
+    try:
+        with google_workspace._api_call_lock:
+            gmail = google_workspace._service("gmail", "v1", required_scopes=[GMAIL_SCOPE])
+            mime = MIMEText(mensagem, "plain", "utf-8")
+            mime["To"] = destino
+            mime["Subject"] = assunto
+            raw = base64.urlsafe_b64encode(mime.as_bytes()).decode("ascii")
+            gmail.users().messages().send(userId="me", body={"raw": raw}).execute()
+        return True, f"E-mail enviado para {destino}"
+    except Exception as exc:
+        return False, f"E-mail erro: {exc}"
+
+
+def verificar_e_disparar_grupos(force_group_id: str | None = None) -> list[dict]:
+    """
+    Verifica grupos de automações: quando todas as tarefas ativas do grupo
+    tiverem concluído no mês atual (concluido_mes == YYYY-MM), dispara
+    WhatsApp e/ou E-mail uma única vez no mês (ou imediatamente se force_group_id).
+    """
+    agora = datetime.now(FUSO_BRASILIA)
+    mes_atual = agora.strftime("%Y-%m")
+    mes_nome = MESES_PT.get(agora.month, mes_atual)
+    tarefas = gerenciador_automacoes.carregar_tarefas()
+    grupos = carregar_grupos()
+    if not grupos:
+        return []
+
+    resultados: list[dict] = []
+    mudou = False
+
+    for g in grupos:
+        gid = g.get("id", "")
+        if force_group_id and gid != force_group_id:
+            continue
+        if not force_group_id and not g.get("ativo", True):
+            continue
+
+        nome_grupo = (g.get("nome") or "").strip()
+        if not nome_grupo:
+            continue
+
+        membros = [
+            t
+            for t in tarefas
+            if t.get("ativo", True)
+            and (t.get("grupo") or "").strip().lower() == nome_grupo.lower()
+        ]
+        if not membros and not force_group_id:
+            continue
+
+        todas_ok = bool(membros) and all(t.get("concluido_mes") == mes_atual for t in membros)
+        if not force_group_id:
+            if not todas_ok:
+                continue
+            if g.get("ultimo_disparo_mes") == mes_atual:
+                continue
+
+        nomes_tarefas = ", ".join(t.get("nome", "?") for t in membros) or "(sem tarefas)"
+        ctx = {"mes": mes_nome, "grupo": nome_grupo, "tarefas": nomes_tarefas}
+
+        def _fmt(tpl: str) -> str:
+            out = tpl or ""
+            for k, v in ctx.items():
+                out = out.replace("{" + k + "}", v)
+            return out
+
+        logs: list[str] = []
+        ok_geral = True
+
+        wpp_dest = (g.get("whatsapp_destino") or "").strip()
+        wpp_msg = _fmt(
+            g.get("whatsapp_mensagem")
+            or "Olá! Todos os boletos do grupo {grupo} ({mes}) — {tarefas} — já foram salvos no Google Drive."
+        )
+        if wpp_dest:
+            ok_w, msg_w = _enviar_whatsapp_grupo(wpp_dest, wpp_msg)
+            logs.append(msg_w)
+            ok_geral = ok_geral and ok_w
+
+        mail_dest = (g.get("email_destino") or "").strip()
+        mail_subj = _fmt(g.get("email_assunto") or "Boletos {mes} salvos no Drive ({grupo})")
+        mail_msg = _fmt(
+            g.get("email_mensagem")
+            or "Olá,\n\nTodos os arquivos do grupo {grupo} referentes a {mes} ({tarefas}) já estão disponíveis no Google Drive.\n\nAtenciosamente,\nJARVIS"
+        )
+        if mail_dest:
+            ok_e, msg_e = _enviar_email_grupo(mail_dest, mail_subj, mail_msg)
+            logs.append(msg_e)
+            ok_geral = ok_geral and ok_e
+
+        if not wpp_dest and not mail_dest:
+            logs.append("Nenhum destinatário (WhatsApp ou E-mail) configurado no grupo.")
+            ok_geral = False
+
+        resumo = f"[{agora.strftime('%d/%m %H:%M')}] " + " | ".join(logs)
+        if ok_geral and not force_group_id:
+            g["ultimo_disparo_mes"] = mes_atual
+        elif ok_geral and force_group_id:
+            g["ultimo_disparo_mes"] = mes_atual
+        g["ultimo_resultado"] = resumo
+        mudou = True
+        resultados.append({"grupo": nome_grupo, "ok": ok_geral, "mensagem": resumo})
+
+    if mudou:
+        salvar_grupos(grupos)
+    return resultados
 
 
 gerenciador_automacoes = GerenciadorAgendamentosJARVIS()

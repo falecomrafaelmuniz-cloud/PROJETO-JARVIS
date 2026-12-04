@@ -36,9 +36,24 @@ export interface AutomationItem {
   horario: string;
   ativo: boolean;
   senha_anexo?: string;
+  grupo?: string;
+  concluido_mes?: string;
   ultima_execucao_data: string;
   ultima_execucao_ts: number;
   ultimo_resultado: string;
+}
+
+export interface AutomationGroup {
+  id: string;
+  nome: string;
+  whatsapp_destino: string;
+  whatsapp_mensagem: string;
+  email_destino: string;
+  email_assunto: string;
+  email_mensagem: string;
+  ativo: boolean;
+  ultimo_disparo_mes?: string;
+  ultimo_resultado?: string;
 }
 
 interface AutomationsPanelProps {
@@ -66,6 +81,19 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
   const [frequencia, setFrequencia] = useState<'diario' | 'hora_em_hora'>('diario');
   const [horario, setHorario] = useState('08:00');
   const [senhaAnexo, setSenhaAnexo] = useState('');
+  const [grupo, setGrupo] = useState('');
+  const [activeTab, setActiveTab] = useState<'rotinas' | 'grupos'>('rotinas');
+  const [groups, setGroups] = useState<AutomationGroup[]>([]);
+  const [showGroupForm, setShowGroupForm] = useState(false);
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [groupName, setGroupName] = useState('');
+  const [groupWhatsappDestino, setGroupWhatsappDestino] = useState('');
+  const [groupWhatsappMsg, setGroupWhatsappMsg] = useState('');
+  const [groupEmailDestino, setGroupEmailDestino] = useState('');
+  const [groupEmailAssunto, setGroupEmailAssunto] = useState('');
+  const [groupEmailMsg, setGroupEmailMsg] = useState('');
+  const [groupFormError, setGroupFormError] = useState('');
+  const [testingGroupId, setTestingGroupId] = useState<string | null>(null);
 
   const [minimized, toggleMinimized] = usePanelMinimized('jarvis-panel-min-automations-v1', false);
   const {
@@ -140,10 +168,31 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
     setFrequencia('diario');
     setHorario('08:00');
     setSenhaAnexo('');
+    setGrupo('');
     setFormError('');
   };
 
+  const resetGroupForm = () => {
+    setEditingGroupId(null);
+    setGroupName('');
+    setGroupWhatsappDestino('');
+    setGroupWhatsappMsg(
+      'Olá! Todos os boletos/documentos do grupo {grupo} ({mes}) já foram salvos na pasta:\n{tarefas}'
+    );
+    setGroupEmailDestino('');
+    setGroupEmailAssunto('Documentos {grupo} disponíveis ({mes})');
+    setGroupEmailMsg(
+      'Olá,\n\nTodos os arquivos das rotinas do grupo {grupo} referentes a {mes} já estão salvos no Google Drive:\n{tarefas}\n\nAtenciosamente,\nJARVIS'
+    );
+    setGroupFormError('');
+  };
+
   const handleOpenCreate = () => {
+    if (activeTab === 'grupos') {
+      resetGroupForm();
+      setShowGroupForm(true);
+      return;
+    }
     resetForm();
     setShowForm(true);
   };
@@ -159,8 +208,21 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
     setFrequencia(item.frequencia || 'diario');
     setHorario(item.horario || '08:00');
     setSenhaAnexo(item.senha_anexo || '');
+    setGrupo(item.grupo || '');
     setFormError('');
     setShowForm(true);
+  };
+
+  const handleOpenEditGroup = (grp: AutomationGroup) => {
+    setEditingGroupId(grp.id);
+    setGroupName(grp.nome);
+    setGroupWhatsappDestino(grp.whatsapp_destino || '');
+    setGroupWhatsappMsg(grp.whatsapp_mensagem || '');
+    setGroupEmailDestino(grp.email_destino || '');
+    setGroupEmailAssunto(grp.email_assunto || '');
+    setGroupEmailMsg(grp.email_mensagem || '');
+    setGroupFormError('');
+    setShowGroupForm(true);
   };
 
   const handleSaveForm = async (e: React.FormEvent) => {
@@ -186,6 +248,7 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
           frequencia,
           horario,
           senha_anexo: senhaAnexo.trim(),
+          grupo: grupo.trim(),
           ativo: true,
         }),
       });
@@ -219,6 +282,9 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
       if (json.ok && Array.isArray(json.automations)) {
         setAutomations(json.automations);
       }
+      if (json.ok && Array.isArray(json.groups)) {
+        setGroups(json.groups);
+      }
     } catch (err) {
       console.warn('Erro ao alternar status da automação:', err);
     }
@@ -238,8 +304,113 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
       if (json.ok && Array.isArray(json.automations)) {
         setAutomations(json.automations);
       }
+      if (json.ok && Array.isArray(json.groups)) {
+        setGroups(json.groups);
+      }
     } catch (err) {
       console.warn('Erro ao excluir automação:', err);
+    }
+  };
+
+  const handleSaveGroupForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!groupName.trim()) {
+      setGroupFormError('Informe o nome do grupo (ex: BOLETOS APTO).');
+      return;
+    }
+    if (!groupWhatsappDestino.trim() && !groupEmailDestino.trim()) {
+      setGroupFormError('Informe ao menos um destino (WhatsApp ou E-mail).');
+      return;
+    }
+    try {
+      const res = await fetch('/api/automations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'group_create_or_update',
+          id: editingGroupId || '',
+          nome: groupName.trim(),
+          whatsapp_destino: groupWhatsappDestino.trim(),
+          whatsapp_mensagem: groupWhatsappMsg.trim(),
+          email_destino: groupEmailDestino.trim(),
+          email_assunto: groupEmailAssunto.trim(),
+          email_mensagem: groupEmailMsg.trim(),
+          ativo: true,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setGroupFormError(json.error || 'Erro ao salvar grupo.');
+        return;
+      }
+      if (Array.isArray(json.groups)) {
+        setGroups(json.groups);
+      }
+      setShowGroupForm(false);
+      resetGroupForm();
+    } catch (err) {
+      setGroupFormError(String(err));
+    }
+  };
+
+  const handleToggleGroup = async (grp: AutomationGroup) => {
+    try {
+      const res = await fetch('/api/automations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'group_toggle',
+          id: grp.id,
+          ativo: !grp.ativo,
+        }),
+      });
+      const json = await res.json();
+      if (json.ok && Array.isArray(json.groups)) {
+        setGroups(json.groups);
+      }
+    } catch (err) {
+      console.warn('Erro ao alternar status do grupo:', err);
+    }
+  };
+
+  const handleDeleteGroup = async (id: string) => {
+    try {
+      const res = await fetch('/api/automations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'group_delete',
+          id,
+        }),
+      });
+      const json = await res.json();
+      if (json.ok && Array.isArray(json.groups)) {
+        setGroups(json.groups);
+      }
+    } catch (err) {
+      console.warn('Erro ao excluir grupo:', err);
+    }
+  };
+
+  const handleTestGroup = async (grp: AutomationGroup) => {
+    setTestingGroupId(grp.id);
+    try {
+      const res = await fetch('/api/automations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'group_test',
+          id: grp.id,
+        }),
+      });
+      const json = await res.json();
+      if (json.ok && Array.isArray(json.groups)) {
+        setGroups(json.groups);
+      }
+    } catch (err) {
+      console.warn('Erro ao testar disparo do grupo:', err);
+    } finally {
+      setTestingGroupId(null);
     }
   };
 
@@ -301,7 +472,7 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
         </div>
 
         <div className="flex items-center gap-1.5">
-          {!showForm && !minimized && (
+          {!showForm && !showGroupForm && !minimized && (
             <button
               type="button"
               data-no-drag="true"
@@ -309,7 +480,7 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
               className="inline-flex items-center gap-1 rounded-lg border border-cyan-400/50 bg-cyan-500/20 px-2 py-1 font-mono text-[10px] font-bold text-cyan-200 shadow-[0_0_12px_rgba(6,182,212,0.3)] transition hover:bg-cyan-500/35 hover:text-white"
             >
               <Plus className="size-3" />
-              <span>Criar</span>
+              <span>{activeTab === 'grupos' ? 'Criar Grupo' : 'Criar'}</span>
             </button>
           )}
           <button
@@ -329,13 +500,297 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
         </div>
       </div>
 
+      {/* Abas Rotinas | Grupos */}
+      {!minimized && (
+        <div className="flex border-b border-cyan-500/20 bg-slate-950/60 px-4 pt-2 gap-2">
+          <button
+            type="button"
+            data-no-drag="true"
+            onClick={() => {
+              setActiveTab('rotinas');
+              setShowGroupForm(false);
+            }}
+            className={cn(
+              'rounded-t-lg border-b-2 px-3 py-1.5 font-mono text-[11px] font-bold transition',
+              activeTab === 'rotinas'
+                ? 'border-cyan-400 bg-cyan-500/15 text-cyan-200'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            )}
+          >
+            Rotinas ({automations.length})
+          </button>
+          <button
+            type="button"
+            data-no-drag="true"
+            onClick={() => {
+              setActiveTab('grupos');
+              setShowForm(false);
+            }}
+            className={cn(
+              'rounded-t-lg border-b-2 px-3 py-1.5 font-mono text-[11px] font-bold transition',
+              activeTab === 'grupos'
+                ? 'border-amber-400 bg-amber-500/15 text-amber-200'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            )}
+          >
+            Grupos / Cadeia ({groups.length})
+          </button>
+        </div>
+      )}
+
       {/* Corpo do Painel */}
       {!minimized && (
       <div
         data-scrollable="true"
         className="flex-1 space-y-3 overflow-y-auto p-4"
       >
-        {showForm ? (
+        {activeTab === 'grupos' ? (
+          showGroupForm ? (
+            <form onSubmit={handleSaveGroupForm} className="space-y-3 rounded-xl border border-amber-500/30 bg-slate-950/80 p-3.5">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <span className="font-mono text-xs font-bold text-amber-300 uppercase">
+                  {editingGroupId ? 'Editar Grupo / Cadeia' : '+ Novo Grupo / Cadeia'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowGroupForm(false);
+                    resetGroupForm();
+                  }}
+                  className="text-xs text-slate-400 hover:text-white"
+                >
+                  Cancelar
+                </button>
+              </div>
+
+              {groupFormError && (
+                <div className="rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs text-rose-200">
+                  {groupFormError}
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <label className="block font-mono text-[10px] tracking-wider text-slate-300 uppercase">
+                  Nome do Grupo
+                </label>
+                <input
+                  type="text"
+                  value={groupName}
+                  onChange={(e) => setGroupName(e.target.value)}
+                  placeholder="Ex: BOLETOS APTO"
+                  className="w-full rounded-lg border border-white/15 bg-black/70 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+                />
+                <p className="text-[10px] text-slate-400">
+                  Vincule suas rotinas a este mesmo nome de grupo. Quando todas concluírem no mês, o Jarvis dispara os avisos abaixo.
+                </p>
+              </div>
+
+              <div className="space-y-2 rounded-lg border border-emerald-500/20 bg-emerald-950/20 p-2.5">
+                <label className="block font-mono text-[10px] font-bold tracking-wider text-emerald-300 uppercase">
+                  Aviso por WhatsApp (Opcional)
+                </label>
+                <input
+                  type="text"
+                  value={groupWhatsappDestino}
+                  onChange={(e) => setGroupWhatsappDestino(e.target.value)}
+                  placeholder="Nome do contato ou telefone com DDD (ex: Rosa Imobiliária ou 5511999999999)"
+                  className="w-full rounded-lg border border-white/15 bg-black/70 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                />
+                <textarea
+                  rows={2}
+                  value={groupWhatsappMsg}
+                  onChange={(e) => setGroupWhatsappMsg(e.target.value)}
+                  placeholder="Mensagem WhatsApp (variáveis: {grupo}, {mes}, {tarefas})"
+                  className="w-full rounded-lg border border-white/15 bg-black/70 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-2 rounded-lg border border-cyan-500/20 bg-cyan-950/20 p-2.5">
+                <label className="block font-mono text-[10px] font-bold tracking-wider text-cyan-300 uppercase">
+                  Aviso por E-mail (Opcional)
+                </label>
+                <input
+                  type="email"
+                  value={groupEmailDestino}
+                  onChange={(e) => setGroupEmailDestino(e.target.value)}
+                  placeholder="Ex: rosa@imobiliaria.com.br"
+                  className="w-full rounded-lg border border-white/15 bg-black/70 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={groupEmailAssunto}
+                  onChange={(e) => setGroupEmailAssunto(e.target.value)}
+                  placeholder="Assunto do e-mail"
+                  className="w-full rounded-lg border border-white/15 bg-black/70 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+                />
+                <textarea
+                  rows={3}
+                  value={groupEmailMsg}
+                  onChange={(e) => setGroupEmailMsg(e.target.value)}
+                  placeholder="Corpo do e-mail (variáveis: {grupo}, {mes}, {tarefas})"
+                  className="w-full rounded-lg border border-white/15 bg-black/70 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowGroupForm(false);
+                    resetGroupForm();
+                  }}
+                  className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-300 transition hover:bg-white/10"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-500/25 px-4 py-1.5 font-mono text-xs font-bold text-amber-100 shadow-[0_0_15px_rgba(245,158,11,0.3)] transition hover:bg-amber-500/40"
+                >
+                  <CheckCircle2 className="size-3.5" />
+                  <span>Salvar Grupo</span>
+                </button>
+              </div>
+            </form>
+          ) : groups.length === 0 ? (
+            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-amber-500/25 bg-white/[0.02] px-4 py-8 text-center">
+              <Zap className="mb-2 size-8 text-amber-400/50" />
+              <p className="text-xs font-semibold text-slate-200">
+                Nenhum grupo em cadeia criado ainda
+              </p>
+              <p className="mt-1 max-w-xs text-[11px] text-slate-400">
+                Crie um grupo (ex: <strong>BOLETOS APTO</strong>) para avisar automaticamente no WhatsApp e E-mail assim que todas as rotinas do mês estiverem salvas.
+              </p>
+              <button
+                type="button"
+                onClick={handleOpenCreate}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/20 px-4 py-2 font-mono text-xs font-bold text-amber-200 transition hover:bg-amber-500/35"
+              >
+                <Plus className="size-4" />
+                <span>+ Criar Grupo</span>
+              </button>
+            </div>
+          ) : (
+            groups.map((grp) => {
+              const nowMonth = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
+              const members = automations.filter(
+                (t) => t.ativo && (t.grupo || '').trim().toLowerCase() === grp.nome.trim().toLowerCase()
+              );
+              const doneCount = members.filter((t) => t.concluido_mes === nowMonth).length;
+              const isTesting = testingGroupId === grp.id;
+              return (
+                <div
+                  key={grp.id}
+                  className={cn(
+                    'rounded-xl border p-3 transition-all',
+                    grp.ativo
+                      ? 'border-amber-500/30 bg-slate-900/75 shadow-[0_0_15px_rgba(245,158,11,0.1)]'
+                      : 'border-white/10 bg-black/50 opacity-70'
+                  )}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={cn(
+                          'size-2.5 shrink-0 rounded-full',
+                          grp.ativo ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]' : 'bg-slate-600'
+                        )}
+                      />
+                      <h3 className="text-xs font-bold text-white">{grp.nome}</h3>
+                    </div>
+                    <span className="rounded-md border border-amber-400/35 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-amber-200">
+                      {doneCount}/{members.length} no mês ({nowMonth})
+                    </span>
+                  </div>
+
+                  <div className="mt-2 space-y-1 text-[11px] text-slate-300">
+                    {members.length === 0 ? (
+                      <p className="text-[10px] text-slate-400">
+                        Nenhuma rotina ativa vinculada a este grupo ainda. Edite suas rotinas e preencha o campo Grupo com <strong>{grp.nome}</strong>.
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1">
+                        {members.map((m) => {
+                          const ok = m.concluido_mes === nowMonth;
+                          return (
+                            <span
+                              key={m.id}
+                              className={cn(
+                                'rounded px-1.5 py-0.5 text-[10px] font-medium border',
+                                ok
+                                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                                  : 'border-white/10 bg-white/5 text-slate-400'
+                              )}
+                            >
+                              {ok ? '✓ ' : '○ '}
+                              {m.nome}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {grp.whatsapp_destino && (
+                      <div className="text-[10px] text-emerald-300/90">
+                        WhatsApp → <strong>{grp.whatsapp_destino}</strong>
+                      </div>
+                    )}
+                    {grp.email_destino && (
+                      <div className="text-[10px] text-cyan-300/90">
+                        E-mail → <strong>{grp.email_destino}</strong>
+                      </div>
+                    )}
+                  </div>
+
+                  {grp.ultimo_resultado && (
+                    <div className="mt-2 rounded-lg border border-white/5 bg-black/50 px-2.5 py-1.5 text-[10px] text-slate-400">
+                      {grp.ultimo_resultado}
+                      {grp.ultimo_disparo_mes === nowMonth ? ` · Disparado em ${nowMonth}` : ''}
+                    </div>
+                  )}
+
+                  <div className="mt-2.5 flex items-center justify-between border-t border-white/10 pt-2">
+                    <button
+                      type="button"
+                      disabled={isTesting}
+                      onClick={() => handleTestGroup(grp)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 font-mono text-[10px] font-bold text-amber-200 transition hover:bg-amber-500/30 disabled:opacity-50"
+                    >
+                      <Play className={cn('size-3', isTesting ? 'animate-spin' : '')} />
+                      <span>{isTesting ? 'Disparando...' : 'Testar Disparo'}</span>
+                    </button>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleGroup(grp)}
+                        title={grp.ativo ? 'Pausar grupo' : 'Ativar grupo'}
+                        className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-slate-300 transition hover:border-amber-400/40 hover:text-amber-200"
+                      >
+                        {grp.ativo ? <Pause className="size-3" /> : <Play className="size-3" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditGroup(grp)}
+                        title="Editar grupo"
+                        className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-slate-300 transition hover:border-amber-400/40 hover:text-amber-200"
+                      >
+                        <Pencil className="size-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteGroup(grp.id)}
+                        title="Excluir grupo"
+                        className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-slate-400 transition hover:border-rose-400/40 hover:bg-rose-500/15 hover:text-rose-300"
+                      >
+                        <Trash2 className="size-3" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )
+        ) : showForm ? (
           <form onSubmit={handleSaveForm} className="space-y-3 rounded-xl border border-cyan-500/25 bg-slate-950/80 p-3.5">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
               <span className="font-mono text-xs font-bold text-cyan-300 uppercase">
@@ -462,6 +917,28 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
               />
               <p className="text-[10px] text-slate-400">
                 Se o PDF tiver senha, o Jarvis destrava automaticamente e já salva aberto (sem senha) no Drive.
+              </p>
+            </div>
+
+            <div className="space-y-1">
+              <label className="block font-mono text-[10px] tracking-wider text-amber-300 uppercase">
+                Grupo / Cadeia (Opcional)
+              </label>
+              <input
+                type="text"
+                value={grupo}
+                onChange={(e) => setGrupo(e.target.value)}
+                list="jarvis-groups-datalist"
+                placeholder="Ex: BOLETOS APTO"
+                className="w-full rounded-lg border border-white/15 bg-black/70 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+              />
+              <datalist id="jarvis-groups-datalist">
+                {groups.map((g) => (
+                  <option key={g.id} value={g.nome} />
+                ))}
+              </datalist>
+              <p className="text-[10px] text-slate-400">
+                Rotinas com o mesmo nome de grupo disparam um aviso automático quando todas terminarem no mês.
               </p>
             </div>
 
@@ -592,6 +1069,19 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
                       <span>
                         Desbloqueio automático de PDF ativo (Senha: <strong>{item.senha_anexo}</strong>)
                       </span>
+                    </div>
+                  )}
+                  {item.grupo && (
+                    <div className="flex items-center gap-2 pt-0.5 text-[10px]">
+                      <span className="rounded border border-amber-400/35 bg-amber-500/15 px-1.5 py-0.5 font-mono text-amber-200">
+                        Grupo: {item.grupo}
+                      </span>
+                      {item.concluido_mes ===
+                        `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}` && (
+                        <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-emerald-200">
+                          ✓ Concluído no mês
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>

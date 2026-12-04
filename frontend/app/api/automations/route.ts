@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+
+const execFileAsync = promisify(execFile);
 
 export const dynamic = 'force-dynamic';
 
@@ -16,6 +20,8 @@ export interface AutomationTask {
   horario: string;
   ativo: boolean;
   senha_anexo?: string;
+  grupo?: string;
+  concluido_mes?: string;
   criado_em_ts?: number;
   ids_processados?: string[];
   ultima_execucao_data: string;
@@ -23,8 +29,25 @@ export interface AutomationTask {
   ultimo_resultado: string;
 }
 
+export interface AutomationGroup {
+  id: string;
+  nome: string;
+  whatsapp_destino: string;
+  whatsapp_mensagem: string;
+  email_destino: string;
+  email_assunto: string;
+  email_mensagem: string;
+  ativo: boolean;
+  ultimo_disparo_mes?: string;
+  ultimo_resultado?: string;
+}
+
 function getTasksFilePath(): string {
   return path.resolve(process.cwd(), '..', 'backend', 'tarefas_agendadas.json');
+}
+
+function getGroupsFilePath(): string {
+  return path.resolve(process.cwd(), '..', 'backend', 'grupos_automacoes.json');
 }
 
 function readTasks(): AutomationTask[] {
@@ -47,13 +70,34 @@ function writeTasks(tasks: AutomationTask[]): void {
   fs.writeFileSync(filePath, JSON.stringify(tasks, null, 2), 'utf-8');
 }
 
+function readGroups(): AutomationGroup[] {
+  const filePath = getGroupsFilePath();
+  if (!fs.existsSync(filePath)) {
+    fs.writeFileSync(filePath, '[]', 'utf-8');
+    return [];
+  }
+  try {
+    const raw = fs.readFileSync(filePath, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeGroups(groups: AutomationGroup[]): void {
+  const filePath = getGroupsFilePath();
+  fs.writeFileSync(filePath, JSON.stringify(groups, null, 2), 'utf-8');
+}
+
 export async function GET() {
   try {
     const automations = readTasks();
-    return NextResponse.json({ ok: true, automations });
+    const groups = readGroups();
+    return NextResponse.json({ ok: true, automations, groups });
   } catch (err) {
     return NextResponse.json(
-      { ok: false, error: String(err), automations: [] },
+      { ok: false, error: String(err), automations: [], groups: [] },
       { status: 500 }
     );
   }
@@ -83,6 +127,7 @@ export async function POST(request: Request) {
       }
       const ativo = body.ativo !== undefined ? Boolean(body.ativo) : true;
       const senha_anexo = String(body.senha_anexo || '').trim();
+      const grupo = String(body.grupo || '').trim();
 
       if (!nome || !remetente_ou_busca || !pasta_drive) {
         return NextResponse.json(
@@ -107,6 +152,7 @@ export async function POST(request: Request) {
             horario,
             ativo,
             senha_anexo,
+            grupo,
             ultima_execucao_data: old.horario !== horario ? '' : old.ultima_execucao_data,
           };
           writeTasks(tasks);
@@ -126,6 +172,8 @@ export async function POST(request: Request) {
         horario,
         ativo,
         senha_anexo,
+        grupo,
+        concluido_mes: '',
         criado_em_ts: Date.now() / 1000,
         ids_processados: [],
         ultima_execucao_data: '',
@@ -152,6 +200,112 @@ export async function POST(request: Request) {
       const filtered = tasks.filter((t) => t.id !== id);
       writeTasks(filtered);
       return NextResponse.json({ ok: true, automations: filtered });
+    }
+
+    if (action === 'group_create_or_update') {
+      const groups = readGroups();
+      const id = String(body.id || '').trim();
+      const nome = String(body.nome || '').trim();
+      const whatsapp_destino = String(body.whatsapp_destino || '').trim();
+      const whatsapp_mensagem = String(body.whatsapp_mensagem || '').trim();
+      const email_destino = String(body.email_destino || '').trim();
+      const email_assunto = String(body.email_assunto || '').trim();
+      const email_mensagem = String(body.email_mensagem || '').trim();
+      const ativo = body.ativo !== undefined ? Boolean(body.ativo) : true;
+
+      if (!nome) {
+        return NextResponse.json({ ok: false, error: 'Informe o nome do grupo.' }, { status: 400 });
+      }
+      if (!whatsapp_destino && !email_destino) {
+        return NextResponse.json(
+          { ok: false, error: 'Informe ao menos um destino (WhatsApp ou E-mail).' },
+          { status: 400 }
+        );
+      }
+
+      if (id) {
+        const idx = groups.findIndex((g) => g.id === id);
+        if (idx !== -1) {
+          const old = groups[idx];
+          groups[idx] = {
+            ...old,
+            nome,
+            whatsapp_destino,
+            whatsapp_mensagem,
+            email_destino,
+            email_assunto,
+            email_mensagem,
+            ativo,
+          };
+          writeGroups(groups);
+          return NextResponse.json({ ok: true, groups, group: groups[idx] });
+        }
+      }
+
+      const newGroup: AutomationGroup = {
+        id: `grp-${Math.random().toString(36).substring(2, 10)}`,
+        nome,
+        whatsapp_destino,
+        whatsapp_mensagem,
+        email_destino,
+        email_assunto,
+        email_mensagem,
+        ativo,
+        ultimo_disparo_mes: '',
+        ultimo_resultado: 'Aguardando conclusão das rotinas do grupo neste mês',
+      };
+      groups.push(newGroup);
+      writeGroups(groups);
+      return NextResponse.json({ ok: true, groups, group: newGroup });
+    }
+
+    if (action === 'group_toggle') {
+      const groups = readGroups();
+      const id = String(body.id || '').trim();
+      const idx = groups.findIndex((g) => g.id === id);
+      if (idx !== -1) {
+        groups[idx].ativo = body.ativo !== undefined ? Boolean(body.ativo) : !groups[idx].ativo;
+        writeGroups(groups);
+      }
+      return NextResponse.json({ ok: true, groups });
+    }
+
+    if (action === 'group_delete') {
+      const groups = readGroups();
+      const id = String(body.id || '').trim();
+      const filtered = groups.filter((g) => g.id !== id);
+      writeGroups(filtered);
+      return NextResponse.json({ ok: true, groups: filtered });
+    }
+
+    if (action === 'group_test') {
+      const id = String(body.id || '').trim();
+      if (!id) {
+        return NextResponse.json({ ok: false, error: 'ID do grupo ausente.' }, { status: 400 });
+      }
+      const backendDir = path.resolve(process.cwd(), '..', 'backend');
+      const venvPython = path.resolve(process.cwd(), '..', '.venv', 'Scripts', 'python.exe');
+      const pythonBin = fs.existsSync(venvPython) ? venvPython : 'python';
+      const pyScript = [
+        'import json, sys',
+        'from jarvis_automacoes import verificar_e_disparar_grupos',
+        `res = verificar_e_disparar_grupos(force_group_id=${JSON.stringify(id)})`,
+        'print(json.dumps(res, ensure_ascii=False))',
+      ].join('; ');
+      const { stdout } = await execFileAsync(pythonBin, ['-c', pyScript], {
+        cwd: backendDir,
+        timeout: 30000,
+      });
+      const lines = stdout.trim().split(/\r?\n/);
+      const lastLine = lines[lines.length - 1] || '[]';
+      let results: unknown[] = [];
+      try {
+        results = JSON.parse(lastLine);
+      } catch {
+        results = [];
+      }
+      const groups = readGroups();
+      return NextResponse.json({ ok: true, results, groups });
     }
 
     return NextResponse.json({ ok: false, error: 'Ação inválida' }, { status: 400 });
