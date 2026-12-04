@@ -315,11 +315,11 @@ if ($best.TargetHwnd -ne $best.TopHwnd) {{
   Start-Sleep -Milliseconds 120
   [JarvisProfitWin]::ShowWindow($best.TargetHwnd, 6) | Out-Null
 }}
-if ($wasMax) {{
+$ow = $origRect.Right - $origRect.Left
+$oh = $origRect.Bottom - $origRect.Top
+if ($wasMax -or ($ow -gt 1200 -and $oh -gt 650)) {{
   [JarvisProfitWin]::ShowWindow($best.TopHwnd, 3) | Out-Null
 }} else {{
-  $ow = $origRect.Right - $origRect.Left
-  $oh = $origRect.Bottom - $origRect.Top
   if ($ow -gt 800 -and $oh -gt 500) {{
     [JarvisProfitWin]::MoveWindow($best.TopHwnd, $origRect.Left, $origRect.Top, $ow, $oh, $true) | Out-Null
   }}

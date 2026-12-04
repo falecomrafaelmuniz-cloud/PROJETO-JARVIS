@@ -309,11 +309,11 @@ if ($targetHwnd -ne $topHwnd) {
   Start-Sleep -Milliseconds 120
   [ProfitEditorFinder]::ShowWindow($targetHwnd, 6) | Out-Null
 }
-if ($wasMax) {
+$ow = $origRect.Right - $origRect.Left
+$oh = $origRect.Bottom - $origRect.Top
+if ($wasMax -or ($ow -gt 1200 -and $oh -gt 650)) {
   [ProfitEditorFinder]::ShowWindow($topHwnd, 3) | Out-Null
 } else {
-  $ow = $origRect.Right - $origRect.Left
-  $oh = $origRect.Bottom - $origRect.Top
   if ($ow -gt 800 -and $oh -gt 500) {
     [ProfitEditorFinder]::MoveWindow($topHwnd, $origRect.Left, $origRect.Top, $ow, $oh, $true) | Out-Null
   }
