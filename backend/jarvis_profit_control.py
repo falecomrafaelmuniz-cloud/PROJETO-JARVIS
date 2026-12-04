@@ -63,6 +63,7 @@ public class JarvisProfitWin {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
@@ -276,6 +277,8 @@ if ($null -eq $best) {{
 }}
 
 $wasMax = [JarvisProfitWin]::IsZoomed($best.TopHwnd)
+$origRect = New-Object JarvisProfitWin+RECT
+[JarvisProfitWin]::GetWindowRect($best.TopHwnd, [ref]$origRect) | Out-Null
 if ($best.TargetHwnd -ne $best.TopHwnd -and [JarvisProfitWin]::IsIconic($best.TargetHwnd)) {{
   [JarvisProfitWin]::ShowWindow($best.TargetHwnd, 9) | Out-Null
 }}
@@ -306,13 +309,20 @@ Start-Sleep -Milliseconds 300
 [JarvisProfitWin]::SendCtrlKey(0x24) # Ctrl+Home (tira selecao e vai para linha 1)
 Start-Sleep -Milliseconds 120
 [JarvisProfitWin]::SendCtrlKey(0x53) # Ctrl+S
-Start-Sleep -Milliseconds 350
+Start-Sleep -Milliseconds 650
 if ($best.TargetHwnd -ne $best.TopHwnd) {{
   [JarvisProfitWin]::PostMessage($best.TargetHwnd, 0x0112, [IntPtr]0xF020, [IntPtr]::Zero) | Out-Null
+  Start-Sleep -Milliseconds 120
   [JarvisProfitWin]::ShowWindow($best.TargetHwnd, 6) | Out-Null
 }}
-if ($wasMax -and -not [JarvisProfitWin]::IsZoomed($best.TopHwnd)) {{
+if ($wasMax) {{
   [JarvisProfitWin]::ShowWindow($best.TopHwnd, 3) | Out-Null
+}} else {{
+  $ow = $origRect.Right - $origRect.Left
+  $oh = $origRect.Bottom - $origRect.Top
+  if ($ow -gt 800 -and $oh -gt 500) {{
+    [JarvisProfitWin]::MoveWindow($best.TopHwnd, $origRect.Left, $origRect.Top, $ow, $oh, $true) | Out-Null
+  }}
 }}
 
 @{{ ok = $true; message = "Atualizado e salvo em: $($best.Title) ($($best.ClassName))" }} | ConvertTo-Json -Compress

@@ -55,6 +55,7 @@ public class ProfitEditorFinder {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
@@ -251,6 +252,8 @@ if ($topHwnd -eq [IntPtr]::Zero -or $targetHwnd -eq [IntPtr]::Zero) {
 }
 
 $wasMax = [ProfitEditorFinder]::IsZoomed($topHwnd)
+$origRect = New-Object ProfitEditorFinder+RECT
+[ProfitEditorFinder]::GetWindowRect($topHwnd, [ref]$origRect) | Out-Null
 if ([ProfitEditorFinder]::IsIconic($topHwnd)) {
   [ProfitEditorFinder]::ShowWindow($topHwnd, 9) | Out-Null
 }
@@ -298,15 +301,22 @@ Start-Sleep -Milliseconds 300
 [ProfitEditorFinder]::SendCtrlKey(0x24) # Ctrl+Home (tira selecao e vai para linha 1)
 Start-Sleep -Milliseconds 120
 [ProfitEditorFinder]::SendCtrlKey(0x53) # Ctrl+S
-Start-Sleep -Milliseconds 350
+Start-Sleep -Milliseconds 650
 
 # Minimiza o Editor de Estrategias apos salvar (quando for subjanela MDI)
 if ($targetHwnd -ne $topHwnd) {
   [ProfitEditorFinder]::PostMessage($targetHwnd, 0x0112, [IntPtr]0xF020, [IntPtr]::Zero) | Out-Null
+  Start-Sleep -Milliseconds 120
   [ProfitEditorFinder]::ShowWindow($targetHwnd, 6) | Out-Null
 }
-if ($wasMax -and -not [ProfitEditorFinder]::IsZoomed($topHwnd)) {
+if ($wasMax) {
   [ProfitEditorFinder]::ShowWindow($topHwnd, 3) | Out-Null
+} else {
+  $ow = $origRect.Right - $origRect.Left
+  $oh = $origRect.Bottom - $origRect.Top
+  if ($ow -gt 800 -and $oh -gt 500) {
+    [ProfitEditorFinder]::MoveWindow($topHwnd, $origRect.Left, $origRect.Top, $ow, $oh, $true) | Out-Null
+  }
 }
 
 $escapedDesc = $desc.Replace('"', '\"')
