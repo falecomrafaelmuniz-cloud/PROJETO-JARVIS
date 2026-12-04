@@ -62,6 +62,7 @@ public class JarvisProfitWin {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
@@ -274,7 +275,8 @@ if ($null -eq $best) {{
   exit 0
 }}
 
-if ($best.TargetHwnd -ne $best.TopHwnd) {{
+$wasMax = [JarvisProfitWin]::IsZoomed($best.TopHwnd)
+if ($best.TargetHwnd -ne $best.TopHwnd -and [JarvisProfitWin]::IsIconic($best.TargetHwnd)) {{
   [JarvisProfitWin]::ShowWindow($best.TargetHwnd, 9) | Out-Null
 }}
 [JarvisProfitWin]::FocusAndClick($best.TopHwnd, $best.TargetHwnd, 0.28, 0.45)
@@ -308,6 +310,9 @@ Start-Sleep -Milliseconds 350
 if ($best.TargetHwnd -ne $best.TopHwnd) {{
   [JarvisProfitWin]::PostMessage($best.TargetHwnd, 0x0112, [IntPtr]0xF020, [IntPtr]::Zero) | Out-Null
   [JarvisProfitWin]::ShowWindow($best.TargetHwnd, 6) | Out-Null
+}}
+if ($wasMax -and -not [JarvisProfitWin]::IsZoomed($best.TopHwnd)) {{
+  [JarvisProfitWin]::ShowWindow($best.TopHwnd, 3) | Out-Null
 }}
 
 @{{ ok = $true; message = "Atualizado e salvo em: $($best.Title) ($($best.ClassName))" }} | ConvertTo-Json -Compress

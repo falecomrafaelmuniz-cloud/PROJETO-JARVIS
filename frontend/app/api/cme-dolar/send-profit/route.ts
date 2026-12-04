@@ -54,6 +54,7 @@ public class ProfitEditorFinder {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
@@ -249,6 +250,7 @@ if ($topHwnd -eq [IntPtr]::Zero -or $targetHwnd -eq [IntPtr]::Zero) {
   exit 0
 }
 
+$wasMax = [ProfitEditorFinder]::IsZoomed($topHwnd)
 if ([ProfitEditorFinder]::IsIconic($topHwnd)) {
   [ProfitEditorFinder]::ShowWindow($topHwnd, 9) | Out-Null
 }
@@ -302,6 +304,9 @@ Start-Sleep -Milliseconds 350
 if ($targetHwnd -ne $topHwnd) {
   [ProfitEditorFinder]::PostMessage($targetHwnd, 0x0112, [IntPtr]0xF020, [IntPtr]::Zero) | Out-Null
   [ProfitEditorFinder]::ShowWindow($targetHwnd, 6) | Out-Null
+}
+if ($wasMax -and -not [ProfitEditorFinder]::IsZoomed($topHwnd)) {
+  [ProfitEditorFinder]::ShowWindow($topHwnd, 3) | Out-Null
 }
 
 $escapedDesc = $desc.Replace('"', '\"')
