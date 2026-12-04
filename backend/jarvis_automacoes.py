@@ -171,12 +171,12 @@ def resolver_pasta_destino_ano_mes(
                 return p["id"], f"{pasta_raiz_nome} / {nome_pasta_ano.strip()} / {p_name.strip()}"
 
         meta = {
-            "name": mes_ext_str,
+            "name": nome_padrao_mes,
             "mimeType": FOLDER_MIME_TYPE,
             "parents": [id_pasta_ano],
         }
         nova_pasta = drive_service.files().create(body=meta, fields="id").execute()
-        return nova_pasta["id"], f"{pasta_raiz_nome} / {nome_pasta_ano.strip()} / {mes_ext_str}"
+        return nova_pasta["id"], f"{pasta_raiz_nome} / {nome_pasta_ano.strip()} / {nome_padrao_mes}"
 
     # Se NÃO existe pasta de Ano, verifica se a raiz já tem subpastas diretas com mês/ano
     palavra_mes = mes_ext_str.split()[-1].upper()
@@ -194,12 +194,12 @@ def resolver_pasta_destino_ano_mes(
     }
     nova_ano = drive_service.files().create(body=meta_ano, fields="id").execute()
     meta_mes = {
-        "name": mes_ext_str,
+        "name": nome_padrao_mes,
         "mimeType": FOLDER_MIME_TYPE,
         "parents": [nova_ano["id"]],
     }
     nova_mes = drive_service.files().create(body=meta_mes, fields="id").execute()
-    return nova_mes["id"], f"{pasta_raiz_nome} / {ano_str} / {mes_ext_str}"
+    return nova_mes["id"], f"{pasta_raiz_nome} / {ano_str} / {nome_padrao_mes}"
 
 
 def _arquivo_ja_existe_na_pasta(
