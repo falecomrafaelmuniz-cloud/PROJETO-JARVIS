@@ -144,6 +144,44 @@ public class ProfitEditorFinder {
     return Tuple.Create(bestTop, bestTarget, bestDesc, string.Join(", ", diag));
   }
 
+  public static Tuple<IntPtr, string> FindMainProfit() {
+    IntPtr mainHwnd = IntPtr.Zero;
+    string mainTitle = "";
+    EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+      if (!IsWindowVisible(hWnd)) return true;
+      uint pid = 0;
+      GetWindowThreadProcessId(hWnd, out pid);
+      string procName = "";
+      try { procName = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); } catch {}
+      if (!procName.Contains("profit")) return true;
+      string cls = GetWinClass(hWnd).ToLowerInvariant();
+      if (cls == "tprofitchartform") {
+        mainHwnd = hWnd;
+        mainTitle = GetWinText(hWnd);
+        return false;
+      }
+      if (mainHwnd == IntPtr.Zero && cls != "tapplication") {
+        mainHwnd = hWnd;
+        mainTitle = GetWinText(hWnd);
+      }
+      return true;
+    }, IntPtr.Zero);
+    return Tuple.Create(mainHwnd, mainTitle);
+  }
+
+  public static void SendCtrlShiftKey(byte vk) {
+    const byte VK_CONTROL = 0x11;
+    const byte VK_SHIFT   = 0x10;
+    const uint KEYEVENTF_KEYUP = 0x0002;
+    keybd_event(VK_CONTROL, 0, 0, UIntPtr.Zero);
+    keybd_event(VK_SHIFT, 0, 0, UIntPtr.Zero);
+    keybd_event(vk, 0, 0, UIntPtr.Zero);
+    System.Threading.Thread.Sleep(55);
+    keybd_event(vk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+    keybd_event(VK_SHIFT, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+    keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+  }
+
   public static void ClickCenterLeft(IntPtr hWnd) {
     RECT r;
     if (GetWindowRect(hWnd, out r)) {
@@ -177,9 +215,35 @@ $targetHwnd = $res.Item2
 $desc = $res.Item3
 $diag = $res.Item4
 
+# Se o Editor estiver fechado, foca o ProfitPRO e abre com Ctrl+Shift+E
+if ($topHwnd -eq [IntPtr]::Zero -or $targetHwnd -eq [IntPtr]::Zero) {
+  $main = [ProfitEditorFinder]::FindMainProfit()
+  if ($main.Item1 -ne [IntPtr]::Zero) {
+    [ProfitEditorFinder]::ShowWindow($main.Item1, 9) | Out-Null
+    [ProfitEditorFinder]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+    [ProfitEditorFinder]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+    [ProfitEditorFinder]::SetForegroundWindow($main.Item1) | Out-Null
+    Start-Sleep -Milliseconds 250
+    [ProfitEditorFinder]::SendCtrlShiftKey(0x45) # Ctrl+Shift+E
+
+    for ($attempt = 0; $attempt -lt 12; $attempt++) {
+      Start-Sleep -Milliseconds 250
+      $res = [ProfitEditorFinder]::FindEditor()
+      $topHwnd = $res.Item1
+      $targetHwnd = $res.Item2
+      $desc = $res.Item3
+      $diag = $res.Item4
+      if ($topHwnd -ne [IntPtr]::Zero -and $targetHwnd -ne [IntPtr]::Zero) {
+        Start-Sleep -Milliseconds 400
+        break
+      }
+    }
+  }
+}
+
 if ($topHwnd -eq [IntPtr]::Zero -or $targetHwnd -eq [IntPtr]::Zero) {
   $escapedDiag = $diag.Replace('"', '\"')
-  Write-Output "{""ok"":false,""error"":""Editor nao encontrado. Controles Profit: $escapedDiag""}"
+  Write-Output "{""ok"":false,""error"":""Editor nao encontrado mesmo apos Ctrl+Shift+E. Controles Profit: $escapedDiag""}"
   exit 0
 }
 

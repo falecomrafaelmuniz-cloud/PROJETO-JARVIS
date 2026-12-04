@@ -160,6 +160,19 @@ public class JarvisProfitWin {
     keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
   }
 
+  public static void SendCtrlShiftKey(byte vk) {
+    const byte VK_CONTROL = 0x11;
+    const byte VK_SHIFT   = 0x10;
+    const uint KEYEVENTF_KEYUP = 0x0002;
+    keybd_event(VK_CONTROL, 0, 0, UIntPtr.Zero);
+    keybd_event(VK_SHIFT, 0, 0, UIntPtr.Zero);
+    keybd_event(vk, 0, 0, UIntPtr.Zero);
+    System.Threading.Thread.Sleep(55);
+    keybd_event(vk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+    keybd_event(VK_SHIFT, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+    keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+  }
+
   public static void SendKey(byte vk) {
     keybd_event(vk, 0, 0, UIntPtr.Zero);
     System.Threading.Thread.Sleep(35);
@@ -226,7 +239,35 @@ foreach ($it in $items) {{
 }}
 
 if ($null -eq $best) {{
-  @{{ ok = $false; error = "Editor de Estrategias (TLanguageEditorForm) nao encontrado aberto no Profit. Codigo copiado para Ctrl+V." }} | ConvertTo-Json -Compress
+  $mainProfit = $items | Where-Object {{ ($_.ClassName + "").ToLowerInvariant() -eq "tprofitchartform" }} | Select-Object -First 1
+  if ($null -ne $mainProfit) {{
+    [JarvisProfitWin]::ShowWindow($mainProfit.TopHwnd, 9) | Out-Null
+    [JarvisProfitWin]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+    [JarvisProfitWin]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+    [JarvisProfitWin]::SetForegroundWindow($mainProfit.TopHwnd) | Out-Null
+    Start-Sleep -Milliseconds 250
+    [JarvisProfitWin]::SendCtrlShiftKey(0x45) # Ctrl+Shift+E
+    for ($a = 0; $a -lt 12; $a++) {{
+      Start-Sleep -Milliseconds 250
+      $items2 = [JarvisProfitWin]::ListAll()
+      foreach ($it in $items2) {{
+        $lt = ($it.Title + "").ToLowerInvariant()
+        $lc = ($it.ClassName + "").ToLowerInvariant()
+        if ($lc -eq "tlanguageeditorform" -or $lc.Contains("languageeditor") -or $lt.Contains("editor de estrat") -or $lt.Contains("macro_dolar")) {{
+          $best = $it
+          break
+        }}
+      }}
+      if ($null -ne $best) {{
+        Start-Sleep -Milliseconds 400
+        break
+      }}
+    }}
+  }}
+}}
+
+if ($null -eq $best) {{
+  @{{ ok = $false; error = "Editor de Estrategias (TLanguageEditorForm) nao encontrado mesmo apos Ctrl+Shift+E. Codigo copiado para Ctrl+V." }} | ConvertTo-Json -Compress
   exit 0
 }}
 
