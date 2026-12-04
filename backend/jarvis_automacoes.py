@@ -1082,4 +1082,123 @@ def verificar_e_disparar_grupos(force_group_id: str | None = None) -> list[dict]
     return resultados
 
 
+def listar_pastas_drive(parent_id: str = "root", query: str = "") -> dict:
+    """Lista subpastas do Google Drive (ou busca pastas pelo nome em todo o Drive)."""
+    parent_id = (parent_id or "root").strip() or "root"
+    query = (query or "").strip()
+    try:
+        with google_workspace._api_call_lock:
+            drive_service = google_workspace._service("drive", "v3")
+            if query:
+                q_esc = _escapar_query_drive(query)
+                q = (
+                    f"mimeType = '{FOLDER_MIME_TYPE}' "
+                    f"and trashed = false "
+                    f"and name contains '{q_esc}'"
+                )
+                resp = (
+                    drive_service.files()
+                    .list(
+                        q=q,
+                        fields="files(id, name, parents)",
+                        orderBy="name",
+                        pageSize=40,
+                    )
+                    .execute()
+                )
+                files = resp.get("files", [])
+                parent_cache: dict[str, tuple[str, list[str]]] = {}
+
+                def _resolve_path(folder_obj: dict) -> str:
+                    parts = [folder_obj.get("name", "")]
+                    curr_parents = folder_obj.get("parents") or []
+                    hops = 0
+                    while curr_parents and hops < 5:
+                        pid = curr_parents[0]
+                        if pid == "root":
+                            break
+                        if pid not in parent_cache:
+                            try:
+                                meta = (
+                                    drive_service.files()
+                                    .get(fileId=pid, fields="id, name, parents")
+                                    .execute()
+                                )
+                                parent_cache[pid] = (
+                                    meta.get("name", ""),
+                                    meta.get("parents") or [],
+                                )
+                            except Exception:
+                                parent_cache[pid] = ("", [])
+                        pname, pparents = parent_cache[pid]
+                        if not pname or pname.lower() in ("my drive", "meu drive"):
+                            break
+                        parts.insert(0, pname)
+                        curr_parents = pparents
+                        hops += 1
+                    return " / ".join(p for p in parts if p)
+
+                folders = [
+                    {
+                        "id": f["id"],
+                        "name": f.get("name", ""),
+                        "path": _resolve_path(f),
+                    }
+                    for f in files
+                ]
+                return {"ok": True, "folders": folders}
+
+            pid_esc = _escapar_query_drive(parent_id)
+            q = (
+                f"'{pid_esc}' in parents "
+                f"and mimeType = '{FOLDER_MIME_TYPE}' "
+                f"and trashed = false"
+            )
+            resp = (
+                drive_service.files()
+                .list(
+                    q=q,
+                    fields="files(id, name)",
+                    orderBy="name",
+                    pageSize=100,
+                )
+                .execute()
+            )
+            folders = [
+                {"id": f["id"], "name": f.get("name", "")}
+                for f in resp.get("files", [])
+            ]
+            return {"ok": True, "folders": folders}
+    except Exception as e:
+        return {"ok": False, "error": str(e), "folders": []}
+
+
+def criar_pasta_drive(nome: str, parent_id: str = "root") -> dict:
+    """Cria uma nova subpasta no Google Drive dentro de parent_id."""
+    nome = (nome or "").strip()
+    parent_id = (parent_id or "root").strip() or "root"
+    if not nome:
+        return {"ok": False, "error": "Informe o nome da pasta."}
+    try:
+        with google_workspace._api_call_lock:
+            drive_service = google_workspace._service("drive", "v3")
+            metadata: dict = {
+                "name": nome,
+                "mimeType": FOLDER_MIME_TYPE,
+            }
+            if parent_id != "root":
+                metadata["parents"] = [parent_id]
+            created = (
+                drive_service.files()
+                .create(body=metadata, fields="id, name")
+                .execute()
+            )
+            return {
+                "ok": True,
+                "folder": {"id": created["id"], "name": created.get("name", nome)},
+            }
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
 gerenciador_automacoes = GerenciadorAgendamentosJARVIS()

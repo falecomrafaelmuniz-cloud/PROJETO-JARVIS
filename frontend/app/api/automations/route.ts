@@ -308,6 +308,53 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, results, groups });
     }
 
+    if (action === 'drive_folders') {
+      const parent_id = String(body.parent_id || 'root').trim() || 'root';
+      const query = String(body.query || '').trim();
+      const backendDir = path.resolve(process.cwd(), '..', 'backend');
+      const venvPython = path.resolve(process.cwd(), '..', '.venv', 'Scripts', 'python.exe');
+      const pythonBin = fs.existsSync(venvPython) ? venvPython : 'python';
+      const pyScript = [
+        'import json',
+        'from jarvis_automacoes import listar_pastas_drive',
+        `res = listar_pastas_drive(parent_id=${JSON.stringify(parent_id)}, query=${JSON.stringify(query)})`,
+        'print(json.dumps(res, ensure_ascii=False))',
+      ].join('; ');
+      const { stdout } = await execFileAsync(pythonBin, ['-c', pyScript], {
+        cwd: backendDir,
+        timeout: 20000,
+      });
+      const lines = stdout.trim().split(/\r?\n/);
+      const lastLine = lines[lines.length - 1] || '{"ok":false,"folders":[]}';
+      const parsed = JSON.parse(lastLine);
+      return NextResponse.json(parsed);
+    }
+
+    if (action === 'drive_create_folder') {
+      const nome = String(body.nome || '').trim();
+      const parent_id = String(body.parent_id || 'root').trim() || 'root';
+      if (!nome) {
+        return NextResponse.json({ ok: false, error: 'Informe o nome da pasta.' }, { status: 400 });
+      }
+      const backendDir = path.resolve(process.cwd(), '..', 'backend');
+      const venvPython = path.resolve(process.cwd(), '..', '.venv', 'Scripts', 'python.exe');
+      const pythonBin = fs.existsSync(venvPython) ? venvPython : 'python';
+      const pyScript = [
+        'import json',
+        'from jarvis_automacoes import criar_pasta_drive',
+        `res = criar_pasta_drive(nome=${JSON.stringify(nome)}, parent_id=${JSON.stringify(parent_id)})`,
+        'print(json.dumps(res, ensure_ascii=False))',
+      ].join('; ');
+      const { stdout } = await execFileAsync(pythonBin, ['-c', pyScript], {
+        cwd: backendDir,
+        timeout: 20000,
+      });
+      const lines = stdout.trim().split(/\r?\n/);
+      const lastLine = lines[lines.length - 1] || '{"ok":false}';
+      const parsed = JSON.parse(lastLine);
+      return NextResponse.json(parsed);
+    }
+
     return NextResponse.json({ ok: false, error: 'Ação inválida' }, { status: 400 });
   } catch (err) {
     return NextResponse.json({ ok: false, error: String(err) }, { status: 500 });

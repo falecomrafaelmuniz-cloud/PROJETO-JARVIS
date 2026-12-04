@@ -3,9 +3,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { RoomEvent } from 'livekit-client';
 import {
+  ArrowLeft,
   CheckCircle2,
+  ChevronRight,
   Clock,
   FolderOpen,
+  FolderPlus,
   KeyRound,
   Mail,
   Pause,
@@ -13,6 +16,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Search,
   Trash2,
   Workflow,
   Zap,
@@ -95,6 +99,19 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
   const [groupFormError, setGroupFormError] = useState('');
   const [testingGroupId, setTestingGroupId] = useState<string | null>(null);
 
+  // Navegador visual de pastas do Google Drive
+  const [showDrivePicker, setShowDrivePicker] = useState(false);
+  const [driveLoading, setDriveLoading] = useState(false);
+  const [driveError, setDriveError] = useState('');
+  const [driveFolders, setDriveFolders] = useState<Array<{ id: string; name: string; path?: string }>>([]);
+  const [driveStack, setDriveStack] = useState<Array<{ id: string; name: string }>>([
+    { id: 'root', name: 'Meu Drive' },
+  ]);
+  const [driveSearch, setDriveSearch] = useState('');
+  const [driveIsSearchMode, setDriveIsSearchMode] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [creatingFolder, setCreatingFolder] = useState(false);
+
   const [minimized, toggleMinimized] = usePanelMinimized('jarvis-panel-min-automations-v1', false);
   const {
     style: dragStyle,
@@ -169,6 +186,7 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
     setHorario('08:00');
     setSenhaAnexo('');
     setGrupo('');
+    setShowDrivePicker(false);
     setFormError('');
   };
 
@@ -209,6 +227,7 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
     setHorario(item.horario || '08:00');
     setSenhaAnexo(item.senha_anexo || '');
     setGrupo(item.grupo || '');
+    setShowDrivePicker(false);
     setFormError('');
     setShowForm(true);
   };
@@ -411,6 +430,124 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
       console.warn('Erro ao testar disparo do grupo:', err);
     } finally {
       setTestingGroupId(null);
+    }
+  };
+
+  const loadDriveFolders = async (parentId: string, query = '') => {
+    setDriveLoading(true);
+    setDriveError('');
+    try {
+      const res = await fetch('/api/automations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'drive_folders',
+          parent_id: parentId,
+          query,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setDriveError(json.error || 'Não foi possível listar as pastas do Google Drive.');
+        setDriveFolders([]);
+      } else {
+        setDriveFolders(Array.isArray(json.folders) ? json.folders : []);
+      }
+    } catch (err) {
+      setDriveError(String(err));
+      setDriveFolders([]);
+    } finally {
+      setDriveLoading(false);
+    }
+  };
+
+  const handleOpenDrivePicker = () => {
+    const nextOpen = !showDrivePicker;
+    setShowDrivePicker(nextOpen);
+    if (nextOpen) {
+      const initialStack = [{ id: 'root', name: 'Meu Drive' }];
+      setDriveStack(initialStack);
+      setDriveSearch('');
+      setDriveIsSearchMode(false);
+      loadDriveFolders('root', '');
+    }
+  };
+
+  const handleEnterDriveFolder = (folder: { id: string; name: string }) => {
+    const nextStack = [...driveStack, { id: folder.id, name: folder.name }];
+    setDriveStack(nextStack);
+    setDriveIsSearchMode(false);
+    setDriveSearch('');
+    loadDriveFolders(folder.id, '');
+  };
+
+  const handleJumpBreadcrumb = (index: number) => {
+    const nextStack = driveStack.slice(0, index + 1);
+    const target = nextStack[nextStack.length - 1] || { id: 'root', name: 'Meu Drive' };
+    setDriveStack(nextStack);
+    setDriveIsSearchMode(false);
+    setDriveSearch('');
+    loadDriveFolders(target.id, '');
+  };
+
+  const handleSearchDriveFolders = () => {
+    const q = driveSearch.trim();
+    if (!q) {
+      setDriveIsSearchMode(false);
+      const curr = driveStack[driveStack.length - 1] || { id: 'root', name: 'Meu Drive' };
+      loadDriveFolders(curr.id, '');
+      return;
+    }
+    setDriveIsSearchMode(true);
+    loadDriveFolders('root', q);
+  };
+
+  const handleSelectDriveFolder = (folder: { id: string; name: string; path?: string }) => {
+    if (folder.path) {
+      setPastaDrive(folder.path);
+    } else {
+      const prefixParts = driveStack.slice(1).map((s) => s.name);
+      const fullPath = [...prefixParts, folder.name].join(' / ');
+      setPastaDrive(fullPath);
+    }
+    setShowDrivePicker(false);
+  };
+
+  const handleSelectCurrentDriveFolder = () => {
+    const prefixParts = driveStack.slice(1).map((s) => s.name);
+    if (prefixParts.length > 0) {
+      setPastaDrive(prefixParts.join(' / '));
+      setShowDrivePicker(false);
+    }
+  };
+
+  const handleCreateDriveFolder = async () => {
+    const nomePasta = newFolderName.trim();
+    if (!nomePasta) return;
+    const curr = driveStack[driveStack.length - 1] || { id: 'root', name: 'Meu Drive' };
+    setCreatingFolder(true);
+    setDriveError('');
+    try {
+      const res = await fetch('/api/automations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'drive_create_folder',
+          nome: nomePasta,
+          parent_id: curr.id,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setDriveError(json.error || 'Erro ao criar pasta.');
+      } else {
+        setNewFolderName('');
+        await loadDriveFolders(curr.id, '');
+      }
+    } catch (err) {
+      setDriveError(String(err));
+    } finally {
+      setCreatingFolder(false);
     }
   };
 
@@ -864,15 +1001,207 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
                 <label className="block font-mono text-[10px] tracking-wider text-slate-300 uppercase">
                   Pasta no Google Drive
                 </label>
-                <input
-                  type="text"
-                  value={pastaDrive}
-                  onChange={(e) => setPastaDrive(e.target.value)}
-                  placeholder="Ex: Boletos Mensais / Notas Fiscais"
-                  className="w-full rounded-lg border border-white/15 bg-black/70 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
-                />
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={pastaDrive}
+                    onChange={(e) => setPastaDrive(e.target.value)}
+                    placeholder="Clique em Procurar ou digite"
+                    className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/70 px-2.5 py-2 text-xs text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleOpenDrivePicker}
+                    title="Navegar pelas pastas do Google Drive"
+                    className={cn(
+                      'inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-2 font-mono text-[10px] font-bold transition',
+                      showDrivePicker
+                        ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                        : 'border-cyan-400/45 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/30'
+                    )}
+                  >
+                    <FolderOpen className="size-3.5" />
+                    <span>Procurar</span>
+                  </button>
+                </div>
               </div>
             </div>
+
+            {showDrivePicker && (
+              <div className="space-y-2 rounded-xl border border-cyan-500/35 bg-black/85 p-2.5 shadow-[0_0_20px_rgba(6,182,212,0.18)]">
+                <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
+                  <span className="font-mono text-[10px] font-bold tracking-wider text-cyan-300 uppercase">
+                    Escolher Pasta do Google Drive
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowDrivePicker(false)}
+                    className="text-[10px] text-slate-400 hover:text-white"
+                  >
+                    Fechar
+                  </button>
+                </div>
+
+                {/* Busca global no Drive */}
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={driveSearch}
+                    onChange={(e) => setDriveSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSearchDriveFolders();
+                      }
+                    }}
+                    placeholder="Buscar pasta pelo nome (ex: Vitality, Graiche, Enel)..."
+                    className="min-w-0 flex-1 rounded-lg border border-white/15 bg-slate-950 px-2.5 py-1.5 text-[11px] text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSearchDriveFolders}
+                    className="inline-flex items-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-2.5 py-1.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/35"
+                  >
+                    <Search className="size-3" />
+                    <span>Buscar</span>
+                  </button>
+                </div>
+
+                {/* Breadcrumb / Navegação */}
+                {!driveIsSearchMode ? (
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-slate-900/70 px-2 py-1">
+                    <div className="flex flex-wrap items-center gap-1 text-[10px] text-slate-300">
+                      {driveStack.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleJumpBreadcrumb(driveStack.length - 2)}
+                          className="mr-1 inline-flex items-center gap-0.5 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-slate-200 hover:bg-white/15"
+                        >
+                          <ArrowLeft className="size-2.5" />
+                          <span>Voltar</span>
+                        </button>
+                      )}
+                      {driveStack.map((item, idx) => (
+                        <React.Fragment key={item.id}>
+                          {idx > 0 && <ChevronRight className="size-3 text-slate-500" />}
+                          <button
+                            type="button"
+                            onClick={() => handleJumpBreadcrumb(idx)}
+                            className={cn(
+                              'rounded px-1 py-0.5 hover:bg-white/10',
+                              idx === driveStack.length - 1
+                                ? 'font-bold text-amber-300'
+                                : 'text-slate-300'
+                            )}
+                          >
+                            {item.name}
+                          </button>
+                        </React.Fragment>
+                      ))}
+                    </div>
+                    {driveStack.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={handleSelectCurrentDriveFolder}
+                        className="rounded border border-emerald-400/45 bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/35"
+                      >
+                        ✓ Usar esta pasta
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between rounded-lg bg-slate-900/70 px-2 py-1 text-[10px] text-slate-300">
+                    <span>Resultados da busca por &ldquo;{driveSearch}&rdquo;</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDriveSearch('');
+                        setDriveIsSearchMode(false);
+                        const curr = driveStack[driveStack.length - 1] || { id: 'root', name: 'Meu Drive' };
+                        loadDriveFolders(curr.id, '');
+                      }}
+                      className="text-cyan-300 hover:underline"
+                    >
+                      Limpar busca
+                    </button>
+                  </div>
+                )}
+
+                {driveError && (
+                  <div className="rounded border border-rose-500/40 bg-rose-950/40 px-2 py-1 text-[10px] text-rose-200">
+                    {driveError}
+                  </div>
+                )}
+
+                {/* Lista de pastas */}
+                <div className="max-h-44 space-y-1 overflow-y-auto pr-1">
+                  {driveLoading ? (
+                    <div className="py-4 text-center text-[11px] text-slate-400">
+                      Carregando pastas do Google Drive...
+                    </div>
+                  ) : driveFolders.length === 0 ? (
+                    <div className="py-4 text-center text-[11px] text-slate-400">
+                      Nenhuma subpasta encontrada aqui.
+                    </div>
+                  ) : (
+                    driveFolders.map((folder) => (
+                      <div
+                        key={folder.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/60 px-2 py-1.5 transition hover:border-cyan-400/40"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleEnterDriveFolder(folder)}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                          title="Clique para abrir esta pasta"
+                        >
+                          <FolderOpen className="size-3.5 shrink-0 text-amber-400" />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[11px] font-medium text-slate-100">
+                              {folder.name}
+                            </div>
+                            {folder.path && folder.path !== folder.name && (
+                              <div className="truncate text-[9px] text-slate-400">
+                                {folder.path}
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectDriveFolder(folder)}
+                          className="shrink-0 rounded border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/35"
+                        >
+                          Usar
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                {/* Criar nova pasta aqui */}
+                {!driveIsSearchMode && (
+                  <div className="flex gap-1.5 border-t border-white/10 pt-2">
+                    <input
+                      type="text"
+                      value={newFolderName}
+                      onChange={(e) => setNewFolderName(e.target.value)}
+                      placeholder="Criar nova subpasta aqui (ex: VIVO)..."
+                      className="min-w-0 flex-1 rounded-lg border border-white/15 bg-slate-950 px-2.5 py-1 text-[11px] text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={creatingFolder || !newFolderName.trim()}
+                      onClick={handleCreateDriveFolder}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-40"
+                    >
+                      <FolderPlus className="size-3" />
+                      <span>{creatingFolder ? 'Criando...' : 'Criar Pasta'}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2.5">
               <div className="space-y-1">
