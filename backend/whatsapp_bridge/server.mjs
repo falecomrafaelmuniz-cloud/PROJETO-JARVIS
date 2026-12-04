@@ -289,11 +289,19 @@ function displayNameForJid(jid) {
   const savedName = linked?.name || c?.name || '';
   const notifyName = c?.notify || linked?.notify || c?.verifiedName || linked?.verifiedName || '';
   const chName = ch?.name && !isFallbackName(ch.name, clean) ? ch.name : '';
+  if (clean.endsWith('@newsletter')) {
+    return ch?.subject || chName || `Canal WhatsApp (${rawId.slice(-4)})`;
+  }
   return savedName || notifyName || chName || (linkedJid ? `+${linkedJid.split('@')[0]}` : rawId);
 }
 
 function pickChatName(jid, incomingName, prevName) {
   const clean = jidNormalizedUser(jid);
+  if (clean.endsWith('@g.us')) {
+    if (incomingName && !isFallbackName(incomingName, clean)) return incomingName;
+    if (prevName && !isFallbackName(prevName, clean)) return prevName;
+    return displayNameForJid(clean);
+  }
   const c = state.contacts.get(clean) || state.contacts.get(jid);
   const linkedJid = clean.endsWith('@lid') ? state.lidToJid.get(clean) : '';
   const linked = linkedJid ? state.contacts.get(linkedJid) : null;
@@ -314,7 +322,11 @@ function recordMessages(msgs) {
     const cleanJid = jidNormalizedUser(jid);
     const isGroup = cleanJid.endsWith('@g.us');
     const participantJid = msg.key?.participant ? jidNormalizedUser(msg.key.participant) : cleanJid;
-    const senderName = msg.pushName || displayNameForJid(participantJid);
+    const resolvedSender = displayNameForJid(participantJid);
+    const senderName =
+      resolvedSender && !isFallbackName(resolvedSender, participantJid)
+        ? resolvedSender
+        : msg.pushName || resolvedSender;
 
     if (msg.pushName && !msg.key?.fromMe && !isGroup) {
       const prev = state.contacts.get(cleanJid) || { id: cleanJid };
