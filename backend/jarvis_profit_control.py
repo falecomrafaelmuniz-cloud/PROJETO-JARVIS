@@ -61,6 +61,8 @@ public class JarvisProfitWin {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
@@ -133,7 +135,8 @@ public class JarvisProfitWin {
   }
 
   public static void FocusAndClick(IntPtr topHwnd, IntPtr targetHwnd, double xRatio, double yRatio) {
-    ShowWindow(topHwnd, 9);
+    if (IsIconic(topHwnd)) ShowWindow(topHwnd, 9);
+    if (targetHwnd != topHwnd && IsIconic(targetHwnd)) ShowWindow(targetHwnd, 9);
     keybd_event(0x12, 0, 0, UIntPtr.Zero);
     keybd_event(0x12, 0, 2, UIntPtr.Zero);
     SetForegroundWindow(topHwnd);
@@ -288,19 +291,22 @@ $existing = ""
 try {{ $existing = [System.Windows.Forms.Clipboard]::GetText() }} catch {{}}
 [System.Windows.Forms.Clipboard]::SetText($code)
 
-$isSafeTarget = ([string]::IsNullOrWhiteSpace($existing)) -or ($existing.Length -lt 25) -or ($existing -match "MACRO DOLAR CME|p1_AM\(")
+$isSafeTarget = ([string]::IsNullOrWhiteSpace($existing)) -or ($existing.Length -lt 25) -or $existing.Contains("MACRO DOLAR CME") -or $existing.Contains("p1_AM(")
 if (-not $isSafeTarget) {{
-  @{{ ok = $false; error = "A aba aberta no Editor nao e Macro_Dolar_CME_Auto. Por seguranca nao sobrescrevi! Abra Macro_Dolar_CME_Auto no Editor." }} | ConvertTo-Json -Compress
+  @{{ ok = $false; error = "Aba aberta no Editor nao e Macro_Dolar_CME_Auto. Por seguranca nao sobrescrevi! Abra Macro_Dolar_CME_Auto no Editor." }} | ConvertTo-Json -Compress
   exit 0
 }}
 
 [JarvisProfitWin]::SendCtrlKey(0x41) # Ctrl+A
 Start-Sleep -Milliseconds 120
 [JarvisProfitWin]::SendCtrlKey(0x56) # Ctrl+V
-Start-Sleep -Milliseconds 350
+Start-Sleep -Milliseconds 300
+[JarvisProfitWin]::SendCtrlKey(0x24) # Ctrl+Home (tira selecao e vai para linha 1)
+Start-Sleep -Milliseconds 120
 [JarvisProfitWin]::SendCtrlKey(0x53) # Ctrl+S
 Start-Sleep -Milliseconds 350
 if ($best.TargetHwnd -ne $best.TopHwnd) {{
+  [JarvisProfitWin]::PostMessage($best.TargetHwnd, 0x0112, [IntPtr]0xF020, [IntPtr]::Zero) | Out-Null
   [JarvisProfitWin]::ShowWindow($best.TargetHwnd, 6) | Out-Null
 }}
 

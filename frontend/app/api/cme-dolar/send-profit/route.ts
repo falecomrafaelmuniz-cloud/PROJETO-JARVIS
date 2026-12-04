@@ -53,6 +53,8 @@ public class ProfitEditorFinder {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
@@ -247,8 +249,10 @@ if ($topHwnd -eq [IntPtr]::Zero -or $targetHwnd -eq [IntPtr]::Zero) {
   exit 0
 }
 
-[ProfitEditorFinder]::ShowWindow($topHwnd, 9) | Out-Null
-if ($targetHwnd -ne $topHwnd) {
+if ([ProfitEditorFinder]::IsIconic($topHwnd)) {
+  [ProfitEditorFinder]::ShowWindow($topHwnd, 9) | Out-Null
+}
+if ($targetHwnd -ne $topHwnd -and [ProfitEditorFinder]::IsIconic($targetHwnd)) {
   [ProfitEditorFinder]::ShowWindow($targetHwnd, 9) | Out-Null
 }
 [ProfitEditorFinder]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
@@ -276,7 +280,7 @@ for ($i = 0; $i -lt 3; $i++) {
 }
 if (-not $clipOk2) { Set-Clipboard -Value $code }
 
-$isSafeTarget = ([string]::IsNullOrWhiteSpace($existing)) -or ($existing.Length -lt 25) -or ($existing -match "MACRO DOLAR CME|p1_AM\(")
+$isSafeTarget = ([string]::IsNullOrWhiteSpace($existing)) -or ($existing.Length -lt 25) -or $existing.Contains("MACRO DOLAR CME") -or $existing.Contains("p1_AM(")
 if (-not $isSafeTarget) {
   $preview = ($existing -replace "[\r\n]+", " ").Trim()
   if ($preview.Length -gt 40) { $preview = $preview.Substring(0, 40) + "..." }
@@ -288,12 +292,15 @@ if (-not $isSafeTarget) {
 [ProfitEditorFinder]::SendCtrlKey(0x41) # Ctrl+A
 Start-Sleep -Milliseconds 120
 [ProfitEditorFinder]::SendCtrlKey(0x56) # Ctrl+V
-Start-Sleep -Milliseconds 350
+Start-Sleep -Milliseconds 300
+[ProfitEditorFinder]::SendCtrlKey(0x24) # Ctrl+Home (tira selecao e vai para linha 1)
+Start-Sleep -Milliseconds 120
 [ProfitEditorFinder]::SendCtrlKey(0x53) # Ctrl+S
 Start-Sleep -Milliseconds 350
 
 # Minimiza o Editor de Estrategias apos salvar (quando for subjanela MDI)
 if ($targetHwnd -ne $topHwnd) {
+  [ProfitEditorFinder]::PostMessage($targetHwnd, 0x0112, [IntPtr]0xF020, [IntPtr]::Zero) | Out-Null
   [ProfitEditorFinder]::ShowWindow($targetHwnd, 6) | Out-Null
 }
 
