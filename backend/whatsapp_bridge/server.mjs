@@ -15,6 +15,7 @@ import makeWASocket, {
 const PORT = Number(process.env.JARVIS_WA_PORT || 3011);
 const AUTH_DIR = path.join(process.env.LOCALAPPDATA || os.homedir(), 'Jarvis', 'whatsapp_auth');
 const CACHE_FILE = path.join(AUTH_DIR, 'store_cache.json');
+const MEDIA_CACHE_FILE = path.join(AUTH_DIR, 'media_cache.json');
 
 fs.mkdirSync(AUTH_DIR, { recursive: true });
 
@@ -194,6 +195,12 @@ function loadCache() {
         .map((m) => ({ ...m, timestamp: toUnixSec(m.timestamp, 0) }))
         .slice(-8000);
     }
+    if (fs.existsSync(MEDIA_CACHE_FILE)) {
+      const mRaw = JSON.parse(fs.readFileSync(MEDIA_CACHE_FILE, 'utf8'));
+      for (const [mid, rawMsg] of mRaw.entries || []) {
+        if (mid && rawMsg) state.rawMediaMessages.set(mid, rawMsg);
+      }
+    }
   } catch {}
 }
 
@@ -215,6 +222,8 @@ function scheduleSaveCache() {
         messages: state.messages.slice(-8000),
       };
       fs.writeFileSync(CACHE_FILE, JSON.stringify(payload), 'utf8');
+      const mediaEntries = Array.from(state.rawMediaMessages.entries()).slice(-2000);
+      fs.writeFileSync(MEDIA_CACHE_FILE, JSON.stringify({ entries: mediaEntries }), 'utf8');
     } catch {}
   }, 800);
 }
@@ -358,7 +367,7 @@ function recordMessages(msgs) {
       const mediaMeta = extractMediaMeta(msg);
       if (mediaMeta) {
         state.rawMediaMessages.set(id, msg);
-        if (state.rawMediaMessages.size > 300) {
+        if (state.rawMediaMessages.size > 2000) {
           const oldestKey = state.rawMediaMessages.keys().next().value;
           if (oldestKey) state.rawMediaMessages.delete(oldestKey);
         }
@@ -1234,6 +1243,7 @@ const server = http.createServer(async (req, res) => {
     state.downloadedMedia.clear();
     try {
       if (fs.existsSync(CACHE_FILE)) fs.unlinkSync(CACHE_FILE);
+      if (fs.existsSync(MEDIA_CACHE_FILE)) fs.unlinkSync(MEDIA_CACHE_FILE);
     } catch {}
     return sendJson(res, 200, { ok: true });
   }
