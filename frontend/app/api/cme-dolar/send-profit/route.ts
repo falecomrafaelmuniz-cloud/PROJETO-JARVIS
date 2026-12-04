@@ -42,6 +42,9 @@ using System.Text;
 public class ProfitWinHelper {
   public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
+  [StructLayout(LayoutKind.Sequential)]
+  public struct RECT { public int Left, Top, Right, Bottom; }
+
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc enumProc, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
@@ -51,23 +54,38 @@ public class ProfitWinHelper {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
   [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
-  public static IntPtr FindCodeEditorChild(IntPtr parentHwnd) {
+  public static Tuple<IntPtr, string, int> FindCodeEditorChild(IntPtr parentHwnd) {
     IntPtr foundChild = IntPtr.Zero;
+    string foundClass = "";
+    int bestChildScore = 99;
     EnumChildWindows(parentHwnd, delegate(IntPtr child, IntPtr lp) {
       if (!IsWindowVisible(child)) return true;
       StringBuilder c = new StringBuilder(128);
       GetClassName(child, c, c.Capacity);
-      string cn = c.ToString().ToLowerInvariant();
-      if (cn.Contains("synedit") || cn.Contains("scintilla") || cn.Contains("memo") || cn.Contains("richedit") || cn.Contains("codeeditor")) {
-        foundChild = child;
-        return false;
+      string rawCls = c.ToString();
+      string cn = rawCls.ToLowerInvariant();
+      int cScore = 99;
+      if (cn.Contains("synedit") || cn.Contains("scintilla") || cn.Contains("codeeditor")) {
+        cScore = 0;
+      } else if (cn.Contains("memo") || cn.Contains("richedit")) {
+        cScore = 1;
+      }
+      if (cScore < bestChildScore) {
+        RECT r;
+        if (GetWindowRect(child, out r) && (r.Right - r.Left) > 150 && (r.Bottom - r.Top) > 100) {
+          bestChildScore = cScore;
+          foundChild = child;
+          foundClass = rawCls;
+        }
       }
       return true;
     }, IntPtr.Zero);
-    return foundChild;
+    return Tuple.Create(foundChild, foundClass, bestChildScore);
   }
 
   public static Tuple<IntPtr, IntPtr, string, string> FindProfitEditor() {
@@ -99,22 +117,28 @@ public class ProfitWinHelper {
 
       foundList.Add((string.IsNullOrEmpty(title) ? "(sem titulo)" : title) + " (" + clsName + ")");
 
-      IntPtr editorChild = FindCodeEditorChild(hWnd);
+      var childRes = FindCodeEditorChild(hWnd);
+      IntPtr editorChild = childRes.Item1;
+      string editorCls = childRes.Item2;
+      int childScore = childRes.Item3;
+
       string low = title.ToLowerInvariant();
       string lowCls = clsName.ToLowerInvariant();
 
       int score = 99;
-      if (editorChild != IntPtr.Zero) {
+      if (editorChild != IntPtr.Zero && childScore == 0) {
         score = 0;
-      } else if (low.Contains("macro_dolar") || low.Contains("editor") || lowCls.Contains("editor") || lowCls.Contains("strategy")) {
+      } else if (editorChild != IntPtr.Zero) {
         score = 1;
+      } else if (low.Contains("macro_dolar") || low.Contains("editor") || lowCls.Contains("editor") || lowCls.Contains("strategy")) {
+        score = 2;
       }
 
       if (score < bestScore) {
         bestScore = score;
         bestParent = hWnd;
         bestChild = editorChild;
-        bestTitle = string.IsNullOrEmpty(title) ? clsName : title;
+        bestTitle = (string.IsNullOrEmpty(title) ? clsName : title) + (string.IsNullOrEmpty(editorCls) ? "" : " [" + editorCls + "]");
       }
       return true;
     }, IntPtr.Zero);
@@ -124,12 +148,16 @@ public class ProfitWinHelper {
 
   public static void ClickInsideChild(IntPtr childHwnd) {
     if (childHwnd == IntPtr.Zero) return;
-    const uint WM_LBUTTONDOWN = 0x0201;
-    const uint WM_LBUTTONUP   = 0x0202;
-    IntPtr lParam = (IntPtr)((20 << 16) | 20);
-    PostMessage(childHwnd, WM_LBUTTONDOWN, (IntPtr)1, lParam);
-    System.Threading.Thread.Sleep(30);
-    PostMessage(childHwnd, WM_LBUTTONUP, IntPtr.Zero, lParam);
+    RECT r;
+    if (GetWindowRect(childHwnd, out r)) {
+      int cx = (r.Left + r.Right) / 2;
+      int cy = (r.Top + r.Bottom) / 2;
+      SetCursorPos(cx, cy);
+      System.Threading.Thread.Sleep(50);
+      mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTDOWN
+      System.Threading.Thread.Sleep(40);
+      mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); // MOUSEEVENTF_LEFTUP
+    }
   }
 
   public static void SendCtrlKey(byte vk) {
