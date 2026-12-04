@@ -248,21 +248,24 @@ if ($topHwnd -eq [IntPtr]::Zero -or $targetHwnd -eq [IntPtr]::Zero) {
 }
 
 [ProfitEditorFinder]::ShowWindow($topHwnd, 9) | Out-Null
+if ($targetHwnd -ne $topHwnd) {
+  [ProfitEditorFinder]::ShowWindow($targetHwnd, 9) | Out-Null
+}
 [ProfitEditorFinder]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
 [ProfitEditorFinder]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
 [ProfitEditorFinder]::SetForegroundWindow($topHwnd) | Out-Null
 Start-Sleep -Milliseconds 300
 
 [ProfitEditorFinder]::ClickCenterLeft($targetHwnd)
-Start-Sleep -Milliseconds 150
+Start-Sleep -Milliseconds 180
 
 # Trava de seguranca: verifica o codigo atual antes de sobrescrever
 [System.Windows.Forms.Clipboard]::Clear()
-Start-Sleep -Milliseconds 40
+Start-Sleep -Milliseconds 50
 [ProfitEditorFinder]::SendCtrlKey(0x41) # Ctrl+A
-Start-Sleep -Milliseconds 100
-[ProfitEditorFinder]::SendCtrlKey(0x43) # Ctrl+C
 Start-Sleep -Milliseconds 120
+[ProfitEditorFinder]::SendCtrlKey(0x43) # Ctrl+C
+Start-Sleep -Milliseconds 250
 $existing = ""
 try { $existing = [System.Windows.Forms.Clipboard]::GetText() } catch {}
 
@@ -275,15 +278,24 @@ if (-not $clipOk2) { Set-Clipboard -Value $code }
 
 $isSafeTarget = ([string]::IsNullOrWhiteSpace($existing)) -or ($existing.Length -lt 25) -or ($existing -match "MACRO DOLAR CME|p1_AM\(")
 if (-not $isSafeTarget) {
-  Write-Output '{"ok":false,"error":"A aba aberta no Editor nao e Macro_Dolar_CME_Auto (ou esta na Pagina Inicial). Por seguranca nao sobrescrevi! Deixe Macro_Dolar_CME_Auto aberto (e desligue Exibir Pagina Inicial no Editor)."}'
+  $preview = ($existing -replace "[\r\n]+", " ").Trim()
+  if ($preview.Length -gt 40) { $preview = $preview.Substring(0, 40) + "..." }
+  $previewEsc = $preview.Replace('"', '\"')
+  Write-Output "{""ok"":false,""error"":""Aba aberta no Editor nao e Macro_Dolar_CME_Auto ($previewEsc). Por seguranca nao sobrescrevi!""}"
   exit 0
 }
 
 [ProfitEditorFinder]::SendCtrlKey(0x41) # Ctrl+A
 Start-Sleep -Milliseconds 120
 [ProfitEditorFinder]::SendCtrlKey(0x56) # Ctrl+V
-Start-Sleep -Milliseconds 300
+Start-Sleep -Milliseconds 350
 [ProfitEditorFinder]::SendCtrlKey(0x53) # Ctrl+S
+Start-Sleep -Milliseconds 350
+
+# Minimiza o Editor de Estrategias apos salvar (quando for subjanela MDI)
+if ($targetHwnd -ne $topHwnd) {
+  [ProfitEditorFinder]::ShowWindow($targetHwnd, 6) | Out-Null
+}
 
 $escapedDesc = $desc.Replace('"', '\"')
 Write-Output "{""ok"":true,""message"":""Atualizado e salvo em: $escapedDesc""}"

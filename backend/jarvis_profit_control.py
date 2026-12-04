@@ -271,16 +271,19 @@ if ($null -eq $best) {{
   exit 0
 }}
 
+if ($best.TargetHwnd -ne $best.TopHwnd) {{
+  [JarvisProfitWin]::ShowWindow($best.TargetHwnd, 9) | Out-Null
+}}
 [JarvisProfitWin]::FocusAndClick($best.TopHwnd, $best.TargetHwnd, 0.28, 0.45)
-Start-Sleep -Milliseconds 150
+Start-Sleep -Milliseconds 180
 
 # Trava de seguranca: verifica o codigo atual antes de sobrescrever
 [System.Windows.Forms.Clipboard]::Clear()
-Start-Sleep -Milliseconds 40
+Start-Sleep -Milliseconds 50
 [JarvisProfitWin]::SendCtrlKey(0x41) # Ctrl+A
-Start-Sleep -Milliseconds 100
-[JarvisProfitWin]::SendCtrlKey(0x43) # Ctrl+C
 Start-Sleep -Milliseconds 120
+[JarvisProfitWin]::SendCtrlKey(0x43) # Ctrl+C
+Start-Sleep -Milliseconds 250
 $existing = ""
 try {{ $existing = [System.Windows.Forms.Clipboard]::GetText() }} catch {{}}
 [System.Windows.Forms.Clipboard]::SetText($code)
@@ -294,8 +297,12 @@ if (-not $isSafeTarget) {{
 [JarvisProfitWin]::SendCtrlKey(0x41) # Ctrl+A
 Start-Sleep -Milliseconds 120
 [JarvisProfitWin]::SendCtrlKey(0x56) # Ctrl+V
-Start-Sleep -Milliseconds 300
+Start-Sleep -Milliseconds 350
 [JarvisProfitWin]::SendCtrlKey(0x53) # Ctrl+S
+Start-Sleep -Milliseconds 350
+if ($best.TargetHwnd -ne $best.TopHwnd) {{
+  [JarvisProfitWin]::ShowWindow($best.TargetHwnd, 6) | Out-Null
+}}
 
 @{{ ok = $true; message = "Atualizado e salvo em: $($best.Title) ($($best.ClassName))" }} | ConvertTo-Json -Compress
 """
