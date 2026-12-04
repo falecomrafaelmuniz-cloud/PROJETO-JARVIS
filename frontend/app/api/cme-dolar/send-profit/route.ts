@@ -19,6 +19,9 @@ if ([string]::IsNullOrWhiteSpace($code)) {
 }
 
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+
 $clipOk = $false
 for ($i = 0; $i -lt 3; $i++) {
   try {
@@ -35,92 +38,21 @@ if (-not $clipOk) {
 
 Add-Type @"
 using System;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Text;
 
-public class ProfitWinHelper {
-  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-
-  [StructLayout(LayoutKind.Sequential)]
-  public struct RECT { public int Left, Top, Right, Bottom; }
-
-  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc enumProc, IntPtr lParam);
-  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder strText, int maxCount);
-  [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+public class ProfitInputHelper {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
   [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
-  public static Tuple<IntPtr, string, string> FindProfitEditor() {
-    IntPtr bestHwnd = IntPtr.Zero;
-    string bestTitle = "";
-    int bestScore = 99;
-    var foundList = new System.Collections.Generic.List<string>();
-
-    EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
-      if (!IsWindowVisible(hWnd)) return true;
-
-      uint pid = 0;
-      GetWindowThreadProcessId(hWnd, out pid);
-      string procName = "";
-      try { procName = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); } catch {}
-      if (!procName.Contains("profit")) return true;
-
-      int len = GetWindowTextLength(hWnd);
-      string title = "";
-      if (len > 0) {
-        StringBuilder sb = new StringBuilder(len + 1);
-        GetWindowText(hWnd, sb, sb.Capacity);
-        title = sb.ToString();
-      }
-      StringBuilder cls = new StringBuilder(128);
-      GetClassName(hWnd, cls, cls.Capacity);
-      string clsName = cls.ToString();
-
-      foundList.Add((string.IsNullOrEmpty(title) ? "(sem titulo)" : title) + " (" + clsName + ")");
-
-      string low = title.ToLowerInvariant();
-      string lowCls = clsName.ToLowerInvariant();
-
-      int score = 99;
-      if (low.Contains("macro_dolar") || low.Contains("editor") || lowCls.Contains("editor") || lowCls.Contains("strategy")) {
-        score = 0;
-      } else if (lowCls == "tfinancialreportform") {
-        // No ProfitPRO 5.5, o Editor de Estrategias usa a janela TFinancialReportForm
-        score = 1;
-      }
-
-      if (score < bestScore) {
-        bestScore = score;
-        bestHwnd = hWnd;
-        bestTitle = string.IsNullOrEmpty(title) ? clsName : title;
-      }
-      return true;
-    }, IntPtr.Zero);
-
-    return Tuple.Create(bestHwnd, bestTitle, string.Join(" | ", foundList));
-  }
-
-  public static void ClickCodeArea(IntPtr hWnd) {
-    RECT r;
-    if (GetWindowRect(hWnd, out r)) {
-      int w = r.Right - r.Left;
-      int h = r.Bottom - r.Top;
-      int cx = r.Left + (int)(w * 0.25);
-      int cy = r.Top + (int)(h * 0.45);
-      SetCursorPos(cx, cy);
-      System.Threading.Thread.Sleep(60);
-      mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
-      System.Threading.Thread.Sleep(40);
-      mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
-    }
+  public static void ClickAt(int x, int y) {
+    SetCursorPos(x, y);
+    System.Threading.Thread.Sleep(60);
+    mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+    System.Threading.Thread.Sleep(40);
+    mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
   }
 
   public static void SendCtrlKey(byte vk) {
@@ -135,34 +67,81 @@ public class ProfitWinHelper {
 }
 "@
 
-$found = [ProfitWinHelper]::FindProfitEditor()
-$hwnd = $found.Item1
-$title = $found.Item2
-$allWins = $found.Item3
-
-if ($hwnd -eq [IntPtr]::Zero) {
-  $escapedWins = $allWins.Replace('"', '\"')
-  Write-Output "{""ok"":false,""error"":""Editor de Estrategias nao encontrado aberto no Profit. Codigo copiado para Ctrl+V. Janelas: $escapedWins""}"
+$profitProcs = Get-Process | Where-Object { $_.ProcessName -match 'profit' }
+if (-not $profitProcs) {
+  Write-Output '{"ok":false,"error":"ProfitPRO nao esta aberto. Codigo copiado para Ctrl+V."}'
   exit 0
 }
 
-[ProfitWinHelper]::ShowWindow($hwnd, 9) | Out-Null
-[ProfitWinHelper]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
-[ProfitWinHelper]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
-[ProfitWinHelper]::SetForegroundWindow($hwnd) | Out-Null
+$root = [System.Windows.Automation.AutomationElement]::RootElement
+$targetX = -1
+$targetY = -1
+$targetHwnd = [IntPtr]::Zero
+$foundLabel = ""
+
+foreach ($p in $profitProcs) {
+  $condPid = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ProcessIdProperty,
+    [int]$p.Id
+  )
+  $wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, $condPid)
+  foreach ($w in $wins) {
+    $all = $w.FindAll(
+      [System.Windows.Automation.TreeScope]::Descendants,
+      [System.Windows.Automation.Condition]::TrueCondition
+    )
+    foreach ($el in $all) {
+      $name = $el.Current.Name
+      if ([string]::IsNullOrWhiteSpace($name)) { continue }
+      $low = $name.ToLowerInvariant()
+      if ($low.Contains("menu de compila") -or $low.Contains("código compilado") -or $low.Contains("codigo compilado") -or $low.Contains("código não compilado")) {
+        $rect = $el.Current.BoundingRectangle
+        if (-not $rect.IsEmpty -and $rect.Top -gt 150) {
+          $targetX = [int]($rect.Left + 160)
+          $targetY = [int]($rect.Top - 160)
+          $targetHwnd = [IntPtr]$w.Current.NativeWindowHandle
+          $foundLabel = $name
+          break
+        }
+      }
+      if ($targetX -lt 0 -and $low.Contains("macro_dolar_cme")) {
+        $rect = $el.Current.BoundingRectangle
+        if (-not $rect.IsEmpty) {
+          $targetX = [int]($rect.Left + 120)
+          $targetY = [int]($rect.Bottom + 160)
+          $targetHwnd = [IntPtr]$w.Current.NativeWindowHandle
+          $foundLabel = $name
+          break
+        }
+      }
+    }
+    if ($targetX -ge 0) { break }
+  }
+  if ($targetX -ge 0) { break }
+}
+
+if ($targetX -lt 0 -or $targetHwnd -eq [IntPtr]::Zero) {
+  Write-Output '{"ok":false,"error":"Editor de Estrategias nao encontrado na tela do Profit. Codigo ja esta copiado para Ctrl+V."}'
+  exit 0
+}
+
+[ProfitInputHelper]::ShowWindow($targetHwnd, 9) | Out-Null
+[ProfitInputHelper]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+[ProfitInputHelper]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+[ProfitInputHelper]::SetForegroundWindow($targetHwnd) | Out-Null
 Start-Sleep -Milliseconds 300
 
-[ProfitWinHelper]::ClickCodeArea($hwnd)
+[ProfitInputHelper]::ClickAt($targetX, $targetY)
 Start-Sleep -Milliseconds 150
 
-[ProfitWinHelper]::SendCtrlKey(0x41) # Ctrl+A
+[ProfitInputHelper]::SendCtrlKey(0x41) # Ctrl+A
 Start-Sleep -Milliseconds 150
-[ProfitWinHelper]::SendCtrlKey(0x56) # Ctrl+V
+[ProfitInputHelper]::SendCtrlKey(0x56) # Ctrl+V
 Start-Sleep -Milliseconds 300
-[ProfitWinHelper]::SendCtrlKey(0x53) # Ctrl+S
+[ProfitInputHelper]::SendCtrlKey(0x53) # Ctrl+S
 
-$escapedTitle = $title.Replace('"', '\"')
-Write-Output "{""ok"":true,""message"":""Atualizado e salvo em: $escapedTitle""}"
+$escapedLabel = $foundLabel.Replace('"', '\"')
+Write-Output "{""ok"":true,""message"":""Atualizado e salvo no Editor ($escapedLabel em $targetX,$targetY)""}"
 `;
 }
 
