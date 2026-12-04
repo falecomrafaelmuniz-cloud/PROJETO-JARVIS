@@ -19,9 +19,6 @@ if ([string]::IsNullOrWhiteSpace($code)) {
 }
 
 Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-
 $clipOk = $false
 for ($i = 0; $i -lt 3; $i++) {
   try {
@@ -38,21 +35,128 @@ if (-not $clipOk) {
 
 Add-Type @"
 using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 
-public class ProfitInputHelper {
+public class ProfitEditorFinder {
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+  [StructLayout(LayoutKind.Sequential)]
+  public struct RECT { public int Left, Top, Right, Bottom; }
+
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc enumProc, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder strText, int maxCount);
+  [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
   [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
-  public static void ClickAt(int x, int y) {
-    SetCursorPos(x, y);
-    System.Threading.Thread.Sleep(60);
-    mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
-    System.Threading.Thread.Sleep(40);
-    mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+  static string GetWinText(IntPtr hWnd) {
+    int len = GetWindowTextLength(hWnd);
+    if (len <= 0) return "";
+    StringBuilder sb = new StringBuilder(len + 1);
+    GetWindowText(hWnd, sb, sb.Capacity);
+    return sb.ToString();
+  }
+
+  static string GetWinClass(IntPtr hWnd) {
+    StringBuilder c = new StringBuilder(128);
+    GetClassName(hWnd, c, c.Capacity);
+    return c.ToString();
+  }
+
+  public static Tuple<IntPtr, IntPtr, string, string> FindEditor() {
+    IntPtr bestTop = IntPtr.Zero;
+    IntPtr bestTarget = IntPtr.Zero;
+    string bestDesc = "";
+    int bestScore = 99;
+    var diag = new System.Collections.Generic.List<string>();
+
+    EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+      if (!IsWindowVisible(hWnd)) return true;
+
+      uint pid = 0;
+      GetWindowThreadProcessId(hWnd, out pid);
+      string procName = "";
+      try { procName = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); } catch {}
+      if (!procName.Contains("profit")) return true;
+
+      string topTitle = GetWinText(hWnd);
+      string topCls = GetWinClass(hWnd);
+      string lowTop = topTitle.ToLowerInvariant();
+      string lowTopCls = topCls.ToLowerInvariant();
+
+      if (lowTop.Contains("macro_dolar") || lowTop.Contains("editor")) {
+        if (0 < bestScore) {
+          bestScore = 0;
+          bestTop = hWnd;
+          bestTarget = hWnd;
+          bestDesc = topTitle + " (" + topCls + ")";
+        }
+      }
+
+      EnumChildWindows(hWnd, delegate(IntPtr child, IntPtr lp) {
+        if (!IsWindowVisible(child)) return true;
+        RECT r;
+        if (!GetWindowRect(child, out r)) return true;
+        int w = r.Right - r.Left;
+        int h = r.Bottom - r.Top;
+        if (w < 180 || h < 120) return true;
+
+        string ct = GetWinText(child);
+        string cc = GetWinClass(child);
+        string lct = ct.ToLowerInvariant();
+        string lcc = cc.ToLowerInvariant();
+
+        if (diag.Count < 25) {
+          diag.Add((string.IsNullOrEmpty(ct) ? "-" : ct) + "[" + cc + ":" + w + "x" + h + "]");
+        }
+
+        int score = 99;
+        if (lcc.Contains("synedit") || lcc.Contains("scintilla") || lcc.Contains("codeeditor")) {
+          score = 0;
+        } else if (lct.Contains("macro_dolar") || lct.Contains("editor") || lcc.Contains("editor") || lcc.Contains("strategy")) {
+          score = 1;
+        } else if (lcc.Contains("chrome_renderwidgethosthwnd") || lcc.Contains("chrome_widgetwin")) {
+          score = 2;
+        }
+
+        if (score < bestScore) {
+          bestScore = score;
+          bestTop = hWnd;
+          bestTarget = child;
+          bestDesc = (string.IsNullOrEmpty(ct) ? cc : ct) + " (" + cc + ")";
+        }
+        return true;
+      }, IntPtr.Zero);
+
+      return true;
+    }, IntPtr.Zero);
+
+    return Tuple.Create(bestTop, bestTarget, bestDesc, string.Join(", ", diag));
+  }
+
+  public static void ClickCenterLeft(IntPtr hWnd) {
+    RECT r;
+    if (GetWindowRect(hWnd, out r)) {
+      int w = r.Right - r.Left;
+      int h = r.Bottom - r.Top;
+      int cx = r.Left + (int)(w * 0.28);
+      int cy = r.Top + (int)(h * 0.45);
+      SetCursorPos(cx, cy);
+      System.Threading.Thread.Sleep(60);
+      mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+      System.Threading.Thread.Sleep(40);
+      mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+    }
   }
 
   public static void SendCtrlKey(byte vk) {
@@ -67,81 +171,35 @@ public class ProfitInputHelper {
 }
 "@
 
-$profitProcs = Get-Process | Where-Object { $_.ProcessName -match 'profit' }
-if (-not $profitProcs) {
-  Write-Output '{"ok":false,"error":"ProfitPRO nao esta aberto. Codigo copiado para Ctrl+V."}'
+$res = [ProfitEditorFinder]::FindEditor()
+$topHwnd = $res.Item1
+$targetHwnd = $res.Item2
+$desc = $res.Item3
+$diag = $res.Item4
+
+if ($topHwnd -eq [IntPtr]::Zero -or $targetHwnd -eq [IntPtr]::Zero) {
+  $escapedDiag = $diag.Replace('"', '\"')
+  Write-Output "{""ok"":false,""error"":""Editor nao encontrado. Controles Profit: $escapedDiag""}"
   exit 0
 }
 
-$root = [System.Windows.Automation.AutomationElement]::RootElement
-$targetX = -1
-$targetY = -1
-$targetHwnd = [IntPtr]::Zero
-$foundLabel = ""
-
-foreach ($p in $profitProcs) {
-  $condPid = New-Object System.Windows.Automation.PropertyCondition(
-    [System.Windows.Automation.AutomationElement]::ProcessIdProperty,
-    [int]$p.Id
-  )
-  $wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, $condPid)
-  foreach ($w in $wins) {
-    $all = $w.FindAll(
-      [System.Windows.Automation.TreeScope]::Descendants,
-      [System.Windows.Automation.Condition]::TrueCondition
-    )
-    foreach ($el in $all) {
-      $name = $el.Current.Name
-      if ([string]::IsNullOrWhiteSpace($name)) { continue }
-      $low = $name.ToLowerInvariant()
-      if ($low.Contains("menu de compila") -or $low.Contains("código compilado") -or $low.Contains("codigo compilado") -or $low.Contains("código não compilado")) {
-        $rect = $el.Current.BoundingRectangle
-        if (-not $rect.IsEmpty -and $rect.Top -gt 150) {
-          $targetX = [int]($rect.Left + 160)
-          $targetY = [int]($rect.Top - 160)
-          $targetHwnd = [IntPtr]$w.Current.NativeWindowHandle
-          $foundLabel = $name
-          break
-        }
-      }
-      if ($targetX -lt 0 -and $low.Contains("macro_dolar_cme")) {
-        $rect = $el.Current.BoundingRectangle
-        if (-not $rect.IsEmpty) {
-          $targetX = [int]($rect.Left + 120)
-          $targetY = [int]($rect.Bottom + 160)
-          $targetHwnd = [IntPtr]$w.Current.NativeWindowHandle
-          $foundLabel = $name
-          break
-        }
-      }
-    }
-    if ($targetX -ge 0) { break }
-  }
-  if ($targetX -ge 0) { break }
-}
-
-if ($targetX -lt 0 -or $targetHwnd -eq [IntPtr]::Zero) {
-  Write-Output '{"ok":false,"error":"Editor de Estrategias nao encontrado na tela do Profit. Codigo ja esta copiado para Ctrl+V."}'
-  exit 0
-}
-
-[ProfitInputHelper]::ShowWindow($targetHwnd, 9) | Out-Null
-[ProfitInputHelper]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
-[ProfitInputHelper]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
-[ProfitInputHelper]::SetForegroundWindow($targetHwnd) | Out-Null
+[ProfitEditorFinder]::ShowWindow($topHwnd, 9) | Out-Null
+[ProfitEditorFinder]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+[ProfitEditorFinder]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+[ProfitEditorFinder]::SetForegroundWindow($topHwnd) | Out-Null
 Start-Sleep -Milliseconds 300
 
-[ProfitInputHelper]::ClickAt($targetX, $targetY)
+[ProfitEditorFinder]::ClickCenterLeft($targetHwnd)
 Start-Sleep -Milliseconds 150
 
-[ProfitInputHelper]::SendCtrlKey(0x41) # Ctrl+A
+[ProfitEditorFinder]::SendCtrlKey(0x41) # Ctrl+A
 Start-Sleep -Milliseconds 150
-[ProfitInputHelper]::SendCtrlKey(0x56) # Ctrl+V
+[ProfitEditorFinder]::SendCtrlKey(0x56) # Ctrl+V
 Start-Sleep -Milliseconds 300
-[ProfitInputHelper]::SendCtrlKey(0x53) # Ctrl+S
+[ProfitEditorFinder]::SendCtrlKey(0x53) # Ctrl+S
 
-$escapedLabel = $foundLabel.Replace('"', '\"')
-Write-Output "{""ok"":true,""message"":""Atualizado e salvo no Editor ($escapedLabel em $targetX,$targetY)""}"
+$escapedDesc = $desc.Replace('"', '\"')
+Write-Output "{""ok"":true,""message"":""Atualizado e salvo em: $escapedDesc""}"
 `;
 }
 
