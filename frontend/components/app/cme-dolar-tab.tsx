@@ -315,11 +315,25 @@ function buildNtslIndicatorCode(
 
   lines.push('  end;', '', '  if LastBarOnChart and MostrarNomes then', '  begin');
 
+  // Agrupa niveis com o mesmo preco para exibir os nomes lado a lado ("2 AM / 2 MinM") sem sobrepor
+  const groupedLabels = new Map<string, { first: ComputedLevel; labels: string[] }>();
   for (const lv of levels) {
-    const cv = colorVar[lv.group];
-    const st = lv.isSettlement ? 'estiloLiq' : '0';
+    if (!lv.wdoPrice || lv.wdoPrice <= 0) continue;
+    const key = lv.wdoPrice.toFixed(2);
+    const existing = groupedLabels.get(key);
+    if (existing) {
+      existing.labels.push(lv.ntslLabel);
+    } else {
+      groupedLabels.set(key, { first: lv, labels: [lv.ntslLabel] });
+    }
+  }
+
+  for (const { first, labels } of groupedLabels.values()) {
+    const cv = colorVar[first.group];
+    const st = first.isSettlement ? 'estiloLiq' : '0';
+    const combinedLabel = labels.join(' / ');
     lines.push(
-      `    if ${lv.varName} > 0 then HorizontalLineCustom(${lv.varName}, ${cv}, EspessuraLinha, ${st}, "${lv.ntslLabel}", TamanhoFonte, tpTopRight, 0, 0);`
+      `    if ${first.varName} > 0 then HorizontalLineCustom(${first.varName}, ${cv}, EspessuraLinha, ${st}, "${combinedLabel}", TamanhoFonte, tpTopRight, 0, 0);`
     );
   }
 

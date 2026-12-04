@@ -211,12 +211,24 @@ def fetch_and_compute_cme_wdo(round_tick: bool = True) -> dict[str, Any]:
         "SetPlotWidth(13, EspessuraLinha); SetPlotStyle(13, 0); end;"
     )
     lines.extend(["  end;", "  if LastBarOnChart and MostrarNomes then", "  begin"])
+    grouped_labels: dict[str, tuple[dict[str, Any], list[str]]] = {}
     for lv in levels:
-        cvar = cmap[lv["group"]]
-        st_expr = "estiloLiq" if lv["is_settlement"] else "0"
-        v = lv["var"]
+        p = lv.get("price")
+        if not p or p <= 0:
+            continue
+        k = f"{p:.2f}"
+        if k in grouped_labels:
+            grouped_labels[k][1].append(lv["label"])
+        else:
+            grouped_labels[k] = (lv, [lv["label"]])
+
+    for first_lv, lbls in grouped_labels.values():
+        cvar = cmap[first_lv["group"]]
+        st_expr = "estiloLiq" if first_lv["is_settlement"] else "0"
+        v = first_lv["var"]
+        combined = " / ".join(lbls)
         lines.append(
-            f'    if {v} > 0 then HorizontalLineCustom({v}, {cvar}, EspessuraLinha, {st_expr}, "{lv["label"]}", TamanhoFonte, tpTopRight, 0, 0);'
+            f'    if {v} > 0 then HorizontalLineCustom({v}, {cvar}, EspessuraLinha, {st_expr}, "{combined}", TamanhoFonte, tpTopRight, 0, 0);'
         )
     lines.extend(
         [
