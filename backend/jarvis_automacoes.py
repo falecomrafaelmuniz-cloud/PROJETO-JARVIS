@@ -171,12 +171,12 @@ def resolver_pasta_destino_ano_mes(
                 return p["id"], f"{pasta_raiz_nome} / {nome_pasta_ano.strip()} / {p_name.strip()}"
 
         meta = {
-            "name": nome_padrao_mes,
+            "name": mes_ext_str,
             "mimeType": FOLDER_MIME_TYPE,
             "parents": [id_pasta_ano],
         }
         nova_pasta = drive_service.files().create(body=meta, fields="id").execute()
-        return nova_pasta["id"], f"{pasta_raiz_nome} / {nome_pasta_ano.strip()} / {nome_padrao_mes}"
+        return nova_pasta["id"], f"{pasta_raiz_nome} / {nome_pasta_ano.strip()} / {mes_ext_str}"
 
     # Se NÃO existe pasta de Ano, verifica se a raiz já tem subpastas diretas com mês/ano
     palavra_mes = mes_ext_str.split()[-1].upper()
@@ -194,12 +194,12 @@ def resolver_pasta_destino_ano_mes(
     }
     nova_ano = drive_service.files().create(body=meta_ano, fields="id").execute()
     meta_mes = {
-        "name": nome_padrao_mes,
+        "name": mes_ext_str,
         "mimeType": FOLDER_MIME_TYPE,
         "parents": [nova_ano["id"]],
     }
     nova_mes = drive_service.files().create(body=meta_mes, fields="id").execute()
-    return nova_mes["id"], f"{pasta_raiz_nome} / {ano_str} / {nome_padrao_mes}"
+    return nova_mes["id"], f"{pasta_raiz_nome} / {ano_str} / {mes_ext_str}"
 
 
 def _arquivo_ja_existe_na_pasta(
@@ -402,7 +402,7 @@ def executar_rotina_automacao(tarefa: dict) -> dict:
     tipo_arquivo = (tarefa.get("tipo_arquivo") or "pdf").strip().lower()
     organizar_por_ano_mes = bool(tarefa.get("organizar_por_ano_mes", True))
     marcar_como_lido = bool(tarefa.get("marcar_como_lido", True))
-    apenas_nao_lidos = bool(tarefa.get("apenas_nao_lidos", True))
+    apenas_nao_lidos = bool(tarefa.get("apenas_nao_lidos", False))
     senha_anexo = str(tarefa.get("senha_anexo") or "").strip()
 
     print(f"\n[JARVIS AUTOMAÇÃO] [{timestamp_str}] Executando '{nome_rotina}'...")
@@ -459,13 +459,13 @@ def executar_rotina_automacao(tarefa: dict) -> dict:
             if apenas_nao_lidos:
                 partes_q.append("is:unread")
             if "newer_than:" not in remetente_ou_busca.lower() and "after:" not in remetente_ou_busca.lower():
-                partes_q.append("newer_than:1d")
+                partes_q.append("newer_than:30d")
 
             query = " ".join(partes_q)
             resultado = (
                 gmail_service.users()
                 .messages()
-                .list(userId="me", q=query, maxResults=5)
+                .list(userId="me", q=query, maxResults=20)
                 .execute()
             )
             mensagens = resultado.get("messages", [])
@@ -489,13 +489,13 @@ def executar_rotina_automacao(tarefa: dict) -> dict:
             ids_ja_processados = set(tarefa.get("ids_processados") or [])
             novos_ids_processados: list[str] = list(ids_ja_processados)
 
-            # Limite de tempo: só aceita e-mails recebidos a partir de 15 min antes da criação da automação (ou últimas 24h)
+            # Limite de tempo: aceita e-mails recebidos a partir de 15 min antes da criação da automação (ou últimos 30 dias)
             ts_agora = time.time()
             criado_em_ts = float(tarefa.get("criado_em_ts") or 0.0)
             if criado_em_ts > 0:
-                limite_minimo_ts = max(criado_em_ts - 900.0, ts_agora - 86400.0)
+                limite_minimo_ts = max(criado_em_ts - 900.0, ts_agora - 30 * 86400.0)
             else:
-                limite_minimo_ts = ts_agora - 86400.0
+                limite_minimo_ts = ts_agora - 30 * 86400.0
 
             for resumo in mensagens:
                 msg_id = resumo["id"]
