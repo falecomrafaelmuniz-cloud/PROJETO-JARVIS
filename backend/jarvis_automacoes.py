@@ -6,6 +6,7 @@ import os
 import re
 import threading
 import time
+import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime
@@ -85,24 +86,24 @@ def buscar_ou_criar_pasta_drive(
             id_atual = pastas[0]["id"]
             continue
 
-        # Busca tolerante a espaços extras (ex: '2026 ')
-        if id_atual:
-            query_tol = (
-                f"'{id_atual}' in parents and mimeType = '{FOLDER_MIME_TYPE}' and trashed = false"
-            )
-            res_tol = (
-                drive_service.files()
-                .list(q=query_tol, fields="files(id, name)", pageSize=50)
-                .execute()
-            )
-            achou_tol = None
-            for f in res_tol.get("files", []):
-                if f.get("name", "").strip().lower() == parte.strip().lower():
-                    achou_tol = f["id"]
-                    break
-            if achou_tol:
-                id_atual = achou_tol
-                continue
+        # Busca tolerante a espaços extras (ex: '2026 ' ou ' PRONTUÁRIOS PESSOAIS')
+        parent_ref = id_atual or "root"
+        query_tol = (
+            f"'{parent_ref}' in parents and mimeType = '{FOLDER_MIME_TYPE}' and trashed = false"
+        )
+        res_tol = (
+            drive_service.files()
+            .list(q=query_tol, fields="files(id, name)", pageSize=50)
+            .execute()
+        )
+        achou_tol = None
+        for f in res_tol.get("files", []):
+            if f.get("name", "").strip().lower() == parte.strip().lower():
+                achou_tol = f["id"]
+                break
+        if achou_tol:
+            id_atual = achou_tol
+            continue
 
         metadados: dict = {
             "name": parte,
@@ -495,13 +496,9 @@ def executar_rotina_automacao(tarefa: dict) -> dict:
             ids_ja_processados = set(tarefa.get("ids_processados") or [])
             novos_ids_processados: list[str] = list(ids_ja_processados)
 
-            # Limite de tempo: aceita e-mails recebidos a partir de 15 min antes da criação da automação (ou últimos 30 dias)
+            # Limite de tempo: últimos 30 dias (ids_processados já evita duplicatas)
             ts_agora = time.time()
-            criado_em_ts = float(tarefa.get("criado_em_ts") or 0.0)
-            if criado_em_ts > 0:
-                limite_minimo_ts = max(criado_em_ts - 900.0, ts_agora - 30 * 86400.0)
-            else:
-                limite_minimo_ts = ts_agora - 30 * 86400.0
+            limite_minimo_ts = ts_agora - 30 * 86400.0
 
             for resumo in mensagens:
                 msg_id = resumo["id"]
@@ -956,19 +953,26 @@ def salvar_grupos(grupos: list[dict]) -> None:
 
 
 def _enviar_whatsapp_grupo(destino: str, mensagem: str) -> tuple[bool, str]:
-    payload = json.dumps({"target": destino, "message": mensagem}, ensure_ascii=False).encode("utf-8")
+    payload = json.dumps({"to": destino, "message": mensagem}, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
         "http://127.0.0.1:3011/send",
         data=payload,
         headers={"Content-Type": "application/json"},
         method="POST",
     )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with urllib.request.urlopen(req, timeout=12) as resp:
+        with opener.open(req, timeout=12) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             if data.get("ok"):
                 return True, f"WhatsApp enviado para {destino}"
             return False, f"WhatsApp erro: {data.get('error', 'desconhecido')}"
+    except urllib.error.HTTPError as exc:
+        try:
+            err_body = exc.read().decode("utf-8", errors="replace")
+        except Exception:
+            err_body = str(exc)
+        return False, f"WhatsApp erro ({exc.code}): {err_body}"
     except Exception as exc:
         return False, f"WhatsApp indisponível ({exc})"
 

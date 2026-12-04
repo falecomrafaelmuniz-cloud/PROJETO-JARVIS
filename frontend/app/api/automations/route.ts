@@ -295,6 +295,7 @@ export async function POST(request: Request) {
       const { stdout } = await execFileAsync(pythonBin, ['-c', pyScript], {
         cwd: backendDir,
         timeout: 30000,
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
       });
       const lines = stdout.trim().split(/\r?\n/);
       const lastLine = lines[lines.length - 1] || '[]';
@@ -323,6 +324,7 @@ export async function POST(request: Request) {
       const { stdout } = await execFileAsync(pythonBin, ['-c', pyScript], {
         cwd: backendDir,
         timeout: 20000,
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
       });
       const lines = stdout.trim().split(/\r?\n/);
       const lastLine = lines[lines.length - 1] || '{"ok":false,"folders":[]}';
@@ -348,6 +350,7 @@ export async function POST(request: Request) {
       const { stdout } = await execFileAsync(pythonBin, ['-c', pyScript], {
         cwd: backendDir,
         timeout: 20000,
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
       });
       const lines = stdout.trim().split(/\r?\n/);
       const lastLine = lines[lines.length - 1] || '{"ok":false}';
