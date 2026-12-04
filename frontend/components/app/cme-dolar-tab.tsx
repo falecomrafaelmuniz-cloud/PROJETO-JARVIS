@@ -494,7 +494,7 @@ export function CmeDolarTab() {
       setProfitStatus({ ok: false, msg: 'Erro ao conectar com o envio automático do Profit.' });
     } finally {
       setSendingProfit(false);
-      setTimeout(() => setProfitStatus(null), 5000);
+      setTimeout(() => setProfitStatus(null), 10000);
     }
   };
 
