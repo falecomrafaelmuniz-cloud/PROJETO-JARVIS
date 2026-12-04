@@ -256,8 +256,31 @@ Start-Sleep -Milliseconds 300
 [ProfitEditorFinder]::ClickCenterLeft($targetHwnd)
 Start-Sleep -Milliseconds 150
 
+# Trava de seguranca: verifica o codigo atual antes de sobrescrever
+[System.Windows.Forms.Clipboard]::Clear()
+Start-Sleep -Milliseconds 40
 [ProfitEditorFinder]::SendCtrlKey(0x41) # Ctrl+A
-Start-Sleep -Milliseconds 150
+Start-Sleep -Milliseconds 100
+[ProfitEditorFinder]::SendCtrlKey(0x43) # Ctrl+C
+Start-Sleep -Milliseconds 120
+$existing = ""
+try { $existing = [System.Windows.Forms.Clipboard]::GetText() } catch {}
+
+# Restaura o codigo novo no clipboard
+$clipOk2 = $false
+for ($i = 0; $i -lt 3; $i++) {
+  try { [System.Windows.Forms.Clipboard]::SetText($code); $clipOk2 = $true; break } catch { Start-Sleep -Milliseconds 50 }
+}
+if (-not $clipOk2) { Set-Clipboard -Value $code }
+
+$isSafeTarget = ([string]::IsNullOrWhiteSpace($existing)) -or ($existing.Length -lt 25) -or ($existing -match "MACRO DOLAR CME|p1_AM\(")
+if (-not $isSafeTarget) {
+  Write-Output '{"ok":false,"error":"A aba aberta no Editor nao e Macro_Dolar_CME_Auto (ou esta na Pagina Inicial). Por seguranca nao sobrescrevi! Deixe Macro_Dolar_CME_Auto aberto (e desligue Exibir Pagina Inicial no Editor)."}'
+  exit 0
+}
+
+[ProfitEditorFinder]::SendCtrlKey(0x41) # Ctrl+A
+Start-Sleep -Milliseconds 120
 [ProfitEditorFinder]::SendCtrlKey(0x56) # Ctrl+V
 Start-Sleep -Milliseconds 300
 [ProfitEditorFinder]::SendCtrlKey(0x53) # Ctrl+S

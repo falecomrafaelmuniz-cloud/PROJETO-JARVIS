@@ -273,8 +273,26 @@ if ($null -eq $best) {{
 
 [JarvisProfitWin]::FocusAndClick($best.TopHwnd, $best.TargetHwnd, 0.28, 0.45)
 Start-Sleep -Milliseconds 150
+
+# Trava de seguranca: verifica o codigo atual antes de sobrescrever
+[System.Windows.Forms.Clipboard]::Clear()
+Start-Sleep -Milliseconds 40
 [JarvisProfitWin]::SendCtrlKey(0x41) # Ctrl+A
-Start-Sleep -Milliseconds 150
+Start-Sleep -Milliseconds 100
+[JarvisProfitWin]::SendCtrlKey(0x43) # Ctrl+C
+Start-Sleep -Milliseconds 120
+$existing = ""
+try {{ $existing = [System.Windows.Forms.Clipboard]::GetText() }} catch {{}}
+[System.Windows.Forms.Clipboard]::SetText($code)
+
+$isSafeTarget = ([string]::IsNullOrWhiteSpace($existing)) -or ($existing.Length -lt 25) -or ($existing -match "MACRO DOLAR CME|p1_AM\(")
+if (-not $isSafeTarget) {{
+  @{{ ok = $false; error = "A aba aberta no Editor nao e Macro_Dolar_CME_Auto. Por seguranca nao sobrescrevi! Abra Macro_Dolar_CME_Auto no Editor." }} | ConvertTo-Json -Compress
+  exit 0
+}}
+
+[JarvisProfitWin]::SendCtrlKey(0x41) # Ctrl+A
+Start-Sleep -Milliseconds 120
 [JarvisProfitWin]::SendCtrlKey(0x56) # Ctrl+V
 Start-Sleep -Milliseconds 300
 [JarvisProfitWin]::SendCtrlKey(0x53) # Ctrl+S
