@@ -38,6 +38,9 @@ public class ProfitWinHelper {
   public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
   [DllImport("user32.dll")]
+  public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+  [DllImport("user32.dll")]
   public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
   [DllImport("user32.dll")]
@@ -48,6 +51,22 @@ public class ProfitWinHelper {
 
   [DllImport("user32.dll")]
   public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+  public static bool HasCodeEditorChild(IntPtr parentHwnd) {
+    bool found = false;
+    EnumChildWindows(parentHwnd, delegate(IntPtr child, IntPtr lp) {
+      if (!IsWindowVisible(child)) return true;
+      StringBuilder c = new StringBuilder(128);
+      GetClassName(child, c, c.Capacity);
+      string cn = c.ToString().ToLowerInvariant();
+      if (cn.Contains("synedit") || cn.Contains("scintilla") || cn.Contains("memo") || cn.Contains("richedit") || cn.Contains("codeeditor")) {
+        found = true;
+        return false;
+      }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
 
   public static Tuple<IntPtr, string, string> FindProfitWindow() {
     IntPtr bestHwnd = IntPtr.Zero;
@@ -80,16 +99,19 @@ public class ProfitWinHelper {
 
       string low = title.ToLowerInvariant();
       string lowCls = clsName.ToLowerInvariant();
-      if (!string.IsNullOrEmpty(title)) {
-        foundList.Add(title + " (" + clsName + ")");
+      foundList.Add((string.IsNullOrEmpty(title) ? "(sem titulo)" : title) + " (" + clsName + ")");
+
+      int score = 99;
+      if (HasCodeEditorChild(hWnd)) {
+        score = 0;
+      } else if (low.Contains("macro_dolar") || low.Contains("editor") || lowCls.Contains("editor") || lowCls.Contains("strategy")) {
+        score = 1;
       }
 
-      if (low.Contains("macro_dolar") || low.Contains("editor") || lowCls.Contains("editor")) {
-        if (0 < bestScore) {
-          bestScore = 0;
-          bestHwnd = hWnd;
-          bestTitle = string.IsNullOrEmpty(title) ? clsName : title;
-        }
+      if (score < bestScore) {
+        bestScore = score;
+        bestHwnd = hWnd;
+        bestTitle = string.IsNullOrEmpty(title) ? clsName : title;
       }
       return true;
     }, IntPtr.Zero);
