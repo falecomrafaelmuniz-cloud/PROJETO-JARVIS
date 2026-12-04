@@ -16,6 +16,7 @@ import {
   Sparkles,
   UserPlus,
   Users,
+  Volume2,
 } from 'lucide-react';
 import { useRoomContext } from '@livekit/components-react';
 import { PanelHeaderControls, usePanelMinimized } from '@/components/app/panel-header-controls';
@@ -56,7 +57,7 @@ interface WaMessage {
   senderName: string;
   text: string;
   timestamp: number;
-  mediaType?: 'image' | 'video';
+  mediaType?: 'image' | 'video' | 'audio';
   thumbnail?: string;
   hasMedia?: boolean;
 }
@@ -147,6 +148,21 @@ function WaMediaPreview({ msg }: { msg: WaMessage }) {
   };
 
   if (fullUrl) {
+    if (msg.mediaType === 'audio') {
+      return (
+        <div className="mt-1 mb-1 flex items-center gap-2 rounded-lg border border-zinc-700/60 bg-black/40 p-1.5">
+          <audio src={fullUrl} controls autoPlay className="h-8 w-56 max-w-full" />
+          <a
+            href={`/api/whatsapp?action=media&id=${encodeURIComponent(msg.id)}&download=1`}
+            download
+            title="Salvar áudio"
+            className="inline-flex items-center rounded-md bg-black/70 p-1.5 text-zinc-100 hover:bg-black/90"
+          >
+            <Download className="size-3.5" />
+          </a>
+        </div>
+      );
+    }
     return (
       <div className="relative mt-1 mb-1 overflow-hidden rounded-lg border border-zinc-700/60 bg-black/40">
         {msg.mediaType === 'video' ? (
@@ -165,6 +181,32 @@ function WaMediaPreview({ msg }: { msg: WaMessage }) {
           Salvar
         </a>
       </div>
+    );
+  }
+
+  if (msg.mediaType === 'audio') {
+    return (
+      <button
+        type="button"
+        onClick={handleLoadFull}
+        disabled={loading}
+        title="Clique para baixar e ouvir o áudio"
+        className="mt-1 mb-1 inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/25 cursor-pointer"
+      >
+        {loading ? (
+          <>
+            <Loader2 className="size-3.5 animate-spin" />
+            Carregando áudio...
+          </>
+        ) : error ? (
+          <span className="text-amber-300">{error}</span>
+        ) : (
+          <>
+            <Volume2 className="size-3.5 text-emerald-400" />
+            Ouvir áudio
+          </>
+        )}
+      </button>
     );
   }
 
@@ -783,7 +825,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
                               </span>
                             )}
                             {(m.hasMedia || m.thumbnail) && <WaMediaPreview msg={m} />}
-                            {(!m.hasMedia || (m.text !== '[Imagem]' && m.text !== '[Vídeo]')) && (
+                            {(!m.hasMedia || (m.text !== '[Imagem]' && m.text !== '[Vídeo]' && m.text !== '[Áudio]')) && (
                               <span className="whitespace-pre-wrap break-words">{m.text}</span>
                             )}
                             <span className="mt-1 self-end text-[9px] text-zinc-400">

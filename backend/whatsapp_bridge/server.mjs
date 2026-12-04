@@ -191,7 +191,8 @@ function extractMediaMeta(msg) {
   if (!m) return null;
   const img = m.imageMessage;
   const vid = m.videoMessage;
-  const media = img || vid;
+  const aud = m.audioMessage;
+  const media = img || vid || aud;
   if (!media) return null;
   let thumbnail = '';
   if (media.jpegThumbnail) {
@@ -201,8 +202,8 @@ function extractMediaMeta(msg) {
     } catch {}
   }
   return {
-    mediaType: img ? 'image' : 'video',
-    mimetype: media.mimetype || (img ? 'image/jpeg' : 'video/mp4'),
+    mediaType: img ? 'image' : vid ? 'video' : 'audio',
+    mimetype: media.mimetype || (img ? 'image/jpeg' : vid ? 'video/mp4' : 'audio/ogg; codecs=opus'),
     thumbnail,
     hasMedia: true,
   };
@@ -768,7 +769,15 @@ const server = http.createServer(async (req, res) => {
         ? 'webp'
         : cached.contentType.includes('mp4')
           ? 'mp4'
-          : 'jpg';
+          : cached.contentType.includes('ogg') || cached.contentType.includes('opus')
+            ? 'ogg'
+            : cached.contentType.includes('mpeg') || cached.contentType.includes('mp3')
+              ? 'mp3'
+              : cached.contentType.includes('m4a') || cached.contentType.includes('aac')
+                ? 'm4a'
+                : cached.contentType.includes('wav')
+                  ? 'wav'
+                  : 'jpg';
     const headers = {
       'Content-Type': cached.contentType,
       'Cache-Control': 'public, max-age=3600',
