@@ -1,8 +1,5 @@
 import { NextResponse } from 'next/server';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-
-const execFileAsync = promisify(execFile);
+import { spawn } from 'node:child_process';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,9 +15,9 @@ Set-Clipboard -Value $code
 
 Add-Type @"
 using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Collections.Generic;
 
 public class ProfitWinHelper {
   public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -38,6 +35,9 @@ public class ProfitWinHelper {
   public static extern int GetWindowTextLength(IntPtr hWnd);
 
   [DllImport("user32.dll")]
+  public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+  [DllImport("user32.dll")]
   public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
   [DllImport("user32.dll")]
@@ -53,22 +53,39 @@ public class ProfitWinHelper {
 
     EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
       if (!IsWindowVisible(hWnd)) return true;
+
       int len = GetWindowTextLength(hWnd);
-      if (len <= 0) return true;
-      StringBuilder sb = new StringBuilder(len + 1);
-      GetWindowText(hWnd, sb, sb.Capacity);
-      string title = sb.ToString();
-      string low = title.ToLowerInvariant();
-      int score = 99;
-      if (low.Contains("macro_dolar_cmeweb_auto") || low.Contains("editor de estrat")) {
-        score = 0;
-      } else if (low.Contains("profit")) {
-        score = 1;
+      string title = "";
+      if (len > 0) {
+        StringBuilder sb = new StringBuilder(len + 1);
+        GetWindowText(hWnd, sb, sb.Capacity);
+        title = sb.ToString();
       }
+      string low = title.ToLowerInvariant();
+
+      uint pid = 0;
+      GetWindowThreadProcessId(hWnd, out pid);
+      string procName = "";
+      try {
+        procName = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant();
+      } catch {}
+
+      bool isProfitProc = procName.Contains("profit");
+      int score = 99;
+
+      if (low.Contains("macro_dolar") || low.Contains("editor de estrat")) {
+        score = 0;
+      } else if (isProfitProc && !low.Contains("profitpro") && !low.Contains("profitchart")) {
+        // Janela flutuante filha do Profit (como o Editor de Estrategias)
+        score = 1;
+      } else if (isProfitProc || low.Contains("profit")) {
+        score = 2;
+      }
+
       if (score < bestScore) {
         bestScore = score;
         bestHwnd = hWnd;
-        bestTitle = title;
+        bestTitle = string.IsNullOrEmpty(title) ? procName : title;
       }
       return true;
     }, IntPtr.Zero);
@@ -81,7 +98,7 @@ public class ProfitWinHelper {
     const uint KEYEVENTF_KEYUP = 0x0002;
     keybd_event(VK_CONTROL, 0, 0, UIntPtr.Zero);
     keybd_event(vk, 0, 0, UIntPtr.Zero);
-    System.Threading.Thread.Sleep(40);
+    System.Threading.Thread.Sleep(45);
     keybd_event(vk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
     keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
   }
@@ -104,14 +121,44 @@ if ($hwnd -eq [IntPtr]::Zero) {
 Start-Sleep -Milliseconds 350
 
 [ProfitWinHelper]::SendCtrlKey(0x41) # Ctrl+A
-Start-Sleep -Milliseconds 100
+Start-Sleep -Milliseconds 120
 [ProfitWinHelper]::SendCtrlKey(0x56) # Ctrl+V
-Start-Sleep -Milliseconds 150
+Start-Sleep -Milliseconds 180
 [ProfitWinHelper]::SendCtrlKey(0x53) # Ctrl+S
 
 $escapedTitle = $title.Replace('"', '\"')
 Write-Output "{""ok"":true,""message"":""Enviado e salvo em: $escapedTitle""}"
 `;
+
+function runPowerShellWithStdin(encodedScript: string, stdinData: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodedScript],
+      { windowsHide: true }
+    );
+
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk.toString('utf8');
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString('utf8');
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code !== 0 && !stdout.trim()) {
+        reject(new Error(stderr.trim() || `PowerShell saiu com código ${code}`));
+      } else {
+        resolve(stdout);
+      }
+    });
+
+    child.stdin.write(stdinData, 'utf8');
+    child.stdin.end();
+  });
+}
 
 export async function POST(request: Request) {
   if (process.platform !== 'win32') {
@@ -129,20 +176,7 @@ export async function POST(request: Request) {
     }
 
     const encodedScript = Buffer.from(PS_SEND_PROFIT_SCRIPT, 'utf16le').toString('base64');
-    const child = execFileAsync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodedScript],
-      { timeout: 15000, maxBuffer: 1024 * 1024 }
-    );
-
-    // Envia o código NTSL pelo stdin do PowerShell
-    const proc = (child as unknown as { child?: { stdin?: NodeJS.WritableStream } }).child;
-    if (proc?.stdin) {
-      proc.stdin.write(code, 'utf8');
-      proc.stdin.end();
-    }
-
-    const { stdout } = await child;
+    const stdout = await runPowerShellWithStdin(encodedScript, code);
     const lastLine = stdout.trim().split(/\r?\n/).pop() || '{}';
     const parsed = JSON.parse(lastLine) as { ok?: boolean; message?: string; error?: string };
 
