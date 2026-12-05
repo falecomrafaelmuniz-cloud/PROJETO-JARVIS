@@ -141,6 +141,12 @@ export function useDraggableFloating(
     initialX: number;
     initialY: number;
     initialScale: number;
+    baseWidth: number;
+    baseHeight: number;
+    initialLeft: number;
+    initialTop: number;
+    initialRight: number;
+    initialBottom: number;
     outwardX: number;
     outwardY: number;
     moved: boolean;
@@ -195,19 +201,59 @@ export function useDraggableFloating(
       }
 
       if (current.mode === 'resize') {
+        const pad = 8;
         const outwardPixels = dx * current.outwardX + dy * current.outwardY;
-        const nextScale = clampScale(current.initialScale + outwardPixels / PIXELS_PER_UNIT_SCALE);
+        const maxScaleW =
+          current.baseWidth > 0 ? (window.innerWidth - pad * 2) / current.baseWidth : MAX_SCALE;
+        const maxScaleH =
+          current.baseHeight > 0 ? (window.innerHeight - pad * 2) / current.baseHeight : MAX_SCALE;
+        const maxAllowedScale = Math.max(
+          MIN_SCALE,
+          Math.min(MAX_SCALE, maxScaleW, maxScaleH)
+        );
+        const rawScale = clampScale(
+          current.initialScale + outwardPixels / PIXELS_PER_UNIT_SCALE
+        );
+        const nextScale = Math.min(rawScale, Math.floor(maxAllowedScale * 1000) / 1000);
+
+        // Mantém o painel inteiro dentro da janela do JARVIS ao aumentar/diminuir
+        const halfDW = (current.baseWidth * (nextScale - current.initialScale)) / 2;
+        const halfDH = (current.baseHeight * (nextScale - current.initialScale)) / 2;
+        let shiftX = 0;
+        let shiftY = 0;
+        const newLeft = current.initialLeft - halfDW;
+        const newRight = current.initialRight + halfDW;
+        const newTop = current.initialTop - halfDH;
+        const newBottom = current.initialBottom + halfDH;
+        if (newLeft < pad) shiftX += pad - newLeft;
+        else if (newRight > window.innerWidth - pad) shiftX -= newRight - (window.innerWidth - pad);
+        if (newTop < pad) shiftY += pad - newTop;
+        else if (newBottom > window.innerHeight - pad) shiftY -= newBottom - (window.innerHeight - pad);
+
         setState((prev) => ({
           ...prev,
+          x: current.initialX + shiftX,
+          y: current.initialY + shiftY,
           scale: nextScale,
         }));
         return;
       }
 
+      // Garante que o cabeçalho não saia para fora do topo ou das laterais da janela
+      const pad = 8;
+      const clampedDx = Math.min(
+        Math.max(dx, 48 - current.initialRight),
+        window.innerWidth - 48 - current.initialLeft
+      );
+      const clampedDy = Math.min(
+        Math.max(dy, pad - current.initialTop),
+        window.innerHeight - 48 - current.initialTop
+      );
+
       setState((prev) => ({
         ...prev,
-        x: current.initialX + dx,
-        y: current.initialY + dy,
+        x: current.initialX + clampedDx,
+        y: current.initialY + clampedDy,
       }));
     };
 
@@ -323,6 +369,7 @@ export function useDraggableFloating(
         isCircular
       );
 
+      const safeScale = state.scale || 1;
       interactionRef.current = {
         mode: edge !== 'none' ? 'resize' : 'move',
         edge,
@@ -331,6 +378,12 @@ export function useDraggableFloating(
         initialX: state.x,
         initialY: state.y,
         initialScale: state.scale,
+        baseWidth: rect.width / safeScale,
+        baseHeight: rect.height / safeScale,
+        initialLeft: rect.left,
+        initialTop: rect.top,
+        initialRight: rect.right,
+        initialBottom: rect.bottom,
         outwardX: ux,
         outwardY: uy,
         moved: false,
