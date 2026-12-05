@@ -36,10 +36,10 @@ function detectEdge(clientX: number, clientY: number, rect: DOMRect, circular = 
     return 'none';
   }
 
-  const thresholdX = Math.min(16, Math.max(10, rect.width * 0.08));
-  const thresholdY = Math.min(16, Math.max(10, rect.height * 0.08));
-  const cornerX = Math.min(24, Math.max(16, rect.width * 0.12));
-  const cornerY = Math.min(24, Math.max(16, rect.height * 0.12));
+  const thresholdX = Math.min(10, Math.max(7, rect.width * 0.04));
+  const thresholdY = Math.min(10, Math.max(7, rect.height * 0.04));
+  const cornerX = Math.min(16, Math.max(12, rect.width * 0.07));
+  const cornerY = Math.min(16, Math.max(12, rect.height * 0.07));
 
   const nearLeft = clientX - rect.left <= thresholdX;
   const nearRight = rect.right - clientX <= thresholdX;
@@ -275,18 +275,21 @@ export function useDraggableFloating(
   const onPointerDown = useCallback(
     (event: React.PointerEvent<HTMLElement>) => {
       if (event.button !== 0) return;
-      const rect = event.currentTarget.getBoundingClientRect();
-      const edge = detectEdge(event.clientX, event.clientY, rect, isCircular);
+      const target = event.target as HTMLElement | null;
+      const isHandle = Boolean(target?.closest('[data-drag-handle="true"]'));
 
-      if (edge === 'none') {
-        const target = event.target as HTMLElement | null;
-        const isHandle = Boolean(target?.closest('[data-drag-handle="true"]'));
-        if (
-          !isHandle &&
-          target?.closest('button, a, input, textarea, select, [data-no-drag="true"], [data-scrollable="true"]')
-        ) {
-          return;
-        }
+      // A mãozinha sempre move o painel, mesmo estando perto da borda superior
+      if (!isHandle && target?.closest('button, a, input, textarea, select, [data-no-drag="true"]')) {
+        return;
+      }
+
+      const rect = event.currentTarget.getBoundingClientRect();
+      const edge: EdgeHover = isHandle
+        ? 'none'
+        : detectEdge(event.clientX, event.clientY, rect, isCircular);
+
+      if (!isHandle && edge === 'none' && target?.closest('[data-scrollable="true"]')) {
+        return;
       }
 
       const centerX = rect.left + rect.width / 2;
@@ -319,6 +322,13 @@ export function useDraggableFloating(
   const onPointerMove = useCallback(
     (event: React.PointerEvent<HTMLElement>) => {
       if (interactionRef.current) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target?.closest('[data-drag-handle="true"], button, a, input, textarea, select, [data-no-drag="true"]')
+      ) {
+        setEdgeHover((prev) => (prev === 'none' ? prev : 'none'));
+        return;
+      }
       const rect = event.currentTarget.getBoundingClientRect();
       const detected = detectEdge(event.clientX, event.clientY, rect, isCircular);
       setEdgeHover((prev) => (prev === detected ? prev : detected));
