@@ -1355,24 +1355,71 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
         ) : (
           automations.map((item) => {
             const isRunning = runningId === item.id;
+            const nowMonth = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
+            const isDoneMonth = item.concluido_mes === nowMonth;
+            const resText = (item.ultimo_resultado || '').trim();
+            const isError =
+              !isDoneMonth &&
+              /erro|falha|inválid|permissão|não encontrada|indisponível/i.test(resText);
+            const linkedGroup = item.grupo
+              ? groups.find(
+                  (g) => g.nome.trim().toLowerCase() === item.grupo!.trim().toLowerCase()
+                )
+              : undefined;
+            const showGroupNotice =
+              linkedGroup &&
+              linkedGroup.ultimo_resultado &&
+              (linkedGroup.ultimo_disparo_mes === nowMonth ||
+                /enviado|erro|indisponível/i.test(linkedGroup.ultimo_resultado));
             return (
               <div
                 key={item.id}
                 className={cn(
-                  'rounded-xl border p-3 transition-all',
+                  'overflow-hidden rounded-xl border transition-all',
                   item.ativo
-                    ? 'border-cyan-500/30 bg-slate-900/75 shadow-[0_0_15px_rgba(6,182,212,0.1)]'
+                    ? isDoneMonth
+                      ? 'border-emerald-500/35 bg-slate-900/75 shadow-[0_0_15px_rgba(16,185,129,0.12)]'
+                      : isError
+                        ? 'border-rose-500/40 bg-slate-900/75 shadow-[0_0_15px_rgba(244,63,94,0.12)]'
+                        : 'border-amber-500/30 bg-slate-900/75 shadow-[0_0_15px_rgba(245,158,11,0.08)]'
                     : 'border-white/10 bg-black/50 opacity-70'
                 )}
               >
+                {/* Barra mensal de status no topo do card */}
+                <div
+                  title={
+                    !item.ativo
+                      ? 'Pausada'
+                      : isDoneMonth
+                        ? `Concluída no mês (${nowMonth})`
+                        : isError
+                          ? 'Erro na última execução'
+                          : `Aguardando execução no mês (${nowMonth})`
+                  }
+                  className={cn(
+                    'h-1.5 w-full transition-colors',
+                    !item.ativo
+                      ? 'bg-slate-700'
+                      : isDoneMonth
+                        ? 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.8)]'
+                        : isError
+                          ? 'bg-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.8)]'
+                          : 'bg-amber-400/90 shadow-[0_0_8px_rgba(251,191,36,0.5)]'
+                  )}
+                />
+                <div className="p-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span
                       className={cn(
                         'size-2.5 shrink-0 rounded-full',
-                        item.ativo
-                          ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'
-                          : 'bg-slate-600'
+                        !item.ativo
+                          ? 'bg-slate-600'
+                          : isDoneMonth
+                            ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'
+                            : isError
+                              ? 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.9)]'
+                              : 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]'
                       )}
                     />
                     <h3 className="text-xs font-bold text-white">{item.nome}</h3>
@@ -1381,12 +1428,22 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
                   <span
                     className={cn(
                       'rounded-md px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase',
-                      item.ativo
-                        ? 'border border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
-                        : 'border border-white/10 bg-white/5 text-slate-400'
+                      !item.ativo
+                        ? 'border border-white/10 bg-white/5 text-slate-400'
+                        : isDoneMonth
+                          ? 'border border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
+                          : isError
+                            ? 'border border-rose-400/40 bg-rose-500/15 text-rose-300'
+                            : 'border border-amber-400/40 bg-amber-500/15 text-amber-300'
                     )}
                   >
-                    {item.ativo ? 'Ativo' : 'Pausado'}
+                    {!item.ativo
+                      ? 'Pausado'
+                      : isDoneMonth
+                        ? 'Feita no mês'
+                        : isError
+                          ? 'Erro'
+                          : 'Aguardando mês'}
                   </span>
                 </div>
 
@@ -1431,20 +1488,28 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
                       <span className="rounded border border-amber-400/35 bg-amber-500/15 px-1.5 py-0.5 font-mono text-amber-200">
                         Grupo: {item.grupo}
                       </span>
-                      {item.concluido_mes ===
-                        `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}` && (
-                        <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-emerald-200">
-                          ✓ Concluído no mês
-                        </span>
-                      )}
                     </div>
                   )}
                 </div>
 
-                {/* Último resultado */}
-                {item.ultimo_resultado && (
-                  <div className="mt-2 rounded-lg border border-white/5 bg-black/50 px-2.5 py-1.5 text-[10px] text-slate-400">
-                    {item.ultimo_resultado}
+                {/* Só exibe resultado quando a automação foi concluída no mês ou deu erro */}
+                {(isDoneMonth || isError) && resText && (
+                  <div
+                    className={cn(
+                      'mt-2 rounded-lg border px-2.5 py-1.5 text-[10px]',
+                      isDoneMonth
+                        ? 'border-emerald-500/25 bg-emerald-950/25 text-emerald-200/90'
+                        : 'border-rose-500/35 bg-rose-950/35 text-rose-200'
+                    )}
+                  >
+                    {resText}
+                  </div>
+                )}
+
+                {/* Status de disparo do grupo (WhatsApp e E-mail) */}
+                {showGroupNotice && (
+                  <div className="mt-1.5 rounded-lg border border-cyan-500/20 bg-cyan-950/25 px-2.5 py-1.5 text-[10px] text-cyan-200/90">
+                    <strong>Aviso ({linkedGroup.nome}):</strong> {linkedGroup.ultimo_resultado}
                   </div>
                 )}
 
@@ -1486,6 +1551,7 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
                       <Trash2 className="size-3" />
                     </button>
                   </div>
+                </div>
                 </div>
               </div>
             );
