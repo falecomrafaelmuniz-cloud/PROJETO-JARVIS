@@ -239,16 +239,14 @@ export function useDraggableFloating(
         return;
       }
 
-      // Garante que o cabeçalho não saia para fora do topo ou das laterais da janela
+      // Mantém o painel inteiro dentro dos 4 lados da janela do JARVIS ao mover
       const pad = 8;
-      const clampedDx = Math.min(
-        Math.max(dx, 48 - current.initialRight),
-        window.innerWidth - 48 - current.initialLeft
-      );
-      const clampedDy = Math.min(
-        Math.max(dy, pad - current.initialTop),
-        window.innerHeight - 48 - current.initialTop
-      );
+      const minDx = pad - current.initialLeft;
+      const maxDx = window.innerWidth - pad - current.initialRight;
+      const minDy = pad - current.initialTop;
+      const maxDy = window.innerHeight - pad - current.initialBottom;
+      const clampedDx = minDx <= maxDx ? Math.min(Math.max(dx, minDx), maxDx) : minDx;
+      const clampedDy = minDy <= maxDy ? Math.min(Math.max(dy, minDy), maxDy) : minDy;
 
       setState((prev) => ({
         ...prev,
