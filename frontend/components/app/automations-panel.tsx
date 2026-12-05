@@ -598,8 +598,11 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
         isDragging ? 'cursor-grabbing' : 'cursor-grab'
       )}
     >
-      {/* Cabeçalho */}
-      <div className="flex items-center justify-between border-b border-cyan-500/20 bg-cyan-950/30 px-4 py-3">
+      {/* Cabeçalho (arrastável) */}
+      <div
+        data-drag-handle="true"
+        className="flex cursor-grab items-center justify-between border-b border-cyan-500/20 bg-cyan-950/30 px-4 py-3 active:cursor-grabbing"
+      >
         <div className="flex items-center gap-2.5">
           <div className="flex size-7 items-center justify-center rounded-lg border border-cyan-400/40 bg-cyan-500/15 text-cyan-300 shadow-[0_0_10px_rgba(34,211,238,0.3)]">
             <Workflow className="size-4" />

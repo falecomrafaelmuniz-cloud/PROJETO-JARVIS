@@ -131,6 +131,8 @@ export function useDraggableFloating(
   const [isDragging, setIsDragging] = useState(false);
   const [edgeHover, setEdgeHover] = useState<EdgeHover>('none');
 
+  const activePointerRef = useRef<{ el: HTMLElement; pointerId: number } | null>(null);
+
   const interactionRef = useRef<{
     mode: 'move' | 'resize';
     edge: EdgeHover;
@@ -210,6 +212,14 @@ export function useDraggableFloating(
     };
 
     const handleWindowPointerUp = () => {
+      if (activePointerRef.current) {
+        try {
+          activePointerRef.current.el.releasePointerCapture?.(activePointerRef.current.pointerId);
+        } catch {
+          // ignore if already released
+        }
+        activePointerRef.current = null;
+      }
       const current = interactionRef.current;
       if (!current) return;
 
@@ -276,13 +286,15 @@ export function useDraggableFloating(
     (event: React.PointerEvent<HTMLElement>) => {
       if (event.button !== 0) return;
       const target = event.target as HTMLElement | null;
-      const isHandle = Boolean(target?.closest('[data-drag-handle="true"]'));
+      const noDragEl = target?.closest('button, a, input, textarea, select, [data-no-drag="true"]');
+      const handleEl = target?.closest('[data-drag-handle="true"]');
 
-      // A mãozinha sempre move o painel, mesmo estando perto da borda superior
-      if (!isHandle && target?.closest('button, a, input, textarea, select, [data-no-drag="true"]')) {
+      // Botões/inputs dentro do painel ou do cabeçalho nunca iniciam arraste (exceto a própria mãozinha)
+      if (noDragEl && noDragEl !== handleEl) {
         return;
       }
 
+      const isHandle = Boolean(handleEl);
       const rect = event.currentTarget.getBoundingClientRect();
       const edge: EdgeHover = isHandle
         ? 'none'
@@ -290,6 +302,14 @@ export function useDraggableFloating(
 
       if (!isHandle && edge === 'none' && target?.closest('[data-scrollable="true"]')) {
         return;
+      }
+
+      event.preventDefault();
+      try {
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        activePointerRef.current = { el: event.currentTarget, pointerId: event.pointerId };
+      } catch {
+        // ignore if pointer capture is unsupported
       }
 
       const centerX = rect.left + rect.width / 2;
@@ -323,9 +343,9 @@ export function useDraggableFloating(
     (event: React.PointerEvent<HTMLElement>) => {
       if (interactionRef.current) return;
       const target = event.target as HTMLElement | null;
-      if (
-        target?.closest('[data-drag-handle="true"], button, a, input, textarea, select, [data-no-drag="true"]')
-      ) {
+      const noDragEl = target?.closest('button, a, input, textarea, select, [data-no-drag="true"]');
+      const handleEl = target?.closest('[data-drag-handle="true"]');
+      if (handleEl || noDragEl) {
         setEdgeHover((prev) => (prev === 'none' ? prev : 'none'));
         return;
       }
