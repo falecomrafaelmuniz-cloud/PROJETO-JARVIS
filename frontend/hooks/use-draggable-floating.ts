@@ -396,6 +396,7 @@ export function useDraggableFloating(
       onPointerDown,
       onPointerMove,
       onPointerLeave,
+      'data-edge-hover': edgeHover !== 'none' ? 'true' : 'false',
     },
   };
 }

@@ -195,3 +195,23 @@ div[data-nextjs-dialog-overlay],
   pointer-events: none !important;
   visibility: hidden !important;
 }
+
+/* Dentro da área interna dos painéis, mostra o ponteiro normal do mouse (mãozinha fica só no cabeçalho/alça) */
+[data-hud-panel] [data-scrollable="true"] {
+  cursor: default;
+}
+[data-hud-panel] [data-scrollable="true"] button,
+[data-hud-panel] [data-scrollable="true"] a,
+[data-hud-panel] [data-scrollable="true"] select,
+[data-hud-panel] [data-scrollable="true"] [role="button"] {
+  cursor: pointer;
+}
+[data-hud-panel] [data-scrollable="true"] input[type="text"],
+[data-hud-panel] [data-scrollable="true"] input[type="email"],
+[data-hud-panel] [data-scrollable="true"] input[type="time"],
+[data-hud-panel] [data-scrollable="true"] textarea {
+  cursor: text;
+}
+[data-hud-panel][data-edge-hover="true"] * {
+  cursor: inherit !important;
+}

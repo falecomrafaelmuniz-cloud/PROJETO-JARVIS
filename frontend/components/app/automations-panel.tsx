@@ -595,7 +595,7 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
       className={cn(
         'pointer-events-auto fixed bottom-24 right-3 z-40 flex max-h-[75vh] w-[min(28rem,calc(100vw-1.5rem))] touch-none flex-col overflow-hidden rounded-2xl border border-cyan-500/35 bg-black/90 text-slate-100 shadow-[0_0_35px_rgba(6,182,212,0.22)] backdrop-blur-2xl select-none',
         isResizingEdge ? 'ring-2 ring-cyan-300/70' : '',
-        isDragging ? 'cursor-grabbing' : 'cursor-grab'
+        isDragging ? 'cursor-grabbing' : 'cursor-default'
       )}
     >
       {/* Cabeçalho (arrastável) */}
