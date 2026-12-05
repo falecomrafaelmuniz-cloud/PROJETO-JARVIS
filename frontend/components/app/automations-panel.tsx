@@ -131,6 +131,9 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
         if (Array.isArray(json.automations)) {
           setAutomations(json.automations);
         }
+        if (Array.isArray(json.groups)) {
+          setGroups(json.groups);
+        }
       }
     } catch (err) {
       console.warn('Erro ao buscar automações:', err);
@@ -157,6 +160,9 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
         const packet = JSON.parse(new TextDecoder().decode(payload));
         if (packet?.type === 'jarvis_automations_sync' && Array.isArray(packet.automations)) {
           setAutomations(packet.automations);
+          if (Array.isArray(packet.groups)) {
+            setGroups(packet.groups);
+          }
           setRunningId(null);
           if (packet.open_panel && onOpenRequest) {
             onOpenRequest();
