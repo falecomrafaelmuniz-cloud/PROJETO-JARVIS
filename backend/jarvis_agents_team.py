@@ -30,6 +30,11 @@ from jarvis_hub_router import (
     _extrair_json,
 )
 
+try:
+    import jarvis_especialistas_kb
+except Exception:  # pragma: no cover - fallback defensivo
+    jarvis_especialistas_kb = None  # type: ignore[assignment]
+
 logger = logging.getLogger("jarvis_agents_team")
 
 # Modelos verificados disponíveis na GOOGLE_API_KEY do projeto
@@ -101,8 +106,13 @@ AGENTES_ESPECIALISTAS: dict[str, dict[str, Any]] = {
             "clinica_registrar_recebimento",
             "clinica_fechamento_financeiro",
             "clinica_relatorio_ir",
+            "navegar_e_consultar_site",
+            "pesquisar_na_web",
             "ler_ou_resumir_documento_ou_pdf",
             "abrir_ou_atualizar_rascunho_email",
+            "navegar_e_consultar_site",
+            "pesquisar_na_web",
+            "ler_ou_resumir_documento_ou_pdf",
             "buscar_na_memoria",
             "salvar_na_memoria",
         ],
@@ -136,6 +146,7 @@ AGENTES_ESPECIALISTAS: dict[str, dict[str, Any]] = {
             "- Reforce de forma natural e breve que sua análise é apoio técnico/informativo e não substitui avaliação presencial."
         ),
         "tools": [
+            "navegar_e_consultar_site",
             "pesquisar_na_web",
             "ler_ou_resumir_documento_ou_pdf",
             "clinica_buscar_paciente",
@@ -171,6 +182,7 @@ AGENTES_ESPECIALISTAS: dict[str, dict[str, Any]] = {
             "- Informe ao final que a minuta deve ser validada conforme o caso concreto."
         ),
         "tools": [
+            "navegar_e_consultar_site",
             "pesquisar_na_web",
             "ler_ou_resumir_documento_ou_pdf",
             "buscar_no_google_drive",
@@ -212,9 +224,9 @@ AGENTES_ESPECIALISTAS: dict[str, dict[str, Any]] = {
             "- Se precisar de notícia macro ou calendário econômico em tempo real, use as ferramentas de pesquisa antes de opinar."
         ),
         "tools": [
+            "navegar_e_consultar_site",
             "pesquisar_na_web",
             "pesquisar_noticias_tempo_real",
-            "navegar_e_consultar_site",
             "ler_ou_resumir_documento_ou_pdf",
             "buscar_na_memoria",
             "salvar_na_memoria",
@@ -250,6 +262,7 @@ AGENTES_ESPECIALISTAS: dict[str, dict[str, Any]] = {
             "- Lembre brevemente que decisões finais de alocação pertencem ao usuário."
         ),
         "tools": [
+            "navegar_e_consultar_site",
             "pesquisar_na_web",
             "pesquisar_noticias_tempo_real",
             "ler_ou_resumir_documento_ou_pdf",
@@ -296,6 +309,9 @@ AGENTES_ESPECIALISTAS: dict[str, dict[str, Any]] = {
             "ler_email_gmail",
             "pesquisar_emails_gmail",
             "abrir_ou_atualizar_rascunho_email",
+            "navegar_e_consultar_site",
+            "pesquisar_na_web",
+            "ler_ou_resumir_documento_ou_pdf",
             "buscar_na_memoria",
         ],
     },
@@ -362,8 +378,10 @@ AGENTES_ESPECIALISTAS: dict[str, dict[str, Any]] = {
             "- Entregue textos prontos para gravar ou publicar, sem clichês vazios."
         ),
         "tools": [
+            "navegar_e_consultar_site",
             "pesquisar_na_web",
             "pesquisar_noticias_tempo_real",
+            "ler_ou_resumir_documento_ou_pdf",
             "criar_documento_google_docs",
             "buscar_na_memoria",
             "salvar_na_memoria",
@@ -404,6 +422,8 @@ AGENTES_ESPECIALISTAS: dict[str, dict[str, Any]] = {
             "solicitar_desenvolvimento_ao_antigravity",
             "consultar_solicitacoes_antigravity",
             "pesquisar_na_web",
+            "navegar_e_consultar_site",
+            "ler_ou_resumir_documento_ou_pdf",
             "buscar_na_memoria",
         ],
     },
@@ -464,11 +484,28 @@ def construir_instrucao_voz_especialista(agente_id: str, instrucao_base: str) ->
     if not canon:
         return instrucao_base
     spec = AGENTES_ESPECIALISTAS[canon]
+    conhecimento_voz = ""
+    if jarvis_especialistas_kb is not None:
+        try:
+            conhecimento_voz = jarvis_especialistas_kb.obter_contexto_conhecimento_especialista(
+                canon,
+                max_chars=4500,
+            )
+        except Exception as exc_kb:
+            logger.warning("Falha carregando conhecimento de voz do especialista %s: %s", canon, exc_kb)
+
+    bloco_kb_voz = (
+        f"\n# CONHECIMENTO ENSINADO E SITES CADASTRADOS PARA ESTE ESPECIALISTA\n{conhecimento_voz}\n"
+        if conhecimento_voz
+        else ""
+    )
     return (
         f"{instrucao_base}\n\n"
         f"# MODO ESPECIALISTA ATIVO NA VOZ: {spec['nome'].upper()}\n"
         f"{spec['instrucoes']}\n"
+        f"{bloco_kb_voz}"
         "- Você está falando DIRETAMENTE com o usuário como este especialista (mantenha respostas faladas claras, diretas e em Português do Brasil).\n"
+        "- Se precisar consultar um dos sites cadastrados para você acima (inclusive com login automático no Cofre), use `navegar_e_consultar_site(url=..., objetivo=...)`.\n"
         f"- Para análises profundas em múltiplos passos (Pro) ou para consultar outros especialistas da equipe, acione `delegar_para_especialista(agente='{canon}', ...)`.\n"
         "- Se o usuário pedir para voltar ao JARVIS normal ('volta pro Jarvis', 'sair do especialista', 'modo geral') ou falar com outro especialista ('me passa pro Trader/Advogado/...'), chame IMEDIATAMENTE `trocar_agente_ativo(...)`.\n"
     )
@@ -600,13 +637,34 @@ def _decidir_passo_especialista_sync(
             + regras_acoes
         )
 
+    conhecimento_especialista = ""
+    if jarvis_especialistas_kb is not None:
+        try:
+            conhecimento_especialista = jarvis_especialistas_kb.obter_contexto_conhecimento_especialista(
+                spec["id"],
+                max_chars=12000,
+            )
+        except Exception as exc_kb:
+            logger.warning("Falha lendo conhecimento do especialista %s: %s", spec["id"], exc_kb)
+
+    bloco_conhecimento = (
+        conhecimento_especialista
+        if conhecimento_especialista
+        else "(nenhum card de aprendizado ou site específico cadastrado ainda para este especialista)"
+    )
+
     prompt = f"""{spec['instrucoes']}
 
 REGRAS OPERACIONAIS OBRIGATÓRIAS:
 - Responda SEMPRE em Português do Brasil.
+- Siga rigorosamente as instruções, protocolos e arquivos ensinados pelo usuário na seção de Conhecimento abaixo.
+- Quando precisar consultar um dos sites cadastrados acima (inclusive os que têm auto-login no Cofre do Windows), chame diretamente a ferramenta navegar_e_consultar_site(url=..., objetivo=...).
 - Se uma informação depender de dados reais (paciente, boleto, e-mail, WhatsApp, cotação, código do JARVIS), use suas ferramentas antes de concluir — nunca invente valores ou fatos.
 - NUNCA execute envios automáticos de WhatsApp ou e-mail sem confirmação do usuário: entregue a minuta pronta para ele aprovar.
 - Retorne APENAS JSON válido seguindo exatamente uma das opções abaixo.
+
+CONHECIMENTO ENSINADO PELO USUÁRIO E SITES DE REFERÊNCIA DESTE ESPECIALISTA:
+{bloco_conhecimento}
 
 MISSÃO RECEBIDA:
 {missao}

@@ -43,4 +43,5 @@ backend/clinica_odonto_db.json
 backend/clinica_arquivos/
 backend/trader_estado.json
 backend/cofre_sites_index.json
+backend/especialistas_conhecimento/
 solicitacoes_antigravity.json

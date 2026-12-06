@@ -20,6 +20,7 @@ import {
   Star,
   Stethoscope,
   TrendingUp,
+  Users,
   Zap,
 } from 'lucide-react';
 import { VoiceSystemDropdown } from '@/components/app/voice-selector';
@@ -46,7 +47,8 @@ export type HudPanelId =
   | 'antigravity'
   | 'powerhub'
   | 'whatsapp'
-  | 'clinica';
+  | 'clinica'
+  | 'specialists';
 
 export type HudPanelsState = Record<HudPanelId, boolean>;
 
@@ -66,6 +68,7 @@ export const DEFAULT_HUD_PANELS: HudPanelsState = {
   powerhub: false,
   whatsapp: false,
   clinica: false,
+  specialists: false,
 };
 
 interface HudMenuProps {
@@ -110,6 +113,7 @@ const MENU_ITEMS: MenuItemDef[] = [
   { id: 'powerhub', label: 'Power Hub', icon: Zap },
   { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
   { id: 'clinica', label: 'Clínica Odonto', icon: Stethoscope },
+  { id: 'specialists', label: 'Especialistas', icon: Users },
 ];
 
 export function HudMenu({

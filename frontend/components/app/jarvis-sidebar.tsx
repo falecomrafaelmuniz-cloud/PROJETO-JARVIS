@@ -25,6 +25,7 @@ import {
   Star,
   Stethoscope,
   TrendingUp,
+  Users,
   Zap,
 } from 'lucide-react';
 import { cn } from '@/lib/shadcn/utils';
@@ -222,6 +223,13 @@ export function JarvisSidebar({
             <p className="px-2 text-[10px] tracking-wider uppercase text-zinc-500 font-semibold">
               Ferramentas
             </p>
+            <SidebarItem
+              icon={Users}
+              label="Especialistas"
+              subtitle="Cérebro, arquivos e sites"
+              active={Boolean(panels?.specialists)}
+              onClick={() => onSelectAction('specialists')}
+            />
             <SidebarItem
               icon={Bell}
               label="Lembretes"

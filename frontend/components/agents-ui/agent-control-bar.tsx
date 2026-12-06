@@ -732,6 +732,24 @@ export function AgentControlBar({
   }, [room]);
 
   useEffect(() => {
+    const handleUiAgentSync = (ev: Event) => {
+      const custom = ev as CustomEvent<{ agentId?: string; voiceName?: string }>;
+      if (!custom.detail?.agentId) return;
+      const nextId = String(custom.detail.agentId);
+      const nextOpt = getSpecialistOption(nextId);
+      setSelectedAgent(nextId);
+      setActiveVoiceLabel(
+        nextId === 'geral' ? '' : String(custom.detail.voiceName || nextOpt.voiceName)
+      );
+      setSpecialistBusy(null);
+    };
+    window.addEventListener('jarvis:active-agent-ui', handleUiAgentSync);
+    return () => {
+      window.removeEventListener('jarvis:active-agent-ui', handleUiAgentSync);
+    };
+  }, []);
+
+  useEffect(() => {
     return () => {
       for (const url of createdPreviewUrlsRef.current) {
         URL.revokeObjectURL(url);
@@ -937,6 +955,14 @@ export function AgentControlBar({
                   setSelectedAgent(nextAgent);
                   setActiveVoiceLabel(nextAgent === 'geral' ? '' : nextOpt.voiceName);
                   setSpecialistBusy(null);
+                  window.dispatchEvent(
+                    new CustomEvent('jarvis:active-agent-ui', {
+                      detail: {
+                        agentId: nextAgent,
+                        voiceName: nextAgent === 'geral' ? '' : nextOpt.voiceName,
+                      },
+                    })
+                  );
                   const payload = JSON.stringify({
                     type: 'jarvis_set_active_agent',
                     agente_id: nextAgent,

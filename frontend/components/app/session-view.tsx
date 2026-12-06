@@ -43,6 +43,7 @@ import { MemoriesPanel } from '@/components/app/memories-panel';
 import { PowerHubPanel } from '@/components/app/power-hub-panel';
 import { WhatsAppPanel } from '@/components/app/whatsapp-panel';
 import { ClinicaOdontoPanel } from '@/components/app/clinica-odonto-panel';
+import { SpecialistsPanel } from '@/components/app/specialists-panel';
 import { VoiceSettingsModal } from '@/components/app/voice-selector';
 import type { JarvisVoiceConfig } from '@/lib/jarvis-voices';
 import { useDraggableFloating } from '@/hooks/use-draggable-floating';
@@ -576,6 +577,11 @@ export const SessionView = ({
             clinica: 'clinica',
             odonto: 'clinica',
             clinica_odonto: 'clinica',
+            specialists: 'specialists',
+            especialistas: 'specialists',
+            especialista: 'specialists',
+            agentes: 'specialists',
+            equipe: 'specialists',
             powerhub: 'powerhub',
             power_hub: 'powerhub',
             rotinas: 'powerhub',
@@ -679,6 +685,7 @@ export const SessionView = ({
             powerhub: 'powerhub', rotinas: 'powerhub', poderes: 'powerhub',
             whatsapp: 'whatsapp', whats: 'whatsapp', zap: 'whatsapp',
             clinica: 'clinica', odonto: 'clinica',
+            specialists: 'specialists', especialistas: 'specialists', especialista: 'specialists', agentes: 'specialists', equipe: 'specialists',
             videos: 'videos', estudio: 'videos',
           };
 
@@ -883,6 +890,7 @@ export const SessionView = ({
             powerhub: false,
             whatsapp: false,
             clinica: false,
+            specialists: false,
           });
           setDataSourcesOpen(false);
           break;
@@ -924,6 +932,9 @@ export const SessionView = ({
           break;
         case 'clinica':
           toggleHudPanel('clinica');
+          break;
+        case 'specialists':
+          toggleHudPanel('specialists');
           break;
         case 'videos':
           toggleHudPanel('videos');
@@ -1276,6 +1287,10 @@ export const SessionView = ({
       <ClinicaOdontoPanel
         isOpen={!isOrbMode && hudPanels.clinica}
         onClose={() => toggleHudPanel('clinica')}
+      />
+      <SpecialistsPanel
+        isOpen={!isOrbMode && hudPanels.specialists}
+        onClose={() => toggleHudPanel('specialists')}
       />
 
       {/* Menu Lateral Único de Navegação */}

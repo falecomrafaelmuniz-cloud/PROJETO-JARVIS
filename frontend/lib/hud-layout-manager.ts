@@ -13,7 +13,8 @@ export type HudPanelId =
   | 'antigravity'
   | 'powerhub'
   | 'whatsapp'
-  | 'clinica';
+  | 'clinica'
+  | 'specialists';
 
 export interface PanelTransform {
   x: number;
@@ -37,6 +38,7 @@ export const HUD_PANEL_STORAGE_KEYS: Record<HudPanelId, string> = {
   powerhub: 'jarvis-pos-powerhub-v1',
   whatsapp: 'jarvis-pos-whatsapp-v1',
   clinica: 'jarvis-pos-clinica-v1',
+  specialists: 'jarvis-pos-specialists-v1',
 };
 
 export type LayoutMode = 'side_by_side' | 'grid' | 'unstack' | 'reset' | 'padrao' | 'auto';

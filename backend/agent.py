@@ -6894,7 +6894,7 @@ class Assistant(Agent):
             "'mostre o relógio', 'abre o trader', 'fecha todos os painéis', 'mostra as automações', "
             "'abre as atividades', 'abre o compositor de e-mail', 'modo orb', 'ativar orb', 'recolhe os painéis', 'expandir tela'. "
             "`painel`: nome do painel a controlar: 'whatsapp' (WhatsApp Command Center — use sempre para 'abre/mostra/fecha o WhatsApp'!), "
-            "'clinica' (Clínica Odonto), 'powerhub' (Power Hub / Rotinas / Telegram), 'videos' (Estúdio de Vídeos), 'antigravity' (Antigravity Code), "
+            "'clinica' (Clínica Odonto), 'especialistas' (Painel dos Agentes Especialistas, Aprendizado e Sites), 'powerhub' (Power Hub / Rotinas / Telegram), 'videos' (Estúdio de Vídeos), 'antigravity' (Antigravity Code), "
             "'arquivos' (Central de Arquivos / Notebooks), 'lembretes' (Painel de Lembretes), "
             "'automacoes' (Painel de Automações Gmail/Drive), 'email' (Compositor de E-mails), 'sistema' (Dashboard de CPU/RAM/Rede), "
             "'atividades' (Painel de Ações e Tarefas em Andamento), 'trader' (Painel Quant / Cripto / Mercado), "
@@ -6988,6 +6988,11 @@ class Assistant(Agent):
             "clinica": ("clinica", "Clínica Odonto"),
             "clínica": ("clinica", "Clínica Odonto"),
             "odonto": ("clinica", "Clínica Odonto"),
+            "especialistas": ("specialists", "Painel de Especialistas"),
+            "especialista": ("specialists", "Painel de Especialistas"),
+            "agentes": ("specialists", "Painel de Especialistas"),
+            "equipe": ("specialists", "Painel de Especialistas"),
+            "specialists": ("specialists", "Painel de Especialistas"),
             "powerhub": ("powerhub", "Power Hub"),
             "power hub": ("powerhub", "Power Hub"),
             "rotinas": ("powerhub", "Power Hub"),
