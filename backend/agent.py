@@ -627,7 +627,7 @@ class Assistant(Agent):
             logger_memoria.warning("evento=sync_estilo_voz_hud status=erro motivo=%s", erro)
 
     async def _publicar_agente_ativo_hud(self, voz_atual: str = "") -> None:
-        if self._room is None:
+        if not self.board_room or not self.board_room.local_participant:
             return
         aid = getattr(self, "_agente_ativo", "geral") or "geral"
         spec = jarvis_agents_team.AGENTES_ESPECIALISTAS.get(aid)
@@ -642,8 +642,9 @@ class Assistant(Agent):
             "voz": voz,
         }
         try:
-            await self._room.local_participant.publish_data(
-                json.dumps(payload, ensure_ascii=False),
+            await self.board_room.local_participant.publish_data(
+                json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                reliable=True,
                 topic="jarvis.active_agent",
             )
         except Exception as erro:
@@ -660,83 +661,85 @@ class Assistant(Agent):
                 nomes_ok = ", ".join(v["nome"] for v in jarvis_agents_team.AGENTES_ESPECIALISTAS.values())
                 return f"Especialista '{agente_id}' não reconhecido. Opções: Geral (JARVIS), {nomes_ok}."
 
-        async with self._troca_voz_lock:
-            novo_modelo = os.environ.get("GEMINI_LIVE_MODEL") or self._modelo_voz
-            instrucao_base = obter_agent_instruction(self._estilo_voz)
+        novo_modelo = os.environ.get("GEMINI_LIVE_MODEL") or self._modelo_voz
+        instrucao_base = obter_agent_instruction(self._estilo_voz)
 
-            if alvo == "geral":
-                nova_voz = self._nome_voz
-                nova_instrucao = instrucao_base
-                nova_temp = (
-                    0.30
-                    if self._estilo_voz == "executivo"
-                    else (0.60 if "2.5" in novo_modelo else 0.65)
-                )
-                nome_exib = "JARVIS Maestro (Geral)"
-                saudacao = "De volta no comando, chefe! JARVIS Maestro na escuta."
-            else:
-                spec = jarvis_agents_team.AGENTES_ESPECIALISTAS[alvo]
-                nova_voz = jarvis_agents_team.obter_voz_especialista(alvo, self._nome_voz)
-                nova_instrucao = jarvis_agents_team.construir_instrucao_voz_especialista(alvo, instrucao_base)
-                nova_temp = 0.45
-                nome_exib = spec["nome"]
-                saudacao = str(spec.get("saudacao_voz") or f"{nome_exib} na escuta, chefe.")
+        if alvo == "geral":
+            nova_voz = self._nome_voz
+            nova_instrucao = instrucao_base
+            nova_temp = (
+                0.30
+                if self._estilo_voz == "executivo"
+                else (0.60 if "2.5" in novo_modelo else 0.65)
+            )
+            nome_exib = "JARVIS Maestro (Geral)"
+            saudacao = "De volta no comando, chefe! JARVIS Maestro na escuta."
+        else:
+            spec = jarvis_agents_team.AGENTES_ESPECIALISTAS[alvo]
+            nova_voz = jarvis_agents_team.obter_voz_especialista(alvo, self._nome_voz)
+            nova_instrucao = jarvis_agents_team.construir_instrucao_voz_especialista(alvo, instrucao_base)
+            nova_temp = 0.45
+            nome_exib = spec["nome"]
+            saudacao = str(spec.get("saudacao_voz") or f"{nome_exib} na escuta, chefe.")
 
-            if alvo == self._agente_ativo:
-                await self._publicar_agente_ativo_hud(voz_atual=nova_voz)
-                return f"{nome_exib} já está ativo na escuta (voz {nova_voz})."
-
-            self._agente_ativo = alvo
-
-            if self._active_agent_session is not None:
-                try:
-                    self._active_agent_session.interrupt()
-                except Exception:
-                    pass
-
-            sessoes_ativas = []
-            try:
-                sessoes_ativas = list(getattr(self.llm, "_sessions", []))
-                for rt_sess in sessoes_ativas:
-                    rt_sess._session_resumption_handle = None
-                    rt_sess._opts.model = novo_modelo
-                    rt_sess._opts.instructions = nova_instrucao
-                    rt_sess._opts.voice = nova_voz
-                    rt_sess._opts.temperature = nova_temp
-                    if "2.5" in novo_modelo:
-                        rt_sess._opts.thinking_config = genai_types.ThinkingConfig(thinking_budget=0)
-                    else:
-                        rt_sess._opts.thinking_config = lk_google_realtime.NOT_GIVEN
-                    rt_sess._mark_restart_needed()
-                self._instructions = nova_instrucao
-            except Exception as erro:
-                logger_memoria.warning("evento=hotswap_agente_voz status=erro motivo=%s", erro)
-
+        if alvo == self._agente_ativo:
             await self._publicar_agente_ativo_hud(voz_atual=nova_voz)
-            logger_memoria.info("evento=agente_voz_trocado agente=%s voz=%s", alvo, nova_voz)
+            return f"{nome_exib} já está ativo na escuta (voz {nova_voz})."
 
-            if falar_confirmacao and self._active_agent_session is not None:
-                async def _saudar_especialista():
+        self._agente_ativo = alvo
+        self._instructions = nova_instrucao
+        await self._publicar_agente_ativo_hud(voz_atual=nova_voz)
+        logger_memoria.info("evento=agente_voz_trocado agente=%s voz=%s", alvo, nova_voz)
+
+        async def _executar_hotswap_voz():
+            try:
+                await asyncio.sleep(0.15)
+                async with self._troca_voz_lock:
+                    if self._active_agent_session is not None:
+                        try:
+                            self._active_agent_session.interrupt()
+                        except Exception:
+                            pass
+
+                    sessoes_ativas = []
                     try:
-                        await asyncio.sleep(0.6)
-                        for _ in range(20):
-                            if not sessoes_ativas or any(
-                                getattr(s, "_active_session", None) is not None for s in sessoes_ativas
-                            ):
-                                break
-                            await asyncio.sleep(0.15)
-                        await asyncio.sleep(0.25)
-                        msg_conf = (
-                            f"Você acabou de assumir a voz ({nova_voz}) como {nome_exib}. "
-                            f"Fale imediatamente em Português do Brasil em 1 frase curta e natural exatamente: {saudacao}"
-                        )
-                        await self._active_agent_session.generate_reply(user_input=msg_conf)
-                    except Exception as erro_fala:
-                        logger_memoria.warning("evento=saudacao_agente status=erro motivo=%s", erro_fala)
+                        sessoes_ativas = list(getattr(self.llm, "_sessions", []))
+                        for rt_sess in sessoes_ativas:
+                            rt_sess._session_resumption_handle = None
+                            rt_sess._opts.model = novo_modelo
+                            rt_sess._opts.instructions = nova_instrucao
+                            rt_sess._opts.voice = nova_voz
+                            rt_sess._opts.temperature = nova_temp
+                            if "2.5" in novo_modelo:
+                                rt_sess._opts.thinking_config = genai_types.ThinkingConfig(thinking_budget=0)
+                            else:
+                                rt_sess._opts.thinking_config = lk_google_realtime.NOT_GIVEN
+                            rt_sess._mark_restart_needed()
+                    except Exception as erro:
+                        logger_memoria.warning("evento=hotswap_agente_voz status=erro motivo=%s", erro)
 
-                asyncio.create_task(_saudar_especialista())
+                    if falar_confirmacao and self._active_agent_session is not None:
+                        try:
+                            await asyncio.sleep(0.6)
+                            for _ in range(20):
+                                if not sessoes_ativas or any(
+                                    getattr(s, "_active_session", None) is not None for s in sessoes_ativas
+                                ):
+                                    break
+                                await asyncio.sleep(0.15)
+                            await asyncio.sleep(0.25)
+                            msg_conf = (
+                                f"Você acabou de assumir a voz ({nova_voz}) como {nome_exib}. "
+                                f"Fale imediatamente em Português do Brasil em 1 frase curta e natural exatamente: {saudacao}"
+                            )
+                            await self._active_agent_session.generate_reply(user_input=msg_conf)
+                        except Exception as erro_fala:
+                            logger_memoria.warning("evento=saudacao_agente status=erro motivo=%s", erro_fala)
+            except Exception as erro_task:
+                logger_memoria.warning("evento=task_hotswap_agente status=erro motivo=%s", erro_task)
 
-            return f"Conectado ao agente {nome_exib} com a voz {nova_voz}."
+        asyncio.create_task(_executar_hotswap_voz())
+        return f"Conectado ao agente {nome_exib} com a voz {nova_voz}."
 
     async def aplicar_config_voz(
         self,
@@ -10641,132 +10644,6 @@ class Assistant(Agent):
         with open(caminho, "w", encoding="utf-8") as f:
             json.dump(lista, f, indent=2, ensure_ascii=False)
 
-    async def _publicar_lembretes_sync(self, lista: list[dict], abrir_painel: bool = True) -> None:
-        try:
-            payload = {
-                "type": "jarvis_reminders_sync",
-                "reminders": lista,
-                "open_panel": abrir_painel,
-            }
-            await self.board_room.local_participant.publish_data(
-                json.dumps(payload, ensure_ascii=False),
-                topic="jarvis.reminders",
-            )
-        except Exception as erro:
-            logger_memoria.warning("evento=publicar_lembretes_sync status=erro motivo=%s", erro)
-
-    @function_tool(
-        description=(
-            "Adiciona um novo lembrete numerado no Painel de Lembretes da tela (todo lembrete novo entra automaticamente "
-            "como PENDENTE em vermelho). Opcionalmente permite anexar um arquivo de qualquer extensão (PDF, foto, print, etc.) "
-            "informando `caminho_arquivo_anexo` (ou 'print' para capturar um print da tela e anexar ao lembrete)."
-        )
-    )
-    async def adicionar_lembrete_painel(
-        self,
-        texto_lembrete: str,
-        caminho_arquivo_anexo: str = "",
-    ) -> str:
-        agora = datetime.now(ZoneInfo("America/Sao_Paulo"))
-        anexos_salvos: list[dict] = []
-
-        arq_raw = (caminho_arquivo_anexo or "").strip()
-        if arq_raw:
-            caminho_origem = ""
-            if arq_raw.lower() in {"print", "tela", "screenshot", "captura"}:
-                caminho_origem = await asyncio.to_thread(
-                    self._capturar_imagem_clipboard_ou_tela,
-                    False,
-                    "Print_Lembrete",
-                ) or ""
-            elif os.path.isfile(arq_raw):
-                caminho_origem = os.path.abspath(arq_raw)
-
-            if caminho_origem and os.path.isfile(caminho_origem):
-                pasta_anexos = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lembretes_anexos")
-                os.makedirs(pasta_anexos, exist_ok=True)
-                nome_orig = os.path.basename(caminho_origem)
-                att_id = f"att-{int(time.time()*1000)}-{uuid.uuid4().hex[:5]}"
-                nome_salvo = f"{att_id}_{re.sub(r'[^a-zA-Z0-9._-]', '_', nome_orig)[:60]}"
-                destino_anexo = os.path.join(pasta_anexos, nome_salvo)
-                try:
-                    shutil.copy2(caminho_origem, destino_anexo)
-                    mime_guess, _ = mimetypes.guess_type(nome_orig)
-                    anexos_salvos.append(
-                        {
-                            "id": att_id,
-                            "nome": nome_orig,
-                            "mime": mime_guess or "application/octet-stream",
-                            "arquivo_salvo": nome_salvo,
-                        }
-                    )
-                except Exception as erro_copia:
-                    logger_memoria.warning("evento=anexo_lembrete status=erro motivo=%s", erro_copia)
-
-        lista = await asyncio.to_thread(self._carregar_e_limpar_lembretes)
-        novo = {
-            "id": f"rem-{uuid.uuid4().hex[:8]}",
-            "texto": texto_lembrete.strip(),
-            "status": "pendente",
-            "criado_em": agora.strftime("%d/%m %H:%M"),
-            "concluido_em_data": "",
-            "anexos": anexos_salvos,
-        }
-        lista.append(novo)
-        await asyncio.to_thread(self._salvar_lembretes, lista)
-        await self._publicar_lembretes_sync(lista, abrir_painel=True)
-        info_anexo = f" com anexo '{anexos_salvos[0]['nome']}'" if anexos_salvos else ""
-        return f"Lembrete #{len(lista)} ('{novo['texto']}'){info_anexo} adicionado como PENDENTE no painel de Lembretes!"
-
-    @function_tool(
-        description=(
-            "Altera a cor/status de um lembrete no Painel de Lembretes pelo número (1, 2, 3...) ou texto: "
-            "'vermelho' (pendente/urgente), 'amarelo' (em andamento) ou 'verde' (concluído, que apaga automaticamente no dia seguinte)."
-        )
-    )
-    async def atualizar_status_lembrete(
-        self,
-        numero_ou_texto: str,
-        cor_ou_status: str = "verde",
-    ) -> str:
-        s_raw = (cor_ou_status or "verde").strip().lower()
-        if any(p in s_raw for p in ("amarelo", "andamento", "yellow")):
-            novo_status = "em_andamento"
-            nome_cor = "Amarelo (Em andamento)"
-        elif any(p in s_raw for p in ("vermelho", "pendente", "urgente", "red")):
-            novo_status = "pendente"
-            nome_cor = "Vermelho (Pendente)"
-        else:
-            novo_status = "concluido"
-            nome_cor = "Verde (Concluído — será apagado amanhã)"
-
-        lista = await asyncio.to_thread(self._carregar_e_limpar_lembretes)
-        if not lista:
-            return "Não há nenhum lembrete cadastrado no painel no momento."
-
-        alvo_str = str(numero_ou_texto or "").strip().lower()
-        num_match = re.search(r"\d+", alvo_str)
-        encontrado = None
-        if num_match:
-            idx = int(num_match.group(0)) - 1
-            if 0 <= idx < len(lista):
-                encontrado = lista[idx]
-        if encontrado is None:
-            for item in lista:
-                if alvo_str in str(item.get("texto") or "").lower() or alvo_str == str(item.get("id") or "").lower():
-                    encontrado = item
-                    break
-
-        if encontrado is None:
-            return f"Não encontrei o lembrete '{numero_ou_texto}'."
-
-        hoje = datetime.now(ZoneInfo("America/Sao_Paulo")).strftime("%Y-%m-%d")
-        encontrado["status"] = novo_status
-        encontrado["concluido_em_data"] = hoje if novo_status == "concluido" else ""
-        await asyncio.to_thread(self._salvar_lembretes, lista)
-        await self._publicar_lembretes_sync(lista, abrir_painel=True)
-        return f"Lembrete '{encontrado.get('texto')}' atualizado para {nome_cor}."
-
     @function_tool(
         description="Abre o Painel de Lembretes na tela e lista todos os lembretes ativos e seus status (Vermelho, Amarelo ou Verde)."
     )
@@ -12017,10 +11894,12 @@ class Assistant(Agent):
         }
 
         try:
-            await self._room.local_participant.publish_data(
-                json.dumps(reply_payload, ensure_ascii=False),
-                topic="jarvis.specialist_reply",
-            )
+            if self.board_room and self.board_room.local_participant:
+                await self.board_room.local_participant.publish_data(
+                    json.dumps(reply_payload, ensure_ascii=False).encode("utf-8"),
+                    reliable=True,
+                    topic="jarvis.specialist_reply",
+                )
         except Exception as erro_pub:
             logger_memoria.warning("evento=specialist_reply_publish status=erro motivo=%s", erro_pub)
 

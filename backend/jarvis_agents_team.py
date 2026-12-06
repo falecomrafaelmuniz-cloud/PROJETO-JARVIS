@@ -516,8 +516,8 @@ async def _publicar_atividade_agente(
     status: str = "done",
 ) -> None:
     """Publica progresso do especialista no painel de Atividades (tolerante à ausência de sala LiveKit)."""
-    room = getattr(assistant, "_room", None)
-    if room is None:
+    room = getattr(assistant, "board_room", None) or getattr(assistant, "_room", None)
+    if room is None or not getattr(room, "local_participant", None):
         return
     payload: dict[str, Any] = {
         "type": "jarvis_activity",
@@ -529,7 +529,7 @@ async def _publicar_atividade_agente(
         payload["status"] = status
     try:
         await room.local_participant.publish_data(
-            json.dumps(payload, ensure_ascii=False),
+            json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             topic="jarvis.activity",
         )
     except Exception:
