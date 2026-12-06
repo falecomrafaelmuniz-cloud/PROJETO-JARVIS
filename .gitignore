@@ -20,6 +20,8 @@ memoria_jarvis_local_backup_*/
 Memorias_do_Jarvis.txt
 .memoria_sync_state.json
 backend/tarefas_agendadas.json
+backend/grupos_automacoes.json
+backend/.automacoes_sync_state.json
 backend/lembretes_jarvis.json
 backend/lembretes_anexos/
 backend/favoritos_jarvis.json

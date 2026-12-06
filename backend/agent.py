@@ -10648,11 +10648,6 @@ class Assistant(Agent):
     async def _publicar_favoritos_sync(self, lista: list[dict], abrir_painel: bool = True) -> None:
         try:
             if self.board_room and self.board_room.local_participant:
-                payload = {
-                    "type": "jarvis_favorites_sync",
-                    "favorites": lista,
-                    "open_panel": abrir_painel,
-                }
                 await self.board_room.local_participant.publish_data(
                     json.dumps(payload, ensure_ascii=False).encode("utf-8"),
                     reliable=True,
@@ -12005,7 +12000,21 @@ async def _monitorar_chegada_emails(session: AgentSession, assistant: Assistant)
 async def _monitorar_automacoes_agendadas(session: AgentSession, assistant: Assistant):
     """Executa em segundo plano as automações agendadas criadas pelo usuário e avisa por voz quando arquivar novos arquivos."""
     await asyncio.sleep(8)
+    ultimo_sync_drive = 0.0
     while True:
+        # Sincroniza automações + grupos com o Google Drive PESSOAL do usuário (nunca via Git)
+        try:
+            import sync_automacoes_drive
+
+            agora_mono = time.monotonic()
+            if (agora_mono - ultimo_sync_drive) >= 300.0 or sync_automacoes_drive.houve_alteracao_local():
+                ultimo_sync_drive = agora_mono
+                res_sync = await asyncio.to_thread(sync_automacoes_drive.sincronizar_automacoes)
+                if res_sync.get("synced"):
+                    await assistant._publicar_automacoes_sync(abrir_painel=False)
+        except Exception as erro_sync:
+            logger_memoria.warning("evento=sync_automacoes_drive status=erro motivo=%s", erro_sync)
+
         try:
             resultados = await asyncio.to_thread(
                 gerenciador_automacoes.verificar_e_executar_pendentes

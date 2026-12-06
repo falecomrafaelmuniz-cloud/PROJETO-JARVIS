@@ -613,6 +613,88 @@ class GoogleWorkspace:
             )
             return created["id"]
 
+    def read_jarvis_sync_json(self, filename):
+        """Lê um arquivo JSON privado de sincronização do usuário na pasta 'Memórias do Jarvis' do próprio Google Drive."""
+        with self._memory_archive_lock:
+            drive = self._service("drive", "v3")
+            folder_id = self._get_or_create_memories_folder_id(drive)
+            escaped_name = self._escape_drive_query(filename)
+            res = self._execute(
+                drive.files()
+                .list(
+                    q=(
+                        f"trashed = false and '{folder_id}' in parents and "
+                        f"name = '{escaped_name}'"
+                    ),
+                    pageSize=5,
+                    fields="files(id,name,modifiedTime)",
+                    supportsAllDrives=True,
+                    includeItemsFromAllDrives=True,
+                )
+            )
+            files = res.get("files", [])
+            if not files:
+                return None, None
+            file_id = files[0]["id"]
+            media = self._execute(drive.files().get_media(fileId=file_id))
+            raw = media if isinstance(media, str) else media.decode("utf-8", errors="ignore")
+            try:
+                return file_id, json.loads(raw)
+            except Exception:
+                return file_id, None
+
+    def write_jarvis_sync_json(self, filename, payload):
+        """Salva/atualiza um JSON privado de sincronização do usuário na pasta 'Memórias do Jarvis' do próprio Google Drive."""
+        content = json.dumps(payload, indent=2, ensure_ascii=False)
+        with self._memory_archive_lock:
+            drive = self._service("drive", "v3")
+            folder_id = self._get_or_create_memories_folder_id(drive)
+            escaped_name = self._escape_drive_query(filename)
+            res = self._execute(
+                drive.files()
+                .list(
+                    q=(
+                        f"trashed = false and '{folder_id}' in parents and "
+                        f"name = '{escaped_name}'"
+                    ),
+                    pageSize=5,
+                    fields="files(id,name)",
+                    supportsAllDrives=True,
+                    includeItemsFromAllDrives=True,
+                )
+            )
+            files = res.get("files", [])
+            media = MediaInMemoryUpload(
+                content.encode("utf-8"),
+                mimetype="application/json",
+                resumable=False,
+            )
+            if files:
+                self._execute(
+                    drive.files()
+                    .update(
+                        fileId=files[0]["id"],
+                        media_body=media,
+                        fields="id,name",
+                        supportsAllDrives=True,
+                    )
+                )
+                return files[0]["id"]
+            created = self._execute(
+                drive.files()
+                .create(
+                    body={
+                        "name": filename,
+                        "parents": [folder_id],
+                        "mimeType": "application/json",
+                    },
+                    media_body=media,
+                    fields="id,name",
+                    supportsAllDrives=True,
+                )
+            )
+            return created["id"]
+
     def archive_jarvis_memory(self, content, memory_id=""):
         if not content.strip():
             raise GoogleWorkspaceError("A lembrança não pode ficar vazia.")
