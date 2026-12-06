@@ -200,7 +200,7 @@ function AgentChatInput({ chatOpen, onSend = async () => {}, className }: AgentC
         }
       }}
       className={cn(
-        'mb-3 flex grow flex-col gap-2 rounded-md pl-1 text-sm transition-colors',
+        'mb-3 flex w-full min-w-0 grow flex-col gap-2 rounded-md pl-1 text-sm transition-colors',
         isDraggingOver && 'border border-dashed border-cyan-400/70 bg-cyan-500/10 p-1.5',
         className
       )}
@@ -249,7 +249,7 @@ function AgentChatInput({ chatOpen, onSend = async () => {}, className }: AgentC
         </div>
       )}
 
-      <div className="flex items-end gap-2">
+      <div className="flex w-full min-w-0 items-end gap-2">
         <input
           ref={fileInputRef}
           type="file"
@@ -645,7 +645,7 @@ export function AgentControlBar({
       }}
       transition={{ duration: 0.35, ease: 'easeInOut' }}
       className={cn(
-        'relative z-50 mx-auto w-fit min-w-[300px]',
+        'relative z-50 mx-auto w-fit min-w-[300px] max-w-full',
         !isVisible &&
           !isChatOpen &&
           !isChatOpenUncontrolled &&
@@ -670,13 +670,13 @@ export function AgentControlBar({
           {...MOTION_PROPS}
           inert={!(isChatOpen || isChatOpenUncontrolled)}
           animate={isChatOpen || isChatOpenUncontrolled ? 'visible' : 'hidden'}
-          className="border-input/50 flex w-full max-w-[380px] flex-col overflow-hidden border-b"
+          className="border-input/50 flex w-full min-w-0 flex-col overflow-hidden border-b"
         >
           {timelineItems.length > 0 && (
             <div
               ref={chatScrollRef}
               onPointerDown={(e) => e.stopPropagation()}
-              className="mb-2 flex max-h-40 w-full flex-col gap-1.5 overflow-y-auto px-1 pt-1 [scrollbar-width:thin]"
+              className="mb-2 flex max-h-48 w-full min-w-0 flex-col gap-1.5 overflow-y-auto px-1 pt-1 [scrollbar-width:thin]"
             >
               {timelineItems.map((entry) => {
                 if (entry.kind === 'local_attachment') {
@@ -684,7 +684,7 @@ export function AgentControlBar({
                   return (
                     <div
                       key={bubble.id}
-                      className="ml-auto flex max-w-[88%] flex-col gap-1.5 rounded-2xl border border-cyan-400/40 bg-cyan-500/25 px-2.5 py-1.5 text-xs leading-snug break-words text-cyan-50"
+                      className="ml-auto flex max-w-[82%] flex-col gap-1.5 rounded-2xl border border-cyan-400/40 bg-cyan-500/25 px-2.5 py-1.5 text-xs leading-snug break-words text-cyan-50"
                     >
                       <div className="flex flex-wrap gap-1.5">
                         {bubble.attachments.map((att) =>
@@ -721,7 +721,7 @@ export function AgentControlBar({
                   <div
                     key={msg.id}
                     className={cn(
-                      'max-w-[88%] rounded-2xl px-2.5 py-1.5 text-xs leading-snug break-words',
+                      'max-w-[82%] rounded-2xl px-2.5 py-1.5 text-xs leading-snug break-words',
                       isUser
                         ? 'ml-auto border border-cyan-400/35 bg-cyan-500/25 text-cyan-50'
                         : 'mr-auto border border-white/10 bg-white/5 text-white/90'
