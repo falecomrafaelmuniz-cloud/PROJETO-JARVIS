@@ -1350,10 +1350,19 @@ export const SessionView = ({
                       } as React.CSSProperties)
                     : orbDragStyle
                 }
-                {...(isOrbMode && isElectron ? {} : orbDragHandlers)}
-                onPointerDown={isOrbMode && isElectron ? handleOrbPointerDown : undefined}
-                onPointerMove={isOrbMode && isElectron ? handleOrbPointerMove : undefined}
-                onPointerUp={isOrbMode && isElectron ? handleOrbPointerUp : undefined}
+                {...(isOrbMode && isElectron
+                  ? {
+                      onPointerDown: handleOrbPointerDown,
+                      onPointerMove: handleOrbPointerMove,
+                      onPointerUp: handleOrbPointerUp,
+                    }
+                  : orbDragHandlers)}
+                onClickCapture={(event) => {
+                  if (wasOrbDragged()) {
+                    event.stopPropagation();
+                    event.preventDefault();
+                  }
+                }}
                 onClick={isOrbMode ? handleOrbClick : undefined}
                 onDoubleClick={toggleOrbMode}
                 title={
@@ -1362,10 +1371,10 @@ export const SessionView = ({
                     : "Arraste pelo centro · Duplo clique para alternar para Modo Orb"
                 }
                 className={cn(
-                  'pointer-events-auto relative flex touch-none items-center justify-center transition-all duration-300 select-none cursor-pointer',
+                  'pointer-events-auto relative flex touch-none items-center justify-center select-none',
                   isOrbMode
-                    ? 'active:scale-95'
-                    : 'size-[360px] rounded-full transition-shadow cursor-grab',
+                    ? 'transition-all duration-300 cursor-pointer active:scale-95'
+                    : 'size-[360px] rounded-full transition-shadow duration-200 cursor-grab',
                   !isOrbMode && isOrbResizingEdge ? 'ring-1 ring-cyan-300/60' : '',
                   isOrbDragging ? 'cursor-grabbing' : ''
                 )}

@@ -122,6 +122,7 @@ let savedBounds = null;
 let savedMaxBounds = null;
 let boundsBeforeMinimize = null;
 let isWindowPseudoMaximized = false;
+let wasFullScreenBeforeMinimize = false;
 
 async function createWindow() {
   mainWindow = new BrowserWindow({
@@ -137,6 +138,7 @@ async function createWindow() {
     autoHideMenuBar: true,
     hasShadow: false,
     maximizable: false,
+    fullscreenable: true,
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -147,7 +149,8 @@ async function createWindow() {
 
   mainWindow.on('minimize', () => {
     if (!mainWindow) return;
-    if (!boundsBeforeMinimize) {
+    wasFullScreenBeforeMinimize = Boolean(isWindowPseudoMaximized || mainWindow.isFullScreen());
+    if (!wasFullScreenBeforeMinimize && !boundsBeforeMinimize) {
       try {
         const b = mainWindow.getBounds();
         if (b && b.width > 50 && b.height > 50 && b.x > -10000) {
@@ -158,7 +161,17 @@ async function createWindow() {
   });
 
   mainWindow.on('restore', () => {
-    if (!mainWindow || !boundsBeforeMinimize) return;
+    if (!mainWindow) return;
+    if (wasFullScreenBeforeMinimize) {
+      wasFullScreenBeforeMinimize = false;
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMinimized()) {
+          mainWindow.setFullScreen(true);
+        }
+      }, 35);
+      return;
+    }
+    if (!boundsBeforeMinimize) return;
     const target = { ...boundsBeforeMinimize };
     boundsBeforeMinimize = null;
     setTimeout(() => {
@@ -182,6 +195,7 @@ async function createWindow() {
   ipcMain.removeAllListeners('jarvis:move-window');
   ipcMain.on('jarvis:move-window', (event, { x, y }) => {
     if (!mainWindow) return;
+    if (mainWindow.isFullScreen() || isWindowPseudoMaximized) return;
     mainWindow.setPosition(Math.round(x), Math.round(y));
   });
 
@@ -189,18 +203,26 @@ async function createWindow() {
   ipcMain.removeAllListeners('jarvis:set-orb-mode');
   ipcMain.on('jarvis:set-orb-mode', (event, isOrb) => {
     if (!mainWindow) return;
+    if (mainWindow.isFullScreen()) {
+      mainWindow.setFullScreen(false);
+    }
     if (mainWindow.isMaximized()) {
       mainWindow.unmaximize();
     }
     if (isOrb) {
-      const current = mainWindow.getBounds();
-      if (current.width > 300) {
-        savedBounds = current;
+      if (isWindowPseudoMaximized && savedMaxBounds && savedMaxBounds.width > 300) {
+        savedBounds = savedMaxBounds;
+      } else {
+        const current = mainWindow.getBounds();
+        if (current.width > 300) {
+          savedBounds = current;
+        }
       }
+      isWindowPseudoMaximized = false;
       mainWindow.setAlwaysOnTop(true, 'screen-saver');
       mainWindow.setMinimumSize(100, 100);
       const targetSize = 200;
-      const origin = savedBounds || current;
+      const origin = savedBounds || mainWindow.getBounds();
       const x = Math.max(10, Math.round(origin.x + (origin.width - targetSize) / 2));
       const y = Math.max(10, Math.round(origin.y + (origin.height - targetSize) / 2));
       mainWindow.setBounds({ x, y, width: targetSize, height: targetSize });
@@ -230,12 +252,15 @@ async function createWindow() {
   ipcMain.removeAllListeners('jarvis:minimize-window');
   ipcMain.on('jarvis:minimize-window', () => {
     if (!mainWindow) return;
-    try {
-      const current = mainWindow.getBounds();
-      if (current && current.width > 50 && current.height > 50 && current.x > -10000) {
-        boundsBeforeMinimize = { ...current };
-      }
-    } catch {}
+    wasFullScreenBeforeMinimize = Boolean(isWindowPseudoMaximized || mainWindow.isFullScreen());
+    if (!wasFullScreenBeforeMinimize) {
+      try {
+        const current = mainWindow.getBounds();
+        if (current && current.width > 50 && current.height > 50 && current.x > -10000) {
+          boundsBeforeMinimize = { ...current };
+        }
+      } catch {}
+    }
     mainWindow.minimize();
   });
 
@@ -244,27 +269,32 @@ async function createWindow() {
     if (!mainWindow) return false;
     const current = mainWindow.getBounds();
     const display = screen.getDisplayMatching(current);
-    const workArea = display.workArea;
-    const alreadyMaximized =
-      isWindowPseudoMaximized ||
-      (Math.abs(current.width - workArea.width) <= 8 &&
-        Math.abs(current.height - workArea.height) <= 8);
+    const alreadyMaximized = Boolean(mainWindow.isFullScreen() || isWindowPseudoMaximized);
 
     if (alreadyMaximized) {
-      const target = savedMaxBounds || { width: 1320, height: 840 };
-      if (target.x !== undefined && target.y !== undefined) {
-        mainWindow.setBounds(target);
-      } else {
-        mainWindow.setSize(1320, 840);
-        mainWindow.center();
+      if (mainWindow.isFullScreen()) {
+        mainWindow.setFullScreen(false);
       }
+      const target = savedMaxBounds ? { ...savedMaxBounds } : null;
       savedMaxBounds = null;
       isWindowPseudoMaximized = false;
+      setTimeout(() => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        if (target && target.x !== undefined && target.y !== undefined) {
+          mainWindow.setBounds(target);
+        } else {
+          mainWindow.setSize(1320, 840);
+          mainWindow.center();
+        }
+      }, 40);
       return false;
     } else {
       savedMaxBounds = { ...current };
       isWindowPseudoMaximized = true;
-      mainWindow.setBounds(workArea);
+      mainWindow.setFullScreen(true);
+      if (!mainWindow.isFullScreen()) {
+        mainWindow.setBounds(display.bounds);
+      }
       return true;
     }
   });
