@@ -84,13 +84,24 @@ DOMINIOS_HUB: dict[str, dict[str, Any]] = {
     },
     "hub_whatsapp": {
         "descricao": (
-            "Executa ações no WhatsApp: enviar mensagem ou arquivo, ler mensagens, listar conversas ou grupos, "
-            "buscar contato ou assunto nas conversas, resumir mensagens não lidas, marcar conversa como lida, "
-            "conectar WhatsApp ou sincronizar agenda."
+            "Controle total do WhatsApp (motor Baileys nativo com SQLite + 2 instâncias Pessoal/Clínica): "
+            "enviar mensagem, enviar arquivo ou Nota de Voz real (`ptt`), transcrever áudio ou ler foto/PDF recebido "
+            "(`analisar_midia_whatsapp`), responder citando, reagir com emoji, editar, apagar para todos, encaminhar, "
+            "enviar enquetes/localização/contato vCard, gerenciar grupos (criar, adicionar/remover/promover, link), "
+            "arquivar/fixar/silenciar conversas, verificar número, configurar alertas VIP por voz, listar/ler/buscar "
+            "conversas e conectar 1º ou 2º número."
         ),
         "tools": [
             "enviar_whatsapp",
             "enviar_arquivo_whatsapp",
+            "enviar_nota_voz_whatsapp",
+            "analisar_midia_whatsapp",
+            "acao_mensagem_whatsapp",
+            "enviar_conteudo_especial_whatsapp",
+            "gerenciar_grupo_whatsapp",
+            "gerenciar_conversa_whatsapp",
+            "configurar_alerta_vip_whatsapp",
+            "gerenciar_instancia_whatsapp",
             "ler_mensagens_whatsapp",
             "listar_conversas_whatsapp",
             "conectar_whatsapp",

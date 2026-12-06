@@ -237,6 +237,11 @@ from tools_modulos import (
     ClinicaOdontoToolsMixin,
     TikTokToolsMixin,
     WebCofreToolsMixin,
+    WhatsAppProToolsMixin,
+)
+from tools_modulos.whatsapp_pro_tools import (
+    carregar_config_alertas_vip,
+    transcrever_ou_analisar_bytes_midia_sync,
 )
 from prompts import (
     AGENT_INSTRUCTION,
@@ -778,7 +783,7 @@ class MemoriaCurtoPrazo:
         return resultado[:max_chars]
 
 
-class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, Agent):
+class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, Agent):
     def __init__(self, location_state: dict[str, float | str], room: rtc.Room) -> None:
         self.location_state = location_state
         self._memoria_curta = MemoriaCurtoPrazo()
@@ -12356,6 +12361,111 @@ def _handle_room_data(
         return
 
 
+async def _monitorar_whatsapp_vip(session: AgentSession, assistant: Assistant):
+    """Monitora mensagens/áudios VIP recebidos no WhatsApp e avisa por voz quando bater com alertas_whatsapp_vip.json."""
+    vistos_ids: set[str] = set()
+    ultimo_ts: int = int(time.time())
+    while True:
+        await asyncio.sleep(8)
+        try:
+            cfg = await asyncio.to_thread(carregar_config_alertas_vip)
+            if not cfg.get("ativo", True) or not cfg.get("regras"):
+                continue
+
+            regras = [r for r in (cfg.get("regras") or []) if isinstance(r, dict)]
+            for inst in ("pessoal", "clinica"):
+                st = await asyncio.to_thread(power_tools._wa_bridge_status, inst)
+                if not st or not st.get("connected"):
+                    continue
+                url_base, _, _ = power_tools.obter_url_whatsapp_bridge(inst)
+                try:
+                    resp = await asyncio.to_thread(
+                        httpx.get,
+                        f"{url_base}/incoming-events",
+                        params={"since": max(0, ultimo_ts - 2)},
+                        timeout=4.0,
+                    )
+                    eventos = (resp.json() or {}).get("events") or []
+                except Exception:
+                    continue
+
+                for ev in eventos:
+                    ev_id = str(ev.get("id") or "")
+                    if not ev_id or ev_id in vistos_ids:
+                        continue
+                    vistos_ids.add(ev_id)
+                    ev_ts = int(ev.get("timestamp") or 0)
+                    if ev_ts > ultimo_ts:
+                        ultimo_ts = ev_ts
+
+                    remetente = str(ev.get("chatName") or ev.get("senderName") or "").strip()
+                    texto_ev = str(ev.get("text") or "").strip()
+                    media_type = str(ev.get("mediaType") or "").strip().lower()
+                    haystack = f"{remetente} {ev.get('senderName', '')} {texto_ev}".lower()
+
+                    regra_batida = None
+                    for regra in regras:
+                        c_vip = str(regra.get("contato") or "").strip().lower()
+                        kws = [str(k).strip().lower() for k in (regra.get("palavras_chave") or []) if str(k).strip()]
+                        ok_contato = (not c_vip) or c_vip in {"*", "todos", "todas"} or (c_vip in haystack)
+                        ok_kw = (not kws) or any(k in haystack for k in kws)
+                        if ok_contato and ok_kw:
+                            regra_batida = regra
+                            break
+
+                    if not regra_batida:
+                        continue
+
+                    detalhe = texto_ev
+                    if (
+                        media_type in {"audio", "image", "document"}
+                        and ev.get("hasMedia")
+                        and regra_batida.get("auto_transcrever_audio", True)
+                    ):
+                        try:
+                            m_resp = await asyncio.to_thread(
+                                httpx.get,
+                                f"{url_base}/media",
+                                params={"id": ev_id},
+                                timeout=15.0,
+                            )
+                            if m_resp.status_code == 200 and m_resp.content:
+                                ctype = m_resp.headers.get("content-type") or ""
+                                transcr = await asyncio.to_thread(
+                                    transcrever_ou_analisar_bytes_midia_sync,
+                                    m_resp.content,
+                                    ctype,
+                                    media_type,
+                                    "",
+                                )
+                                if transcr:
+                                    detalhe = f"[{media_type}] {transcr[:280]}"
+                                    await asyncio.to_thread(
+                                        httpx.post,
+                                        f"{url_base}/message-transcript",
+                                        json={"id": ev_id, "transcript": transcr},
+                                        timeout=5.0,
+                                    )
+                        except Exception:
+                            pass
+
+                    assistant._memoria_curta.registrar("JARVIS", f"[WhatsApp VIP {inst}] {remetente}: {detalhe}")
+                    try:
+                        await session.generate_reply(
+                            instructions=(
+                                f"[ALERTA WHATSAPP VIP ({inst})]: Chegou nova mensagem de '{remetente}': \"{detalhe}\". "
+                                "Avise o usuário imediatamente por voz em Português do Brasil em 1 frase curta e natural."
+                            ),
+                            tool_choice="none",
+                        )
+                    except Exception:
+                        pass
+        except asyncio.CancelledError:
+            return
+        except Exception as erro_vip:
+            logger_memoria.debug("evento=monitor_whatsapp_vip status=erro motivo=%s", erro_vip)
+
+
 async def _monitorar_chegada_emails(session: AgentSession, assistant: Assistant):
     """Monitora em segundo plano a chegada de novos e-mails no Gmail e avisa o usuário por voz quando bater com os alertas configurados."""
     inicializado = False
@@ -13174,6 +13284,7 @@ async def entrypoint(ctx: agents.JobContext):
 
     metrics_task = asyncio.create_task(_publish_system_metrics(ctx.room))
     email_watch_task = asyncio.create_task(_monitorar_chegada_emails(session, assistant))
+    wa_vip_watch_task = asyncio.create_task(_monitorar_whatsapp_vip(session, assistant))
     automacoes_watch_task = asyncio.create_task(_monitorar_automacoes_agendadas(session, assistant))
     telegram_watch_task = asyncio.create_task(power_tools.loop_ponte_telegram(_processar_comando_telegram))
     session.on(
@@ -13181,6 +13292,7 @@ async def entrypoint(ctx: agents.JobContext):
         lambda _: (
             metrics_task.cancel(),
             email_watch_task.cancel(),
+            wa_vip_watch_task.cancel(),
             automacoes_watch_task.cancel(),
             telegram_watch_task.cancel(),
         ),

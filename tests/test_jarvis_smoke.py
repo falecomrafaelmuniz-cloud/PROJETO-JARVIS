@@ -455,6 +455,65 @@ class TestJarvisIntegridade(unittest.TestCase):
         self.assertIn("Corpo escrito na hora.", mensagens)
         self.assertIn("Teste JARV 4", mensagens)
 
+    def test_10_whatsapp_pro_tools_e_alertas_vip(self) -> None:
+        import asyncio
+        from livekit.agents.llm.tool_context import is_function_tool
+
+        os.environ.setdefault("GOOGLE_API_KEY", "test-key-offline")
+        import agent as agent_mod
+        import jarvis_hub_router as hub_router
+        import jarvis_power_tools as power_tools
+        import tools_modulos.whatsapp_pro_tools as wpro
+
+        Assistant = agent_mod.Assistant
+        esperadas_pro = (
+            "analisar_midia_whatsapp",
+            "enviar_nota_voz_whatsapp",
+            "acao_mensagem_whatsapp",
+            "enviar_conteudo_especial_whatsapp",
+            "gerenciar_grupo_whatsapp",
+            "gerenciar_conversa_whatsapp",
+            "configurar_alerta_vip_whatsapp",
+            "gerenciar_instancia_whatsapp",
+        )
+        for nome in esperadas_pro:
+            member = getattr(Assistant, nome, None)
+            self.assertIsNotNone(member, f"Tool PRO ausente no Assistant: {nome}")
+            self.assertTrue(is_function_tool(member), f"{nome} precisa ser @function_tool")
+            self.assertIn(nome, hub_router.DOMINIOS_HUB["hub_whatsapp"]["tools"])
+
+        # URLs multi-instância
+        u1, p1, i1 = power_tools.obter_url_whatsapp_bridge("pessoal")
+        u2, p2, i2 = power_tools.obter_url_whatsapp_bridge("clinica")
+        self.assertEqual((u1, p1, i1), ("http://127.0.0.1:3011", 3011, "pessoal"))
+        self.assertEqual((u2, p2, i2), ("http://127.0.0.1:3012", 3012, "clinica"))
+
+        # Persistência de alertas VIP
+        orig_vip_path = wpro._CAMINHO_ALERTAS_VIP
+        try:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+                wpro._CAMINHO_ALERTAS_VIP = str(Path(td) / "alertas_whatsapp_vip.json")
+                inst = Assistant.__new__(Assistant)
+
+                async def _rodar_vip():
+                    r_add = await inst.configurar_alerta_vip_whatsapp(
+                        acao="adicionar",
+                        contato="Camille",
+                        palavras_chave="urgente, consulta",
+                        auto_transcrever_audio=True,
+                    )
+                    r_list = await inst.configurar_alerta_vip_whatsapp(acao="listar")
+                    r_rem = await inst.configurar_alerta_vip_whatsapp(acao="remover", contato="Camille")
+                    return r_add, r_list, r_rem
+
+                r_add, r_list, r_rem = asyncio.run(_rodar_vip())
+                self.assertIn("Alerta VIP configurado", r_add)
+                self.assertIn("Camille", r_list)
+                self.assertIn("urgente, consulta", r_list)
+                self.assertIn("Removida(s) 1 regra(s)", r_rem)
+        finally:
+            wpro._CAMINHO_ALERTAS_VIP = orig_vip_path
+
 
 if __name__ == "__main__":
     unittest.main()

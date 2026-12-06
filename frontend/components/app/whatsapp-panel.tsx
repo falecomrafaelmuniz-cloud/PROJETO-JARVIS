@@ -7,16 +7,20 @@ import {
   Loader2,
   LogOut,
   MessageCircle,
+  Mic,
   Paperclip,
   Phone,
   QrCode,
   RefreshCw,
+  Reply,
   Search,
   Send,
   Sparkles,
+  Trash2,
   UserPlus,
   Users,
   Volume2,
+  X,
 } from 'lucide-react';
 import { useRoomContext } from '@livekit/components-react';
 import { PanelHeaderControls, usePanelMinimized } from '@/components/app/panel-header-controls';
@@ -57,9 +61,16 @@ interface WaMessage {
   senderName: string;
   text: string;
   timestamp: number;
-  mediaType?: 'image' | 'video' | 'audio';
+  mediaType?: 'image' | 'video' | 'audio' | 'document';
+  fileName?: string;
   thumbnail?: string;
   hasMedia?: boolean;
+  quotedId?: string;
+  quotedText?: string;
+  reaction?: string;
+  edited?: boolean;
+  deleted?: boolean;
+  transcript?: string;
 }
 
 interface WhatsAppPanelProps {
@@ -90,12 +101,22 @@ function getInitials(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-function WaAvatar({ jid, name, className }: { jid: string; name: string; className?: string }) {
+function WaAvatar({
+  jid,
+  name,
+  instance = 'pessoal',
+  className,
+}: {
+  jid: string;
+  name: string;
+  instance?: 'pessoal' | 'clinica';
+  className?: string;
+}) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     setFailed(false);
-  }, [jid]);
+  }, [jid, instance]);
 
   const isGroup = jid.endsWith('@g.us');
 
@@ -111,7 +132,7 @@ function WaAvatar({ jid, name, className }: { jid: string; name: string; classNa
       {!failed && jid && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={`/api/whatsapp?action=avatar&jid=${encodeURIComponent(jid)}`}
+          src={`/api/whatsapp?action=avatar&instance=${instance}&jid=${encodeURIComponent(jid)}`}
           alt={name}
           loading="lazy"
           onError={() => setFailed(true)}
@@ -122,7 +143,7 @@ function WaAvatar({ jid, name, className }: { jid: string; name: string; classNa
   );
 }
 
-function WaMediaPreview({ msg }: { msg: WaMessage }) {
+function WaMediaPreview({ msg, instance = 'pessoal' }: { msg: WaMessage; instance?: 'pessoal' | 'clinica' }) {
   const [fullUrl, setFullUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -132,7 +153,7 @@ function WaMediaPreview({ msg }: { msg: WaMessage }) {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/whatsapp?action=media&id=${encodeURIComponent(msg.id)}`);
+      const res = await fetch(`/api/whatsapp?action=media&instance=${instance}&id=${encodeURIComponent(msg.id)}`);
       if (!res.ok) {
         setError('Mídia indisponível no cache');
         return;
@@ -147,13 +168,26 @@ function WaMediaPreview({ msg }: { msg: WaMessage }) {
     }
   };
 
+  if (msg.mediaType === 'document') {
+    return (
+      <a
+        href={`/api/whatsapp?action=media&instance=${instance}&id=${encodeURIComponent(msg.id)}&download=1`}
+        download
+        className="mt-1 mb-1 inline-flex items-center gap-2 rounded-lg border border-emerald-500/35 bg-black/40 px-3 py-1.5 text-xs text-emerald-200 hover:bg-emerald-500/20"
+      >
+        <Download className="size-3.5 text-emerald-400" />
+        Baixar {msg.fileName || 'documento'}
+      </a>
+    );
+  }
+
   if (fullUrl) {
     if (msg.mediaType === 'audio') {
       return (
         <div className="mt-1 mb-1 flex items-center gap-2 rounded-lg border border-zinc-700/60 bg-black/40 p-1.5">
           <audio src={fullUrl} controls autoPlay className="h-8 w-56 max-w-full" />
           <a
-            href={`/api/whatsapp?action=media&id=${encodeURIComponent(msg.id)}&download=1`}
+            href={`/api/whatsapp?action=media&instance=${instance}&id=${encodeURIComponent(msg.id)}&download=1`}
             download
             title="Salvar áudio"
             className="inline-flex items-center rounded-md bg-black/70 p-1.5 text-zinc-100 hover:bg-black/90"
@@ -172,7 +206,7 @@ function WaMediaPreview({ msg }: { msg: WaMessage }) {
           <img src={fullUrl} alt="Imagem do WhatsApp" className="max-h-64 max-w-full rounded-lg object-contain" />
         )}
         <a
-          href={`/api/whatsapp?action=media&id=${encodeURIComponent(msg.id)}&download=1`}
+          href={`/api/whatsapp?action=media&instance=${instance}&id=${encodeURIComponent(msg.id)}&download=1`}
           download
           title="Salvar arquivo"
           className="absolute right-1.5 bottom-1.5 inline-flex items-center gap-1 rounded-md bg-black/70 px-2 py-1 text-[10px] text-zinc-100 hover:bg-black/90"
@@ -251,6 +285,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
   const { style: dragStyle, isDragging, isResizingEdge, dragHandlers } =
     useDraggableFloating('jarvis-pos-whatsapp-v1');
 
+  const [activeInstance, setActiveInstance] = useState<'pessoal' | 'clinica'>('pessoal');
   const [status, setStatus] = useState<WaStatus>({ connected: false });
   const [leftTab, setLeftTab] = useState<'chats' | 'contacts'>('chats');
   const [search, setSearch] = useState('');
@@ -258,6 +293,8 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
   const [contacts, setContacts] = useState<WaContact[]>([]);
   const [selectedTarget, setSelectedTarget] = useState<{ jid: string; name: string; phone?: string } | null>(null);
   const [messages, setMessages] = useState<WaMessage[]>([]);
+  const [replyingTo, setReplyingTo] = useState<WaMessage | null>(null);
+  const [sendAsVoice, setSendAsVoice] = useState(false);
   const [composer, setComposer] = useState('');
   const [newNumber, setNewNumber] = useState('');
   const [sending, setSending] = useState(false);
@@ -274,7 +311,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
 
   const fetchStatus = useCallback(async () => {
     try {
-      const res = await fetch('/api/whatsapp?action=status', { cache: 'no-store' });
+      const res = await fetch(`/api/whatsapp?action=status&instance=${activeInstance}`, { cache: 'no-store' });
       if (res.ok) {
         const data = (await res.json()) as WaStatus;
         setStatus(data);
@@ -282,12 +319,12 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
       }
     } catch {}
     return null;
-  }, []);
+  }, [activeInstance]);
 
   const fetchChats = useCallback(async (q = '') => {
     try {
       const res = await fetch(
-        `/api/whatsapp?action=chats&limit=60&q=${encodeURIComponent(q)}`,
+        `/api/whatsapp?action=chats&instance=${activeInstance}&limit=60&q=${encodeURIComponent(q)}`,
         { cache: 'no-store' }
       );
       if (res.ok) {
@@ -295,12 +332,12 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
         setChats(data.chats || []);
       }
     } catch {}
-  }, []);
+  }, [activeInstance]);
 
   const fetchContacts = useCallback(async (q = '') => {
     try {
       const res = await fetch(
-        `/api/whatsapp?action=contacts&limit=120&q=${encodeURIComponent(q)}`,
+        `/api/whatsapp?action=contacts&instance=${activeInstance}&limit=120&q=${encodeURIComponent(q)}`,
         { cache: 'no-store' }
       );
       if (res.ok) {
@@ -308,13 +345,13 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
         setContacts(data.contacts || []);
       }
     } catch {}
-  }, []);
+  }, [activeInstance]);
 
   const fetchMessages = useCallback(async (toJid: string) => {
     if (!toJid) return;
     try {
       const res = await fetch(
-        `/api/whatsapp?action=messages&limit=40&to=${encodeURIComponent(toJid)}`,
+        `/api/whatsapp?action=messages&instance=${activeInstance}&limit=40&to=${encodeURIComponent(toJid)}`,
         { cache: 'no-store' }
       );
       if (res.ok) {
@@ -322,7 +359,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
         setMessages(data.messages || []);
       }
     } catch {}
-  }, []);
+  }, [activeInstance]);
 
   const refreshAll = useCallback(async () => {
     setLoading(true);
@@ -372,11 +409,12 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
 
   const handleSelectChat = async (jid: string, name: string, phone?: string) => {
     setSelectedTarget({ jid, name, phone });
+    setReplyingTo(null);
     try {
       await fetch('/api/whatsapp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'read', to: jid }),
+        body: JSON.stringify({ action: 'read', instance: activeInstance, to: jid }),
       });
       fetchChats(search);
     } catch {}
@@ -392,6 +430,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
       ? `55${digits}`
       : digits;
     setSelectedTarget({ jid: `${norm}@s.whatsapp.net`, name: `+${norm}` });
+    setReplyingTo(null);
     setNewNumber('');
   };
 
@@ -405,13 +444,16 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'send',
+          instance: activeInstance,
           to: selectedTarget.jid,
           message: text,
+          ...(replyingTo?.id ? { quotedMessageId: replyingTo.id } : {}),
         }),
       });
       const data = await res.json();
       if (res.ok && data.ok) {
         setComposer('');
+        setReplyingTo(null);
         await fetchMessages(selectedTarget.jid);
         await fetchChats(search);
       } else {
@@ -448,16 +490,20 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'send-media',
+          instance: activeInstance,
           to: selectedTarget.jid,
           base64,
           mimetype: file.type || 'application/octet-stream',
           fileName: file.name,
           caption: composer.trim(),
+          ptt: sendAsVoice,
+          ...(replyingTo?.id ? { quotedMessageId: replyingTo.id } : {}),
         }),
       });
       const data = await res.json();
       if (res.ok && data.ok) {
         setComposer('');
+        setReplyingTo(null);
         flash(`Arquivo "${file.name}" enviado!`);
         await fetchMessages(selectedTarget.jid);
         await fetchChats(search);
@@ -471,12 +517,52 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
     }
   };
 
+  const handleReactMessage = async (msg: WaMessage, emoji: string) => {
+    if (!selectedTarget) return;
+    try {
+      const res = await fetch('/api/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'react',
+          instance: activeInstance,
+          to: selectedTarget.jid,
+          messageId: msg.id,
+          emoji: msg.reaction === emoji ? '' : emoji,
+        }),
+      });
+      if (res.ok) {
+        await fetchMessages(selectedTarget.jid);
+      }
+    } catch {}
+  };
+
+  const handleDeleteMessage = async (msg: WaMessage) => {
+    if (!selectedTarget) return;
+    try {
+      const res = await fetch('/api/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'delete',
+          instance: activeInstance,
+          to: selectedTarget.jid,
+          messageId: msg.id,
+        }),
+      });
+      if (res.ok) {
+        await fetchMessages(selectedTarget.jid);
+        flash('Mensagem apagada para todos.');
+      }
+    } catch {}
+  };
+
   const handleMarkRead = async () => {
     if (!selectedTarget) return;
     await fetch('/api/whatsapp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'read', to: selectedTarget.jid }),
+      body: JSON.stringify({ action: 'read', instance: activeInstance, to: selectedTarget.jid }),
     });
     fetchChats(search);
     flash('Conversa marcada como lida.');
@@ -487,10 +573,11 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
     await fetch('/api/whatsapp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'reset-auth' }),
+      body: JSON.stringify({ action: 'reset-auth', instance: activeInstance }),
     });
     setSelectedTarget(null);
     setMessages([]);
+    setReplyingTo(null);
     setTimeout(fetchStatus, 1200);
     setLoading(false);
     flash('Sessão reiniciada. Escaneie o novo QR Code.');
@@ -558,6 +645,32 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
         </div>
 
         <div className="flex items-center gap-1.5" data-no-drag="true">
+          <div className="mr-1 inline-flex rounded-lg border border-zinc-800 bg-zinc-900/90 p-0.5 text-[10px]">
+            {(['pessoal', 'clinica'] as const).map((inst) => (
+              <button
+                key={inst}
+                type="button"
+                onClick={() => {
+                  if (inst === activeInstance) return;
+                  setActiveInstance(inst);
+                  setSelectedTarget(null);
+                  setMessages([]);
+                  setChats([]);
+                  setContacts([]);
+                  setReplyingTo(null);
+                  setStatus({ connected: false });
+                }}
+                className={cn(
+                  'rounded-md px-2 py-0.5 font-semibold transition cursor-pointer',
+                  activeInstance === inst
+                    ? 'bg-emerald-500/25 text-emerald-200'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                )}
+              >
+                {inst === 'pessoal' ? 'Pessoal' : 'Clínica'}
+              </button>
+            ))}
+          </div>
           <button
             type="button"
             onClick={refreshAll}
@@ -695,7 +808,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
                               : 'border-transparent bg-zinc-950/45 hover:border-zinc-800 hover:bg-zinc-900'
                           )}
                         >
-                          <WaAvatar jid={ch.id} name={ch.name} />
+                          <WaAvatar jid={ch.id} name={ch.name} instance={activeInstance} />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-2">
                               <span className="truncate text-xs font-semibold text-zinc-100">
@@ -736,7 +849,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
                             : 'border-transparent bg-zinc-950/45 hover:border-zinc-800 hover:bg-zinc-900'
                         )}
                       >
-                        <WaAvatar jid={c.id} name={c.name} />
+                        <WaAvatar jid={c.id} name={c.name} instance={activeInstance} />
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-xs font-semibold text-zinc-100">{c.name}</div>
                           <div className="truncate text-[10px] text-zinc-500">+{c.phone}</div>
@@ -764,7 +877,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
                     {/* Topo do Chat */}
                     <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-3.5 py-2.5">
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <WaAvatar jid={selectedTarget.jid} name={selectedTarget.name} />
+                        <WaAvatar jid={selectedTarget.jid} name={selectedTarget.name} instance={activeInstance} />
                         <div className="min-w-0">
                           <div className="truncate text-xs font-bold text-zinc-100">
                             {selectedTarget.name}
@@ -813,7 +926,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
                           <div
                             key={m.id}
                             className={cn(
-                              'flex flex-col max-w-[82%] rounded-xl px-3 py-2 text-xs',
+                              'group relative flex flex-col max-w-[84%] rounded-xl px-3 py-2 text-xs',
                               m.fromMe
                                 ? 'ml-auto border border-emerald-500/35 bg-emerald-600/20 text-emerald-50'
                                 : 'mr-auto border border-zinc-700/70 bg-zinc-950/80 text-zinc-100'
@@ -824,20 +937,93 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
                                 {m.senderName}
                               </span>
                             )}
-                            {(m.hasMedia || m.thumbnail) && <WaMediaPreview msg={m} />}
-                            {(!m.hasMedia || (m.text !== '[Imagem]' && m.text !== '[Vídeo]' && m.text !== '[Áudio]')) && (
-                              <span className="whitespace-pre-wrap break-words">{m.text}</span>
+                            {m.quotedText && (
+                              <div className="mb-1 rounded-md border-l-2 border-emerald-400 bg-black/35 px-2 py-1 text-[10px] text-zinc-300 line-clamp-2">
+                                {m.quotedText}
+                              </div>
                             )}
-                            <span className="mt-1 self-end text-[9px] text-zinc-400">
-                              {formatTime(m.timestamp)}
-                            </span>
+                            {(m.hasMedia || m.thumbnail) && !m.deleted && (
+                              <WaMediaPreview msg={m} instance={activeInstance} />
+                            )}
+                            {(!m.hasMedia || (m.text !== '[Imagem]' && m.text !== '[Vídeo]' && m.text !== '[Áudio]')) && (
+                              <span className={cn('whitespace-pre-wrap break-words', m.deleted && 'italic text-zinc-400')}>
+                                {m.deleted ? 'Mensagem apagada' : m.text}
+                              </span>
+                            )}
+                            {m.transcript && !m.deleted && (
+                              <div className="mt-1 rounded-md border border-cyan-500/25 bg-cyan-950/35 px-2 py-1 text-[10px] text-cyan-100">
+                                <span className="font-semibold text-cyan-300">IA:</span> {m.transcript}
+                              </div>
+                            )}
+                            <div className="mt-1 flex items-center justify-between gap-3">
+                              <div className="flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
+                                <button
+                                  type="button"
+                                  onClick={() => setReplyingTo(m)}
+                                  title="Responder citando"
+                                  className="rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-emerald-300 cursor-pointer"
+                                >
+                                  <Reply className="size-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleReactMessage(m, '👍')}
+                                  title="Reagir com 👍"
+                                  className="rounded px-1 text-[10px] hover:bg-white/10 cursor-pointer"
+                                >
+                                  👍
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleReactMessage(m, '❤️')}
+                                  title="Reagir com ❤️"
+                                  className="rounded px-1 text-[10px] hover:bg-white/10 cursor-pointer"
+                                >
+                                  ❤️
+                                </button>
+                                {m.fromMe && !m.deleted && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteMessage(m)}
+                                    title="Apagar mensagem"
+                                    className="rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-rose-300 cursor-pointer"
+                                  >
+                                    <Trash2 className="size-3" />
+                                  </button>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1.5 text-[9px] text-zinc-400">
+                                {m.reaction && (
+                                  <span className="rounded-full bg-zinc-900/90 px-1.5 py-0.2 text-[10px]">
+                                    {m.reaction}
+                                  </span>
+                                )}
+                                {m.edited && <span>(editada)</span>}
+                                <span>{formatTime(m.timestamp)}</span>
+                              </div>
+                            </div>
                           </div>
                         ))
                       )}
                       <div ref={messagesEndRef} />
                     </div>
 
-                    {/* Composer */}
+                    {/* Reply preview + Composer */}
+                    {replyingTo && (
+                      <div className="flex items-center justify-between gap-2 border-t border-zinc-800 bg-zinc-950/80 px-3 py-1.5 text-[11px] text-zinc-300">
+                        <div className="min-w-0 truncate">
+                          <span className="font-semibold text-emerald-400">Respondendo: </span>
+                          {replyingTo.text || replyingTo.senderName}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setReplyingTo(null)}
+                          className="rounded p-0.5 text-zinc-400 hover:text-zinc-100 cursor-pointer"
+                        >
+                          <X className="size-3.5" />
+                        </button>
+                      </div>
+                    )}
                     <div className="flex items-end gap-2 border-t border-zinc-800 p-2.5">
                       <input
                         ref={fileInputRef}
@@ -847,9 +1033,22 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
                       />
                       <button
                         type="button"
+                        onClick={() => setSendAsVoice((v) => !v)}
+                        title={sendAsVoice ? 'Enviar áudios como Nota de Voz (PTT ativo)' : 'Ativar envio de áudio como Nota de Voz (PTT)'}
+                        className={cn(
+                          'inline-flex size-9 shrink-0 items-center justify-center rounded-xl border transition cursor-pointer',
+                          sendAsVoice
+                            ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                            : 'border-zinc-700 bg-zinc-950/80 text-zinc-400 hover:text-zinc-200'
+                        )}
+                      >
+                        <Mic className="size-4" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => fileInputRef.current?.click()}
                         disabled={sending}
-                        title="Enviar imagem, áudio, vídeo ou documento"
+                        title={sendAsVoice ? 'Selecionar áudio para Nota de Voz (ou arquivo)' : 'Enviar imagem, áudio, vídeo ou documento'}
                         className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-950/80 text-zinc-300 hover:border-emerald-500/50 hover:text-emerald-200 disabled:opacity-50 cursor-pointer"
                       >
                         <Paperclip className="size-4" />

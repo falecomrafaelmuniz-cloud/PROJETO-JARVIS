@@ -6,43 +6,59 @@ import { ensureLocalRequest } from '@/lib/local-api-guard';
 
 export const revalidate = 0;
 
-const BRIDGE_URL = 'http://127.0.0.1:3011';
+function resolveBridgeConfig(rawInstance?: string | null): {
+  instance: 'pessoal' | 'clinica';
+  port: number;
+  baseUrl: string;
+} {
+  const norm = String(rawInstance || 'pessoal').toLowerCase().trim();
+  if (norm === 'clinica' || norm === 'clínica' || norm === '2') {
+    return { instance: 'clinica', port: 3012, baseUrl: 'http://127.0.0.1:3012' };
+  }
+  return { instance: 'pessoal', port: 3011, baseUrl: 'http://127.0.0.1:3011' };
+}
 
-async function isBridgeUp(): Promise<boolean> {
+async function isBridgeUp(baseUrl: string): Promise<boolean> {
   try {
-    const res = await fetch(`${BRIDGE_URL}/status`, { cache: 'no-store' });
+    const res = await fetch(`${baseUrl}/status`, { cache: 'no-store' });
     return res.ok;
   } catch {
     return false;
   }
 }
 
-async function ensureBridge(): Promise<boolean> {
-  if (await isBridgeUp()) return true;
+async function ensureBridge(rawInstance?: string | null): Promise<{ up: boolean; baseUrl: string }> {
+  const cfg = resolveBridgeConfig(rawInstance);
+  if (await isBridgeUp(cfg.baseUrl)) return { up: true, baseUrl: cfg.baseUrl };
   const candidates = [
     path.resolve(process.cwd(), '..', 'backend', 'whatsapp_bridge'),
     path.resolve(process.cwd(), 'backend', 'whatsapp_bridge'),
   ];
   const bridgeDir = candidates.find((d) => fs.existsSync(path.join(d, 'server.mjs')));
-  if (!bridgeDir) return false;
+  if (!bridgeDir) return { up: false, baseUrl: cfg.baseUrl };
 
   try {
     const child = spawn('node', ['server.mjs'], {
       cwd: bridgeDir,
+      env: {
+        ...process.env,
+        JARVIS_WA_PORT: String(cfg.port),
+        JARVIS_WA_INSTANCE: cfg.instance,
+      },
       detached: true,
       stdio: 'ignore',
       windowsHide: true,
     });
     child.unref();
   } catch {
-    return false;
+    return { up: false, baseUrl: cfg.baseUrl };
   }
 
   for (let i = 0; i < 12; i++) {
     await new Promise((r) => setTimeout(r, 350));
-    if (await isBridgeUp()) return true;
+    if (await isBridgeUp(cfg.baseUrl)) return { up: true, baseUrl: cfg.baseUrl };
   }
-  return false;
+  return { up: false, baseUrl: cfg.baseUrl };
 }
 
 export async function GET(req: NextRequest) {
@@ -50,14 +66,15 @@ export async function GET(req: NextRequest) {
   if (denied) return denied;
   const { searchParams } = new URL(req.url);
   const action = searchParams.get('action') || 'status';
-  const up = await ensureBridge();
+  const instanceParam = searchParams.get('instance') || 'pessoal';
+  const { up, baseUrl } = await ensureBridge(instanceParam);
   if (!up) {
     return NextResponse.json({ ok: false, error: 'BRIDGE_UNAVAILABLE' }, { status: 503 });
   }
 
-  const forward = new URL(`${BRIDGE_URL}/${action}`);
+  const forward = new URL(`${baseUrl}/${action}`);
   searchParams.forEach((val, key) => {
-    if (key !== 'action') forward.searchParams.set(key, val);
+    if (key !== 'action' && key !== 'instance') forward.searchParams.set(key, val);
   });
 
   try {
@@ -104,15 +121,15 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const denied = ensureLocalRequest(req);
   if (denied) return denied;
-  const up = await ensureBridge();
-  if (!up) {
-    return NextResponse.json({ ok: false, error: 'BRIDGE_UNAVAILABLE' }, { status: 503 });
-  }
-
   try {
-    const body = await req.json();
+    const body = (await req.json()) as Record<string, unknown>;
     const action = String(body?.action || 'send');
-    const res = await fetch(`${BRIDGE_URL}/${action}`, {
+    const instanceParam = String(body?.instance || new URL(req.url).searchParams.get('instance') || 'pessoal');
+    const { up, baseUrl } = await ensureBridge(instanceParam);
+    if (!up) {
+      return NextResponse.json({ ok: false, error: 'BRIDGE_UNAVAILABLE' }, { status: 503 });
+    }
+    const res = await fetch(`${baseUrl}/${action}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),

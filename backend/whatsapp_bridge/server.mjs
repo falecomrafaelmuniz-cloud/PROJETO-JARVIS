@@ -2,6 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 import pino from 'pino';
 import QRCode from 'qrcode';
 import makeWASocket, {
@@ -12,12 +13,50 @@ import makeWASocket, {
   downloadMediaMessage,
 } from '@whiskeysockets/baileys';
 
-const PORT = Number(process.env.JARVIS_WA_PORT || 3011);
-const AUTH_DIR = path.join(process.env.LOCALAPPDATA || os.homedir(), 'Jarvis', 'whatsapp_auth');
+const INSTANCE = (String(process.env.JARVIS_WA_INSTANCE || 'pessoal').toLowerCase().trim().replace(/[^a-z0-9_-]/g, '') || 'pessoal');
+const PORT = Number(process.env.JARVIS_WA_PORT || (INSTANCE === 'clinica' ? 3012 : 3011));
+const AUTH_DIR = path.join(
+  process.env.LOCALAPPDATA || os.homedir(),
+  'Jarvis',
+  INSTANCE === 'pessoal' ? 'whatsapp_auth' : `whatsapp_auth_${INSTANCE}`
+);
 const CACHE_FILE = path.join(AUTH_DIR, 'store_cache.json');
 const MEDIA_CACHE_FILE = path.join(AUTH_DIR, 'media_cache.json');
+const DB_FILE = path.join(AUTH_DIR, 'whatsapp_history.db');
+const BOOT_TS_SEC = Math.floor(Date.now() / 1000);
 
 fs.mkdirSync(AUTH_DIR, { recursive: true });
+
+let db = null;
+try {
+  db = new DatabaseSync(DB_FILE);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS messages (
+      id TEXT PRIMARY KEY,
+      jid TEXT NOT NULL,
+      from_me INTEGER DEFAULT 0,
+      sender_name TEXT DEFAULT '',
+      text TEXT DEFAULT '',
+      timestamp INTEGER DEFAULT 0,
+      media_type TEXT DEFAULT '',
+      mimetype TEXT DEFAULT '',
+      file_name TEXT DEFAULT '',
+      has_media INTEGER DEFAULT 0,
+      quoted_id TEXT DEFAULT '',
+      quoted_text TEXT DEFAULT '',
+      reaction TEXT DEFAULT '',
+      edited INTEGER DEFAULT 0,
+      deleted INTEGER DEFAULT 0,
+      transcript TEXT DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_messages_jid_ts ON messages(jid, timestamp);
+    CREATE INDEX IF NOT EXISTS idx_messages_ts ON messages(timestamp);
+  `);
+} catch (err) {
+  db = null;
+  console.warn('SQLite indisponivel no WhatsApp Bridge:', err?.message || err);
+}
 
 const logger = pino({ level: 'silent' });
 
@@ -32,13 +71,150 @@ const state = {
   contacts: new Map(), // jid -> { id, name, notify, lid }
   lidToJid: new Map(), // lid -> s.whatsapp.net jid
   chats: new Map(), // jid -> { id, name, subject, unreadCount, timestamp, lastMessage }
-  messages: [], // { id, jid, fromMe, senderName, text, timestamp, mediaType?, thumbnail?, hasMedia? }
+  messages: [], // { id, jid, fromMe, senderName, text, timestamp, ... }
   avatars: new Map(), // jid -> { buf: Buffer | null, contentType: string, ts: number }
   rawMediaMessages: new Map(), // msgId -> raw Baileys msg (on-demand download)
+  rawMessages: new Map(), // msgId -> raw Baileys msg (reply/forward/react/edit/delete)
   downloadedMedia: new Map(), // msgId -> { buf: Buffer, contentType: string }
+  incomingEvents: [], // mensagens recebidas recentes para alertas VIP
   reconnecting: false,
 };
 const avatarInFlight = new Map();
+
+function dbUpsertMessage(m) {
+  if (!db || !m?.id || !m?.jid) return;
+  try {
+    const stmt = db.prepare(`
+      INSERT INTO messages (
+        id, jid, from_me, sender_name, text, timestamp,
+        media_type, mimetype, file_name, has_media,
+        quoted_id, quoted_text, reaction, edited, deleted, transcript
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        sender_name = CASE WHEN excluded.sender_name != '' THEN excluded.sender_name ELSE messages.sender_name END,
+        text = CASE WHEN excluded.text != '' THEN excluded.text ELSE messages.text END,
+        timestamp = MAX(messages.timestamp, excluded.timestamp),
+        media_type = CASE WHEN excluded.media_type != '' THEN excluded.media_type ELSE messages.media_type END,
+        mimetype = CASE WHEN excluded.mimetype != '' THEN excluded.mimetype ELSE messages.mimetype END,
+        file_name = CASE WHEN excluded.file_name != '' THEN excluded.file_name ELSE messages.file_name END,
+        has_media = MAX(messages.has_media, excluded.has_media),
+        quoted_id = CASE WHEN excluded.quoted_id != '' THEN excluded.quoted_id ELSE messages.quoted_id END,
+        quoted_text = CASE WHEN excluded.quoted_text != '' THEN excluded.quoted_text ELSE messages.quoted_text END,
+        reaction = CASE WHEN excluded.reaction != '' THEN excluded.reaction ELSE messages.reaction END,
+        edited = MAX(messages.edited, excluded.edited),
+        deleted = MAX(messages.deleted, excluded.deleted),
+        transcript = CASE WHEN excluded.transcript != '' THEN excluded.transcript ELSE messages.transcript END
+    `);
+    stmt.run(
+      String(m.id),
+      String(m.jid),
+      m.fromMe ? 1 : 0,
+      String(m.senderName || ''),
+      String(m.text || ''),
+      Number(m.timestamp || 0),
+      String(m.mediaType || ''),
+      String(m.mimetype || ''),
+      String(m.fileName || ''),
+      m.hasMedia ? 1 : 0,
+      String(m.quotedId || ''),
+      String(m.quotedText || ''),
+      String(m.reaction || ''),
+      m.edited ? 1 : 0,
+      m.deleted ? 1 : 0,
+      String(m.transcript || '')
+    );
+  } catch {}
+}
+
+function rowToUiMessage(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    jid: row.jid,
+    fromMe: Boolean(row.from_me),
+    senderName: row.sender_name || '',
+    text: row.text || '',
+    timestamp: Number(row.timestamp || 0),
+    ...(row.media_type ? { mediaType: row.media_type } : {}),
+    ...(row.mimetype ? { mimetype: row.mimetype } : {}),
+    ...(row.file_name ? { fileName: row.file_name } : {}),
+    ...(row.has_media ? { hasMedia: true } : {}),
+    ...(row.quoted_id ? { quotedId: row.quoted_id } : {}),
+    ...(row.quoted_text ? { quotedText: row.quoted_text } : {}),
+    ...(row.reaction ? { reaction: row.reaction } : {}),
+    ...(row.edited ? { edited: true } : {}),
+    ...(row.deleted ? { deleted: true } : {}),
+    ...(row.transcript ? { transcript: row.transcript } : {}),
+  };
+}
+
+function dbQueryMessages(jidsList = null, limit = 20) {
+  if (!db) return null;
+  try {
+    let rows;
+    if (Array.isArray(jidsList) && jidsList.length > 0) {
+      const ph = jidsList.map(() => '?').join(',');
+      rows = db
+        .prepare(`SELECT * FROM messages WHERE jid IN (${ph}) ORDER BY timestamp DESC LIMIT ?`)
+        .all(...jidsList, limit);
+    } else {
+      rows = db.prepare(`SELECT * FROM messages ORDER BY timestamp DESC LIMIT ?`).all(limit);
+    }
+    return rows.reverse().map(rowToUiMessage).filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+
+function dbSearchMessages(q, jidsList = null, limit = 20) {
+  if (!db || !q) return null;
+  try {
+    const like = `%${q}%`;
+    let rows;
+    if (Array.isArray(jidsList) && jidsList.length > 0) {
+      const ph = jidsList.map(() => '?').join(',');
+      rows = db
+        .prepare(
+          `SELECT * FROM messages WHERE jid IN (${ph}) AND (LOWER(text) LIKE LOWER(?) OR LOWER(transcript) LIKE LOWER(?)) ORDER BY timestamp DESC LIMIT ?`
+        )
+        .all(...jidsList, like, like, limit);
+    } else {
+      rows = db
+        .prepare(
+          `SELECT * FROM messages WHERE LOWER(text) LIKE LOWER(?) OR LOWER(transcript) LIKE LOWER(?) ORDER BY timestamp DESC LIMIT ?`
+        )
+        .all(like, like, limit);
+    }
+    return rows.reverse().map(rowToUiMessage).filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+
+function dbGetMessageById(id) {
+  if (!db || !id) return null;
+  try {
+    const row = db.prepare(`SELECT * FROM messages WHERE id = ?`).get(String(id));
+    return rowToUiMessage(row);
+  } catch {
+    return null;
+  }
+}
+
+function updateMessageInMemoryAndDb(id, patch = {}) {
+  if (!id) return;
+  const idx = state.messages.findIndex((x) => x.id === id);
+  if (idx !== -1) {
+    state.messages[idx] = { ...state.messages[idx], ...patch };
+    dbUpsertMessage(state.messages[idx]);
+    scheduleSaveCache();
+  } else {
+    const row = dbGetMessageById(id);
+    if (row) {
+      dbUpsertMessage({ ...row, ...patch });
+    }
+  }
+}
 
 function normText(v) {
   return String(v || '')
@@ -194,6 +370,15 @@ function loadCache() {
       state.messages = raw.messages
         .map((m) => ({ ...m, timestamp: toUnixSec(m.timestamp, 0) }))
         .slice(-8000);
+      for (const m of state.messages) {
+        dbUpsertMessage(m);
+      }
+    }
+    if (db) {
+      const dbMsgs = dbQueryMessages(null, 8000);
+      if (Array.isArray(dbMsgs) && dbMsgs.length > state.messages.length) {
+        state.messages = dbMsgs;
+      }
     }
     if (fs.existsSync(MEDIA_CACHE_FILE)) {
       const mRaw = JSON.parse(fs.readFileSync(MEDIA_CACHE_FILE, 'utf8'));
@@ -234,7 +419,8 @@ function extractMediaMeta(msg) {
   const img = m.imageMessage;
   const vid = m.videoMessage;
   const aud = m.audioMessage;
-  const media = img || vid || aud;
+  const doc = m.documentMessage || m.documentWithCaptionMessage?.message?.documentMessage;
+  const media = img || vid || aud || doc;
   if (!media) return null;
   let thumbnail = '';
   if (media.jpegThumbnail) {
@@ -243,9 +429,19 @@ function extractMediaMeta(msg) {
       if (b64) thumbnail = `data:image/jpeg;base64,${b64}`;
     } catch {}
   }
+  const mediaType = img ? 'image' : vid ? 'video' : aud ? 'audio' : 'document';
   return {
-    mediaType: img ? 'image' : vid ? 'video' : 'audio',
-    mimetype: media.mimetype || (img ? 'image/jpeg' : vid ? 'video/mp4' : 'audio/ogg; codecs=opus'),
+    mediaType,
+    mimetype:
+      media.mimetype ||
+      (img
+        ? 'image/jpeg'
+        : vid
+          ? 'video/mp4'
+          : aud
+            ? 'audio/ogg; codecs=opus'
+            : 'application/pdf'),
+    fileName: doc?.fileName || '',
     thumbnail,
     hasMedia: true,
   };
@@ -254,18 +450,48 @@ function extractMediaMeta(msg) {
 function extractMessageText(msg) {
   const m = msg?.message;
   if (!m) return '';
+  if (m.protocolMessage?.type === 0) return '[Mensagem apagada]';
+  const doc = m.documentMessage || m.documentWithCaptionMessage?.message?.documentMessage;
+  const docName = doc?.fileName ? ` (${doc.fileName})` : '';
   return (
     m.conversation ||
     m.extendedTextMessage?.text ||
     m.imageMessage?.caption ||
     m.videoMessage?.caption ||
     m.documentMessage?.caption ||
+    doc?.caption ||
+    m.editedMessage?.message?.protocolMessage?.editedMessage?.conversation ||
+    m.editedMessage?.message?.protocolMessage?.editedMessage?.extendedTextMessage?.text ||
+    (m.pollCreationMessage?.name ? `[Enquete] ${m.pollCreationMessage.name}` : '') ||
+    (m.locationMessage ? `[Localização] ${m.locationMessage.name || m.locationMessage.address || ''}`.trim() : '') ||
+    (m.contactMessage?.displayName ? `[Contato] ${m.contactMessage.displayName}` : '') ||
     (m.audioMessage ? '[Áudio]' : '') ||
     (m.imageMessage ? '[Imagem]' : '') ||
     (m.videoMessage ? '[Vídeo]' : '') ||
-    (m.documentMessage ? '[Documento]' : '') ||
+    (doc ? `[Documento${docName}]` : '') ||
     ''
   );
+}
+
+function extractQuotedInfo(msg) {
+  const ctx =
+    msg?.message?.extendedTextMessage?.contextInfo ||
+    msg?.message?.imageMessage?.contextInfo ||
+    msg?.message?.videoMessage?.contextInfo ||
+    msg?.message?.audioMessage?.contextInfo ||
+    msg?.message?.documentMessage?.contextInfo;
+  if (!ctx?.stanzaId) return { quotedId: '', quotedText: '' };
+  const qm = ctx.quotedMessage || {};
+  const qText =
+    qm.conversation ||
+    qm.extendedTextMessage?.text ||
+    qm.imageMessage?.caption ||
+    qm.videoMessage?.caption ||
+    (qm.audioMessage ? '[Áudio]' : qm.imageMessage ? '[Imagem]' : '');
+  return {
+    quotedId: String(ctx.stanzaId || ''),
+    quotedText: String(qText || '').slice(0, 180),
+  };
 }
 
 function isFallbackName(name, jid) {
@@ -365,6 +591,14 @@ function recordMessages(msgs) {
     if (text) {
       const id = msg.key?.id || `${ts}-${Math.random()}`;
       const mediaMeta = extractMediaMeta(msg);
+      const quotedInfo = extractQuotedInfo(msg);
+      if (msg?.key) {
+        state.rawMessages.set(id, msg);
+        if (state.rawMessages.size > 3000) {
+          const oldestRaw = state.rawMessages.keys().next().value;
+          if (oldestRaw) state.rawMessages.delete(oldestRaw);
+        }
+      }
       if (mediaMeta) {
         state.rawMediaMessages.set(id, msg);
         if (state.rawMediaMessages.size > 2000) {
@@ -374,29 +608,52 @@ function recordMessages(msgs) {
       }
       const existingMsg = state.messages.find((x) => x.id === id);
       if (!existingMsg) {
-        state.messages.push({
+        const entry = {
           id,
           jid: cleanJid,
           fromMe: Boolean(msg.key?.fromMe),
           senderName: msg.key?.fromMe ? state.selfName || 'Você' : senderName,
           text,
           timestamp: ts,
+          ...(quotedInfo.quotedId ? quotedInfo : {}),
           ...(mediaMeta
             ? {
                 mediaType: mediaMeta.mediaType,
+                mimetype: mediaMeta.mimetype,
+                ...(mediaMeta.fileName ? { fileName: mediaMeta.fileName } : {}),
                 thumbnail: mediaMeta.thumbnail,
                 hasMedia: true,
               }
             : {}),
-        });
+        };
+        state.messages.push(entry);
+        dbUpsertMessage(entry);
+        if (!entry.fromMe && ts >= BOOT_TS_SEC - 30) {
+          state.incomingEvents.push({
+            id: entry.id,
+            jid: entry.jid,
+            chatName: displayNameForJid(cleanJid),
+            senderName: entry.senderName,
+            text: entry.text,
+            timestamp: entry.timestamp,
+            mediaType: entry.mediaType || '',
+            hasMedia: Boolean(entry.hasMedia),
+          });
+          if (state.incomingEvents.length > 200) {
+            state.incomingEvents = state.incomingEvents.slice(-200);
+          }
+        }
         if (state.messages.length > 8500) {
           state.messages.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
           state.messages = state.messages.slice(-8000);
         }
       } else if (mediaMeta && !existingMsg.hasMedia) {
         existingMsg.mediaType = mediaMeta.mediaType;
+        existingMsg.mimetype = mediaMeta.mimetype;
+        if (mediaMeta.fileName) existingMsg.fileName = mediaMeta.fileName;
         existingMsg.thumbnail = mediaMeta.thumbnail;
         existingMsg.hasMedia = true;
+        dbUpsertMessage(existingMsg);
       }
     }
     changed = true;
@@ -579,6 +836,34 @@ async function startSocket() {
     sock.ev.on('messages.upsert', ({ messages }) => {
       recordMessages(messages);
     });
+
+    sock.ev.on('messages.update', (updates) => {
+      for (const up of updates || []) {
+        const mid = up?.key?.id;
+        if (!mid) continue;
+        const editedProto = up?.update?.message?.editedMessage?.message?.protocolMessage;
+        const editedText =
+          editedProto?.editedMessage?.conversation ||
+          editedProto?.editedMessage?.extendedTextMessage?.text ||
+          '';
+        if (editedText) {
+          updateMessageInMemoryAndDb(mid, { text: editedText, edited: true });
+        }
+        if (up?.update?.message === null || up?.update?.messageStubType === 68) {
+          updateMessageInMemoryAndDb(mid, { deleted: true, text: '[Mensagem apagada]' });
+        }
+      }
+    });
+
+    sock.ev.on('messages.reaction', (reactions) => {
+      for (const r of reactions || []) {
+        const mid = r?.key?.id;
+        const emoji = r?.reaction?.text ?? '';
+        if (mid) {
+          updateMessageInMemoryAndDb(mid, { reaction: String(emoji) });
+        }
+      }
+    });
   } finally {
     state.reconnecting = false;
   }
@@ -704,6 +989,79 @@ function sendJson(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
+async function simulatePresence(jid, presenceType = 'composing', ms = 320) {
+  if (!state.connected || !state.sock || !jid) return;
+  try {
+    await state.sock.sendPresenceUpdate(presenceType, jid);
+    if (ms > 0) {
+      await new Promise((r) => setTimeout(r, ms));
+    }
+    await state.sock.sendPresenceUpdate('paused', jid);
+  } catch {}
+}
+
+function jidSetForTarget(targetJid) {
+  const jids = new Set([targetJid]);
+  if (targetJid.endsWith('@lid')) {
+    const linked = state.lidToJid.get(targetJid);
+    if (linked) jids.add(linked);
+  } else {
+    const c = state.contacts.get(targetJid);
+    if (c?.lid) jids.add(jidNormalizedUser(c.lid));
+  }
+  return Array.from(jids);
+}
+
+function findMessageKeyAndRaw(messageId, fallbackJid = '') {
+  const raw = state.rawMessages.get(messageId) || state.rawMediaMessages.get(messageId);
+  if (raw?.key) {
+    return { key: raw.key, raw };
+  }
+  const cached = state.messages.find((m) => m.id === messageId) || dbGetMessageById(messageId);
+  if (cached) {
+    return {
+      key: {
+        remoteJid: cached.jid || fallbackJid,
+        id: cached.id,
+        fromMe: Boolean(cached.fromMe),
+      },
+      raw: null,
+      cached,
+    };
+  }
+  if (fallbackJid && messageId) {
+    return {
+      key: { remoteJid: fallbackJid, id: messageId, fromMe: true },
+      raw: null,
+    };
+  }
+  return null;
+}
+
+async function resolveParticipantJids(input) {
+  const rawList = Array.isArray(input)
+    ? input
+    : String(input || '')
+        .split(/[;,]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+  const resolved = [];
+  for (const item of rawList) {
+    if (item.includes('@s.whatsapp.net')) {
+      resolved.push(jidNormalizedUser(item));
+      continue;
+    }
+    const target = await resolveTargetJid(item);
+    if (target?.jid) {
+      const canonical = resolveCanonicalJid(target.jid);
+      if (canonical && !canonical.endsWith('@g.us')) {
+        resolved.push(canonical);
+      }
+    }
+  }
+  return Array.from(new Set(resolved));
+}
+
 loadCache();
 startSocket();
 
@@ -717,6 +1075,9 @@ const server = http.createServer(async (req, res) => {
     }
     return sendJson(res, 200, {
       connected: state.connected,
+      instance: INSTANCE,
+      port: PORT,
+      dbEnabled: Boolean(db),
       phone: state.selfJid ? state.selfJid.split('@')[0] : '',
       name: state.selfName,
       hasQr: Boolean(state.qrDataUrl),
@@ -765,6 +1126,8 @@ const server = http.createServer(async (req, res) => {
     const body = await readJsonBody(req);
     const to = String(body.to || '').trim();
     const message = String(body.message || '').trim();
+    const quotedMessageId = String(body.quotedMessageId || '').trim();
+    const simulateTyping = body.simulateTyping !== false;
     if (!to || !message) {
       return sendJson(res, 400, { ok: false, error: 'MISSING_PARAMS' });
     }
@@ -773,12 +1136,46 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 404, { ok: false, error: 'CONTACT_NOT_FOUND' });
     }
     try {
-      const sent = await state.sock.sendMessage(target.jid, { text: message });
-      recordMessages([{
+      if (simulateTyping) {
+        await simulatePresence(target.jid, 'composing', 300);
+      }
+      const msgPayload = { text: message };
+      if (body.mentions) {
+        const mentionJids = await resolveParticipantJids(body.mentions);
+        if (mentionJids.length > 0) msgPayload.mentions = mentionJids;
+      }
+      const sendOpts = {};
+      if (quotedMessageId) {
+        const ref = findMessageKeyAndRaw(quotedMessageId, target.jid);
+        if (ref?.raw) {
+          sendOpts.quoted = ref.raw;
+        } else if (ref?.key) {
+          sendOpts.quoted = {
+            key: ref.key,
+            message: { conversation: ref.cached?.text || '' },
+          };
+        }
+      }
+      const sent = await state.sock.sendMessage(target.jid, msgPayload, sendOpts);
+      const sentMsgObj = {
         key: { id: sent?.key?.id, remoteJid: target.jid, fromMe: true },
-        message: { conversation: message },
+        message: {
+          conversation: message,
+          ...(quotedMessageId
+            ? {
+                extendedTextMessage: {
+                  text: message,
+                  contextInfo: {
+                    stanzaId: quotedMessageId,
+                    quotedMessage: { conversation: sendOpts.quoted?.message?.conversation || '' },
+                  },
+                },
+              }
+            : {}),
+        },
         messageTimestamp: Math.floor(Date.now() / 1000),
-      }]);
+      };
+      recordMessages([sentMsgObj]);
       return sendJson(res, 200, {
         ok: true,
         jid: target.jid,
@@ -840,7 +1237,13 @@ const server = http.createServer(async (req, res) => {
                 ? 'm4a'
                 : cached.contentType.includes('wav')
                   ? 'wav'
-                  : 'jpg';
+                  : cached.contentType.includes('pdf')
+                    ? 'pdf'
+                    : cached.contentType.includes('wordprocessingml')
+                      ? 'docx'
+                      : cached.contentType.includes('spreadsheetml')
+                        ? 'xlsx'
+                        : 'jpg';
     const headers = {
       'Content-Type': cached.contentType,
       'Cache-Control': 'public, max-age=3600',
@@ -1009,6 +1412,8 @@ const server = http.createServer(async (req, res) => {
     const mimetype = String(body.mimetype || 'application/octet-stream');
     const fileName = String(body.fileName || 'arquivo');
     const caption = String(body.caption || '');
+    const ptt = Boolean(body.ptt || body.asVoice);
+    const quotedMessageId = String(body.quotedMessageId || '').trim();
     if (!to || !b64) {
       return sendJson(res, 400, { ok: false, error: 'MISSING_PARAMS' });
     }
@@ -1024,17 +1429,25 @@ const server = http.createServer(async (req, res) => {
       } else if (mimetype.startsWith('video/')) {
         payload = { video: buf, caption, mimetype };
       } else if (mimetype.startsWith('audio/')) {
-        payload = { audio: buf, mimetype, ptt: false };
+        if (ptt) {
+          await simulatePresence(target.jid, 'recording', 450);
+        }
+        payload = { audio: buf, mimetype: ptt ? 'audio/ogg; codecs=opus' : mimetype, ptt };
       } else {
         payload = { document: buf, mimetype, fileName, caption };
       }
-      const sent = await state.sock.sendMessage(target.jid, payload);
+      const sendOpts = {};
+      if (quotedMessageId) {
+        const ref = findMessageKeyAndRaw(quotedMessageId, target.jid);
+        if (ref?.raw) sendOpts.quoted = ref.raw;
+      }
+      const sent = await state.sock.sendMessage(target.jid, payload, sendOpts);
       recordMessages([{
         key: { id: sent?.key?.id, remoteJid: target.jid, fromMe: true },
-        message: { conversation: caption || `[Arquivo: ${fileName}]` },
+        message: { conversation: caption || (ptt ? '[Áudio de voz]' : `[Arquivo: ${fileName}]`) },
         messageTimestamp: Math.floor(Date.now() / 1000),
       }]);
-      return sendJson(res, 200, { ok: true, jid: target.jid, name: target.name, messageId: sent?.key?.id || '' });
+      return sendJson(res, 200, { ok: true, jid: target.jid, name: target.name, messageId: sent?.key?.id || '', ptt });
     } catch (err) {
       return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
     }
@@ -1130,34 +1543,38 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'GET' && url.pathname === '/search-messages') {
-    const q = normText(url.searchParams.get('q') || '');
+    const qRaw = String(url.searchParams.get('q') || '').trim();
+    const q = normText(qRaw);
     const to = (url.searchParams.get('to') || '').trim();
-    const limit = Math.min(Number(url.searchParams.get('limit') || 15), 50);
+    const limit = Math.min(Number(url.searchParams.get('limit') || 15), 80);
     if (!q) {
       return sendJson(res, 400, { ok: false, error: 'MISSING_QUERY' });
     }
-    let list = state.messages;
+    let filterJids = null;
     if (to) {
       const target = await resolveTargetJid(to);
       if (target) {
-        const jids = new Set([target.jid]);
-        if (target.jid.endsWith('@lid')) {
-          const linked = state.lidToJid.get(target.jid);
-          if (linked) jids.add(linked);
-        } else {
-          const c = state.contacts.get(target.jid);
-          if (c?.lid) jids.add(jidNormalizedUser(c.lid));
-        }
-        list = list.filter((m) => jids.has(m.jid));
+        filterJids = jidSetForTarget(target.jid);
       }
     }
-    const matches = list
-      .filter((m) => normText(m.text).includes(q))
-      .slice(-limit)
-      .map((m) => ({
-        ...m,
-        chatName: displayNameForJid(m.jid),
-      }));
+    let matches = [];
+    const dbHits = dbSearchMessages(qRaw, filterJids, limit);
+    if (Array.isArray(dbHits) && dbHits.length > 0) {
+      matches = dbHits.map((m) => ({ ...m, chatName: displayNameForJid(m.jid) }));
+    } else {
+      let list = state.messages;
+      if (filterJids) {
+        const set = new Set(filterJids);
+        list = list.filter((m) => set.has(m.jid));
+      }
+      matches = list
+        .filter((m) => normText(m.text).includes(q) || normText(m.transcript).includes(q))
+        .slice(-limit)
+        .map((m) => ({
+          ...m,
+          chatName: displayNameForJid(m.jid),
+        }));
+    }
     return sendJson(res, 200, { ok: true, connected: state.connected, messages: matches, total: matches.length });
   }
 
@@ -1166,7 +1583,7 @@ const server = http.createServer(async (req, res) => {
       await state.sock?.logout();
     } catch {}
     for (const f of fs.readdirSync(AUTH_DIR)) {
-      if (f !== 'store_cache.json') {
+      if (f !== 'store_cache.json' && !f.startsWith('whatsapp_history.db')) {
         fs.rmSync(path.join(AUTH_DIR, f), { recursive: true, force: true });
       }
     }
@@ -1178,31 +1595,365 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'GET' && url.pathname === '/messages') {
-    const limit = Math.min(Number(url.searchParams.get('limit') || 15), 50);
+    const limit = Math.min(Number(url.searchParams.get('limit') || 15), 100);
     const to = (url.searchParams.get('to') || '').trim();
-    let list = state.messages;
+    let filterJids = null;
+    let resolvedTarget = null;
     if (to) {
-      const target = await resolveTargetJid(to);
-      if (target) {
-        const jids = new Set([target.jid]);
-        if (target.jid.endsWith('@lid')) {
-          const linked = state.lidToJid.get(target.jid);
-          if (linked) jids.add(linked);
-        } else {
-          const c = state.contacts.get(target.jid);
-          if (c?.lid) jids.add(jidNormalizedUser(c.lid));
-        }
-        list = list.filter((m) => jids.has(m.jid));
-      } else {
+      resolvedTarget = await resolveTargetJid(to);
+      if (resolvedTarget) {
+        filterJids = jidSetForTarget(resolvedTarget.jid);
+      }
+    }
+
+    let messagesOut = [];
+    if (db && (resolvedTarget || !to)) {
+      const rows = dbQueryMessages(filterJids, limit);
+      if (Array.isArray(rows) && rows.length > 0) {
+        messagesOut = rows;
+      }
+    }
+    if (messagesOut.length === 0) {
+      let list = state.messages;
+      if (filterJids) {
+        const set = new Set(filterJids);
+        list = list.filter((m) => set.has(m.jid));
+      } else if (to) {
         const qn = normText(to);
         list = list.filter((m) => normText(m.senderName).includes(qn));
       }
+      messagesOut = list.slice(-limit);
     }
     return sendJson(res, 200, {
       ok: true,
       connected: state.connected,
-      messages: list.slice(-limit),
+      messages: messagesOut,
     });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/message-transcript') {
+    const body = await readJsonBody(req);
+    const id = String(body.id || '').trim();
+    const transcript = String(body.transcript || '').trim();
+    if (!id || !transcript) return sendJson(res, 400, { ok: false, error: 'MISSING_PARAMS' });
+    updateMessageInMemoryAndDb(id, { transcript });
+    return sendJson(res, 200, { ok: true, id });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/react') {
+    if (!state.connected || !state.sock) return sendJson(res, 503, { ok: false, error: 'NOT_CONNECTED' });
+    const body = await readJsonBody(req);
+    const to = String(body.to || '').trim();
+    const messageId = String(body.messageId || '').trim();
+    const emoji = String(body.emoji ?? '');
+    if (!to || !messageId) return sendJson(res, 400, { ok: false, error: 'MISSING_PARAMS' });
+    const target = await resolveTargetJid(to);
+    if (!target) return sendJson(res, 404, { ok: false, error: 'CONTACT_NOT_FOUND' });
+    const ref = findMessageKeyAndRaw(messageId, target.jid);
+    if (!ref?.key) return sendJson(res, 404, { ok: false, error: 'MESSAGE_NOT_FOUND' });
+    try {
+      await state.sock.sendMessage(target.jid, { react: { text: emoji, key: ref.key } });
+      updateMessageInMemoryAndDb(messageId, { reaction: emoji });
+      return sendJson(res, 200, { ok: true, jid: target.jid, messageId, emoji });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/edit') {
+    if (!state.connected || !state.sock) return sendJson(res, 503, { ok: false, error: 'NOT_CONNECTED' });
+    const body = await readJsonBody(req);
+    const to = String(body.to || '').trim();
+    const messageId = String(body.messageId || '').trim();
+    const newText = String(body.newText || '').trim();
+    if (!to || !messageId || !newText) return sendJson(res, 400, { ok: false, error: 'MISSING_PARAMS' });
+    const target = await resolveTargetJid(to);
+    if (!target) return sendJson(res, 404, { ok: false, error: 'CONTACT_NOT_FOUND' });
+    const ref = findMessageKeyAndRaw(messageId, target.jid);
+    if (!ref?.key) return sendJson(res, 404, { ok: false, error: 'MESSAGE_NOT_FOUND' });
+    try {
+      await state.sock.sendMessage(target.jid, { text: newText, edit: ref.key });
+      updateMessageInMemoryAndDb(messageId, { text: newText, edited: true });
+      return sendJson(res, 200, { ok: true, jid: target.jid, messageId });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/delete') {
+    if (!state.connected || !state.sock) return sendJson(res, 503, { ok: false, error: 'NOT_CONNECTED' });
+    const body = await readJsonBody(req);
+    const to = String(body.to || '').trim();
+    const messageId = String(body.messageId || '').trim();
+    if (!to || !messageId) return sendJson(res, 400, { ok: false, error: 'MISSING_PARAMS' });
+    const target = await resolveTargetJid(to);
+    if (!target) return sendJson(res, 404, { ok: false, error: 'CONTACT_NOT_FOUND' });
+    const ref = findMessageKeyAndRaw(messageId, target.jid);
+    if (!ref?.key) return sendJson(res, 404, { ok: false, error: 'MESSAGE_NOT_FOUND' });
+    try {
+      await state.sock.sendMessage(target.jid, { delete: ref.key });
+      updateMessageInMemoryAndDb(messageId, { deleted: true, text: '[Mensagem apagada]' });
+      return sendJson(res, 200, { ok: true, jid: target.jid, messageId });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/forward') {
+    if (!state.connected || !state.sock) return sendJson(res, 503, { ok: false, error: 'NOT_CONNECTED' });
+    const body = await readJsonBody(req);
+    const messageId = String(body.messageId || '').trim();
+    const to = String(body.to || '').trim();
+    if (!messageId || !to) return sendJson(res, 400, { ok: false, error: 'MISSING_PARAMS' });
+    const target = await resolveTargetJid(to);
+    if (!target) return sendJson(res, 404, { ok: false, error: 'CONTACT_NOT_FOUND' });
+    const ref = findMessageKeyAndRaw(messageId, '');
+    if (!ref) return sendJson(res, 404, { ok: false, error: 'MESSAGE_NOT_FOUND' });
+    try {
+      let sent;
+      if (ref.raw) {
+        sent = await state.sock.sendMessage(target.jid, { forward: ref.raw });
+      } else {
+        const text = ref.cached?.text || '[Mensagem encaminhada]';
+        sent = await state.sock.sendMessage(target.jid, { text });
+      }
+      return sendJson(res, 200, { ok: true, jid: target.jid, name: target.name, messageId: sent?.key?.id || '' });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/send-poll') {
+    if (!state.connected || !state.sock) return sendJson(res, 503, { ok: false, error: 'NOT_CONNECTED' });
+    const body = await readJsonBody(req);
+    const to = String(body.to || '').trim();
+    const name = String(body.name || '').trim();
+    const options = Array.isArray(body.options) ? body.options.map((o) => String(o).trim()).filter(Boolean) : [];
+    const selectableCount = Math.max(1, Number(body.selectableCount || 1));
+    if (!to || !name || options.length < 2) return sendJson(res, 400, { ok: false, error: 'MISSING_PARAMS' });
+    const target = await resolveTargetJid(to);
+    if (!target) return sendJson(res, 404, { ok: false, error: 'CONTACT_NOT_FOUND' });
+    try {
+      const sent = await state.sock.sendMessage(target.jid, {
+        poll: { name, values: options.slice(0, 12), selectableCount },
+      });
+      recordMessages([{
+        key: { id: sent?.key?.id, remoteJid: target.jid, fromMe: true },
+        message: { conversation: `[Enquete] ${name}: ${options.join(' / ')}` },
+        messageTimestamp: Math.floor(Date.now() / 1000),
+      }]);
+      return sendJson(res, 200, { ok: true, jid: target.jid, name: target.name, messageId: sent?.key?.id || '' });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/send-location') {
+    if (!state.connected || !state.sock) return sendJson(res, 503, { ok: false, error: 'NOT_CONNECTED' });
+    const body = await readJsonBody(req);
+    const to = String(body.to || '').trim();
+    const latitude = Number(body.latitude);
+    const longitude = Number(body.longitude);
+    const name = String(body.name || '');
+    const address = String(body.address || '');
+    if (!to || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+      return sendJson(res, 400, { ok: false, error: 'MISSING_PARAMS' });
+    }
+    const target = await resolveTargetJid(to);
+    if (!target) return sendJson(res, 404, { ok: false, error: 'CONTACT_NOT_FOUND' });
+    try {
+      const sent = await state.sock.sendMessage(target.jid, {
+        location: { degreesLatitude: latitude, degreesLongitude: longitude, name, address },
+      });
+      return sendJson(res, 200, { ok: true, jid: target.jid, name: target.name, messageId: sent?.key?.id || '' });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/send-contact') {
+    if (!state.connected || !state.sock) return sendJson(res, 503, { ok: false, error: 'NOT_CONNECTED' });
+    const body = await readJsonBody(req);
+    const to = String(body.to || '').trim();
+    const contactName = String(body.contactName || '').trim();
+    const contactPhoneRaw = String(body.contactPhone || '').replace(/\D+/g, '');
+    if (!to || !contactName || !contactPhoneRaw) return sendJson(res, 400, { ok: false, error: 'MISSING_PARAMS' });
+    const target = await resolveTargetJid(to);
+    if (!target) return sendJson(res, 404, { ok: false, error: 'CONTACT_NOT_FOUND' });
+    const waid = (contactPhoneRaw.length === 10 || contactPhoneRaw.length === 11) && !contactPhoneRaw.startsWith('55')
+      ? `55${contactPhoneRaw}`
+      : contactPhoneRaw;
+    const vcard = [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      `FN:${contactName}`,
+      `TEL;type=CELL;type=VOICE;waid=${waid}:+${waid}`,
+      'END:VCARD',
+    ].join('\n');
+    try {
+      const sent = await state.sock.sendMessage(target.jid, {
+        contacts: { displayName: contactName, contacts: [{ vcard }] },
+      });
+      return sendJson(res, 200, { ok: true, jid: target.jid, name: target.name, messageId: sent?.key?.id || '' });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/group-create') {
+    if (!state.connected || !state.sock) return sendJson(res, 503, { ok: false, error: 'NOT_CONNECTED' });
+    const body = await readJsonBody(req);
+    const subject = String(body.subject || '').trim();
+    const partJids = await resolveParticipantJids(body.participants);
+    if (!subject || partJids.length === 0) return sendJson(res, 400, { ok: false, error: 'MISSING_PARAMS' });
+    try {
+      const created = await state.sock.groupCreate(subject, partJids);
+      return sendJson(res, 200, { ok: true, groupJid: created?.id || '', subject, participants: partJids });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/group-participants') {
+    if (!state.connected || !state.sock) return sendJson(res, 503, { ok: false, error: 'NOT_CONNECTED' });
+    const body = await readJsonBody(req);
+    const groupQuery = String(body.group || '').trim();
+    const action = String(body.action || 'add').trim();
+    const partJids = await resolveParticipantJids(body.participants);
+    const target = await resolveTargetJid(groupQuery);
+    if (!target?.jid?.endsWith('@g.us') || partJids.length === 0) {
+      return sendJson(res, 400, { ok: false, error: 'GROUP_OR_PARTICIPANTS_INVALID' });
+    }
+    try {
+      const resUpd = await state.sock.groupParticipantsUpdate(target.jid, partJids, action);
+      return sendJson(res, 200, { ok: true, groupJid: target.jid, action, result: resUpd });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/group-update') {
+    if (!state.connected || !state.sock) return sendJson(res, 503, { ok: false, error: 'NOT_CONNECTED' });
+    const body = await readJsonBody(req);
+    const target = await resolveTargetJid(String(body.group || '').trim());
+    if (!target?.jid?.endsWith('@g.us')) return sendJson(res, 404, { ok: false, error: 'GROUP_NOT_FOUND' });
+    try {
+      if (body.subject !== undefined && String(body.subject).trim()) {
+        await state.sock.groupUpdateSubject(target.jid, String(body.subject).trim());
+      }
+      if (body.description !== undefined) {
+        await state.sock.groupUpdateDescription(target.jid, String(body.description));
+      }
+      return sendJson(res, 200, { ok: true, groupJid: target.jid });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  }
+
+  if (req.method === 'GET' && url.pathname === '/group-invite') {
+    if (!state.connected || !state.sock) return sendJson(res, 503, { ok: false, error: 'NOT_CONNECTED' });
+    const target = await resolveTargetJid(String(url.searchParams.get('group') || '').trim());
+    if (!target?.jid?.endsWith('@g.us')) return sendJson(res, 404, { ok: false, error: 'GROUP_NOT_FOUND' });
+    try {
+      const code = await state.sock.groupInviteCode(target.jid);
+      return sendJson(res, 200, { ok: true, groupJid: target.jid, code, link: `https://chat.whatsapp.com/${code}` });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  }
+
+  if (req.method === 'GET' && url.pathname === '/group-info') {
+    if (!state.connected || !state.sock) return sendJson(res, 503, { ok: false, error: 'NOT_CONNECTED' });
+    const target = await resolveTargetJid(String(url.searchParams.get('group') || '').trim());
+    if (!target?.jid?.endsWith('@g.us')) return sendJson(res, 404, { ok: false, error: 'GROUP_NOT_FOUND' });
+    try {
+      const meta = await state.sock.groupMetadata(target.jid);
+      return sendJson(res, 200, {
+        ok: true,
+        id: meta.id,
+        subject: meta.subject,
+        desc: meta.desc || '',
+        size: meta.size || meta.participants?.length || 0,
+        participants: (meta.participants || []).map((p) => ({
+          id: p.id,
+          name: displayNameForJid(p.id),
+          admin: p.admin || null,
+        })),
+      });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/chat-action') {
+    if (!state.connected || !state.sock) return sendJson(res, 503, { ok: false, error: 'NOT_CONNECTED' });
+    const body = await readJsonBody(req);
+    const to = String(body.to || '').trim();
+    const action = String(body.action || '').toLowerCase().trim();
+    const target = await resolveTargetJid(to);
+    if (!target) return sendJson(res, 404, { ok: false, error: 'CONTACT_NOT_FOUND' });
+    try {
+      if (action === 'archive' || action === 'unarchive') {
+        const lastList = dbQueryMessages([target.jid], 1) || state.messages.filter((m) => m.jid === target.jid).slice(-1);
+        const last = lastList?.[0];
+        const lastMsgPayload = last
+          ? { key: { remoteJid: target.jid, id: last.id, fromMe: Boolean(last.fromMe) }, messageTimestamp: last.timestamp || Math.floor(Date.now() / 1000) }
+          : undefined;
+        await state.sock.chatModify(
+          { archive: action === 'archive', ...(lastMsgPayload ? { lastMessages: [lastMsgPayload] } : {}) },
+          target.jid
+        );
+      } else if (action === 'pin' || action === 'unpin') {
+        await state.sock.chatModify({ pin: action === 'pin' }, target.jid);
+      } else if (action === 'mute' || action === 'unmute') {
+        const hours = Number(body.durationHours || 8);
+        const muteTs = action === 'mute' ? Date.now() + Math.max(1, hours) * 3600_000 : null;
+        await state.sock.chatModify({ mute: muteTs }, target.jid);
+      } else {
+        return sendJson(res, 400, { ok: false, error: 'INVALID_CHAT_ACTION' });
+      }
+      return sendJson(res, 200, { ok: true, jid: target.jid, name: target.name, action });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/presence') {
+    if (!state.connected || !state.sock) return sendJson(res, 503, { ok: false, error: 'NOT_CONNECTED' });
+    const body = await readJsonBody(req);
+    const target = await resolveTargetJid(String(body.to || '').trim());
+    if (!target) return sendJson(res, 404, { ok: false, error: 'CONTACT_NOT_FOUND' });
+    try {
+      await state.sock.sendPresenceUpdate(String(body.state || 'composing'), target.jid);
+      return sendJson(res, 200, { ok: true, jid: target.jid });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  }
+
+  if (req.method === 'GET' && url.pathname === '/check-number') {
+    if (!state.connected || !state.sock) return sendJson(res, 503, { ok: false, error: 'NOT_CONNECTED' });
+    const raw = String(url.searchParams.get('phone') || '').replace(/\D+/g, '');
+    if (raw.length < 8) return sendJson(res, 400, { ok: false, error: 'INVALID_PHONE' });
+    const normalized = (raw.length === 10 || raw.length === 11) && !raw.startsWith('55') ? `55${raw}` : raw;
+    try {
+      const resCheck = await state.sock.onWhatsApp(normalized);
+      const item = resCheck?.[0];
+      return sendJson(res, 200, {
+        ok: true,
+        exists: Boolean(item?.exists),
+        jid: item?.jid || '',
+        phone: normalized,
+      });
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  }
+
+  if (req.method === 'GET' && url.pathname === '/incoming-events') {
+    const since = Number(url.searchParams.get('since') || 0);
+    const events = state.incomingEvents.filter((e) => Number(e.timestamp || 0) > since);
+    return sendJson(res, 200, { ok: true, connected: state.connected, instance: INSTANCE, events });
   }
 
   if (req.method === 'GET' && url.pathname === '/resolve') {
@@ -1240,7 +1991,12 @@ const server = http.createServer(async (req, res) => {
     state.contacts.clear();
     state.lidToJid.clear();
     state.rawMediaMessages.clear();
+    state.rawMessages.clear();
     state.downloadedMedia.clear();
+    state.incomingEvents = [];
+    try {
+      if (db) db.exec('DELETE FROM messages;');
+    } catch {}
     try {
       if (fs.existsSync(CACHE_FILE)) fs.unlinkSync(CACHE_FILE);
       if (fs.existsSync(MEDIA_CACHE_FILE)) fs.unlinkSync(MEDIA_CACHE_FILE);

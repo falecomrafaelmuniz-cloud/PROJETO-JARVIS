@@ -502,9 +502,18 @@ def _buscar_telefone_na_memoria_local(nome_contato: str) -> str:
 _WA_BRIDGE_URL = "http://127.0.0.1:3011"
 
 
-def _wa_bridge_status() -> dict[str, Any] | None:
+def obter_url_whatsapp_bridge(instancia: str = "pessoal") -> tuple[str, int, str]:
+    """Retorna (url_base, porta, instancia_normalizada) para 'pessoal' (3011) ou 'clinica' (3012)."""
+    inst_raw = (instancia or "pessoal").strip().lower()
+    if any(k in inst_raw for k in ("clinic", "odonto", "consultorio", "2", "segund")):
+        return "http://127.0.0.1:3012", 3012, "clinica"
+    return "http://127.0.0.1:3011", 3011, "pessoal"
+
+
+def _wa_bridge_status(instancia: str = "pessoal") -> dict[str, Any] | None:
+    url_base, _, _ = obter_url_whatsapp_bridge(instancia)
     try:
-        r = httpx.get(f"{_WA_BRIDGE_URL}/status", timeout=1.5)
+        r = httpx.get(f"{url_base}/status", timeout=1.5)
         if r.status_code == 200:
             return r.json()
     except Exception:
@@ -512,8 +521,9 @@ def _wa_bridge_status() -> dict[str, Any] | None:
     return None
 
 
-def _ensure_whatsapp_bridge() -> tuple[bool, dict[str, Any]]:
-    st = _wa_bridge_status()
+def _ensure_whatsapp_bridge(instancia: str = "pessoal") -> tuple[bool, dict[str, Any]]:
+    url_base, port, inst_norm = obter_url_whatsapp_bridge(instancia)
+    st = _wa_bridge_status(inst_norm)
     if st is not None:
         return True, st
 
@@ -538,45 +548,51 @@ def _ensure_whatsapp_bridge() -> tuple[bool, dict[str, Any]]:
 
     try:
         detached = getattr(subprocess, "DETACHED_PROCESS", 0)
+        child_env = os.environ.copy()
+        child_env["JARVIS_WA_PORT"] = str(port)
+        child_env["JARVIS_WA_INSTANCE"] = inst_norm
         subprocess.Popen(
             ["node", server_js],
             cwd=bridge_dir,
+            env=child_env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             stdin=subprocess.DEVNULL,
             creationflags=flags | detached,
         )
     except Exception as err:
-        return False, {"error": f"Não foi possível iniciar o servidor WhatsApp Bridge: {err}"}
+        return False, {"error": f"Não foi possível iniciar o servidor WhatsApp Bridge ({inst_norm}): {err}"}
 
     import time
     for _ in range(16):
         time.sleep(0.4)
-        st = _wa_bridge_status()
+        st = _wa_bridge_status(inst_norm)
         if st is not None:
             return True, st
-    return False, {"error": "WhatsApp Bridge demorou para responder na porta 3011."}
+    return False, {"error": f"WhatsApp Bridge ({inst_norm}) demorou para responder na porta {port}."}
 
 
-def _abrir_qr_whatsapp() -> None:
+def _abrir_qr_whatsapp(instancia: str = "pessoal") -> None:
     import webbrowser
+    url_base, _, _ = obter_url_whatsapp_bridge(instancia)
     try:
-        webbrowser.open(f"{_WA_BRIDGE_URL}/qr")
+        webbrowser.open(f"{url_base}/qr")
     except Exception:
         pass
 
 
-def conectar_whatsapp_bridge() -> str:
+def conectar_whatsapp_bridge(instancia: str = "pessoal") -> str:
     """Inicia a ponte direta do WhatsApp em segundo plano e abre o QR Code se ainda não estiver pareado."""
-    ok, st = _ensure_whatsapp_bridge()
+    url_base, _, inst_norm = obter_url_whatsapp_bridge(instancia)
+    ok, st = _ensure_whatsapp_bridge(inst_norm)
     if not ok:
-        return f"Erro ao iniciar ponte do WhatsApp: {st.get('error', 'desconhecido')}"
+        return f"Erro ao iniciar ponte do WhatsApp ({inst_norm}): {st.get('error', 'desconhecido')}"
     if st.get("connected"):
         nome = st.get("name") or st.get("phone") or "sua conta"
-        return f"WhatsApp já está conectado em segundo plano ({nome}). Não precisa de nenhuma janela aberta."
-    _abrir_qr_whatsapp()
+        return f"WhatsApp ({inst_norm}) já está conectado em segundo plano ({nome}). Não precisa de nenhuma janela aberta."
+    _abrir_qr_whatsapp(inst_norm)
     return (
-        "Abri a página do QR Code do WhatsApp (http://127.0.0.1:3011/qr). "
+        f"Abri a página do QR Code do WhatsApp [{inst_norm}] ({url_base}/qr). "
         "Escaneie uma única vez no celular em Aparelhos conectados; depois disso o Jarvis controla tudo em segundo plano."
     )
 
@@ -771,9 +787,11 @@ def enviar_arquivo_whatsapp_automatico(
     caminho_ou_nome: str = "",
     legenda: str = "",
     tipo: str = "arquivo",
+    ptt: bool = False,
+    instancia: str = "pessoal",
 ) -> str:
     """
-    Envia uma foto, print ou arquivo/documento no WhatsApp em segundo plano via ponte Baileys (/send-media).
+    Envia uma foto, print, áudio (nota de voz se ptt=True) ou arquivo/documento no WhatsApp via ponte Baileys (/send-media).
     Se caminho_ou_nome estiver vazio, abre o seletor nativo do Windows para o usuário escolher o arquivo.
     """
     dest = (destinatario or "").strip()
@@ -785,15 +803,16 @@ def enviar_arquivo_whatsapp_automatico(
         digitos = _buscar_telefone_na_memoria_local(dest)
     alvo = digitos if len(digitos) >= 8 else dest
 
-    ok, st = _ensure_whatsapp_bridge()
+    url_base, _, inst_norm = obter_url_whatsapp_bridge(instancia)
+    ok, st = _ensure_whatsapp_bridge(inst_norm)
     if not ok:
-        return f"Erro na ponte do WhatsApp: {st.get('error', 'indisponível')}"
+        return f"Erro na ponte do WhatsApp ({inst_norm}): {st.get('error', 'indisponível')}"
 
     if not st.get("connected"):
-        _abrir_qr_whatsapp()
+        _abrir_qr_whatsapp(inst_norm)
         return (
-            "O WhatsApp do Jarvis ainda não foi pareado. Abri o QR Code na tela "
-            "(http://127.0.0.1:3011/qr) para você escanear uma única vez pelo celular."
+            f"O WhatsApp [{inst_norm}] do Jarvis ainda não foi pareado. Abri o QR Code na tela "
+            f"({url_base}/qr) para você escanear uma única vez pelo celular."
         )
 
     caminho = _localizar_arquivo_para_whatsapp(caminho_ou_nome, tipo=tipo)
@@ -811,23 +830,39 @@ def enviar_arquivo_whatsapp_automatico(
         mime, _ = mimetypes.guess_type(caminho)
         if not mime:
             ext = os.path.splitext(caminho)[1].lower()
-            mime = "image/png" if ext == ".png" else "image/jpeg" if ext in (".jpg", ".jpeg") else "application/octet-stream"
+            mime = (
+                "image/png"
+                if ext == ".png"
+                else "image/jpeg"
+                if ext in (".jpg", ".jpeg")
+                else "audio/ogg"
+                if ext == ".ogg"
+                else "audio/mpeg"
+                if ext == ".mp3"
+                else "audio/mp4"
+                if ext in (".m4a", ".aac")
+                else "application/octet-stream"
+            )
+        if ptt and not mime.startswith("audio/"):
+            mime = "audio/ogg"
         nome_arq = os.path.basename(caminho)
         resp = httpx.post(
-            f"{_WA_BRIDGE_URL}/send-media",
+            f"{url_base}/send-media",
             json={
                 "to": alvo,
                 "base64": b64,
                 "mimetype": mime,
                 "fileName": nome_arq,
                 "caption": (legenda or "").strip(),
+                "ptt": bool(ptt),
             },
             timeout=30.0,
         )
         data = resp.json()
         if resp.status_code == 200 and data.get("ok"):
             nome_final = data.get("name") or dest
-            return f"Arquivo '{nome_arq}' enviado no WhatsApp para '{nome_final}' com sucesso!"
+            rotulo = "Nota de voz (áudio gravado)" if ptt else f"Arquivo '{nome_arq}'"
+            return f"{rotulo} enviado no WhatsApp [{inst_norm}] para '{nome_final}' com sucesso!"
         err = data.get("error") or resp.text
         if err == "CONTACT_NOT_FOUND":
             return (
