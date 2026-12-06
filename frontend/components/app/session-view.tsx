@@ -1382,13 +1382,28 @@ export const SessionView = ({
                 <div
                   className={cn(
                     "pointer-events-none flex flex-col items-center justify-center transition-transform duration-500",
-                    isOrbMode && "scale-[0.45]"
+                    isOrbMode && "scale-[0.52]"
                   )}
                 >
                   {orbStyle === 'quantum' ? (
-                    <QuantumParticleOrb key={`q-${currentColor}`} color={currentColor} />
+                    <QuantumParticleOrb
+                      key={`q-${currentColor}`}
+                      color={currentColor}
+                      isOrbMode={isOrbMode}
+                    />
                   ) : (
-                    <VantaOrb key={`v-${currentColor}`} color={currentColor} vantaRef={vantaEffectRef} />
+                    <div
+                      className={cn(isOrbMode && 'rounded-full')}
+                      style={
+                        isOrbMode
+                          ? {
+                              filter: `brightness(1.25) contrast(1.15) drop-shadow(0 0 24px ${themeHex})`,
+                            }
+                          : undefined
+                      }
+                    >
+                      <VantaOrb key={`v-${currentColor}`} color={currentColor} vantaRef={vantaEffectRef} />
+                    </div>
                   )}
                   {/* Status Cyberpunk Neural - visível apenas no modo completo */}
                   {!isOrbMode && (

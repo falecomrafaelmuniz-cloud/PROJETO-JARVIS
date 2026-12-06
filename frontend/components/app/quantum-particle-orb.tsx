@@ -5,6 +5,7 @@ import { useVoiceAssistant, useTrackVolume, useLocalParticipant } from '@livekit
 
 interface QuantumParticleOrbProps {
   color?: number;
+  isOrbMode?: boolean;
 }
 
 interface Particle {
@@ -116,7 +117,10 @@ function playHolographicSearchChirp() {
  * - Reatividade dinâmica à voz do usuário e do Jarvis;
  * - Condensação holográfica ao pesquisar/processar.
  */
-export const QuantumParticleOrb: React.FC<QuantumParticleOrbProps> = ({ color }) => {
+export const QuantumParticleOrb: React.FC<QuantumParticleOrbProps> = ({
+  color,
+  isOrbMode = false,
+}) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const { audioTrack, state: agentState } = useVoiceAssistant();
@@ -129,6 +133,7 @@ export const QuantumParticleOrb: React.FC<QuantumParticleOrbProps> = ({ color })
   const jarvisVolRef = useRef(jarvisVol);
   const userVolRef = useRef(userVol);
   const agentStateRef = useRef(agentState);
+  const isOrbModeRef = useRef(isOrbMode);
 
   useEffect(() => {
     jarvisVolRef.current = jarvisVol;
@@ -137,6 +142,10 @@ export const QuantumParticleOrb: React.FC<QuantumParticleOrbProps> = ({ color })
   useEffect(() => {
     userVolRef.current = userVol;
   }, [userVol]);
+
+  useEffect(() => {
+    isOrbModeRef.current = isOrbMode;
+  }, [isOrbMode]);
 
   useEffect(() => {
     agentStateRef.current = agentState;
@@ -224,31 +233,69 @@ export const QuantumParticleOrb: React.FC<QuantumParticleOrbProps> = ({ color })
 
       ctx.clearRect(0, 0, size, size);
 
+      const orbCompact = isOrbModeRef.current;
+
+      // --- 0. Esfera translúcida de contraste interno + anel holográfico no Modo Orb ---
+      if (orbCompact) {
+        const bgRadius = 165 * condenseFactor;
+        const bgGrad = ctx.createRadialGradient(center, center, 0, center, center, bgRadius);
+        bgGrad.addColorStop(0, 'rgba(6, 9, 16, 0.78)');
+        bgGrad.addColorStop(0.58, 'rgba(10, 14, 24, 0.58)');
+        bgGrad.addColorStop(0.82, `rgba(${cr}, ${cg}, ${cb}, 0.28)`);
+        bgGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = bgGrad;
+        ctx.beginPath();
+        ctx.arc(center, center, bgRadius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(center, center, 152 * condenseFactor, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, 0.52)`;
+        ctx.lineWidth = 2.0;
+        ctx.shadowColor = `rgb(${cr}, ${cg}, ${cb})`;
+        ctx.shadowBlur = 18;
+        ctx.stroke();
+        ctx.restore();
+      }
+
       // --- 1. Núcleo Solar / Quântico Incandescente (Glow Cósmico) ---
       const corePulse = (18 + smoothJarvis * 40 + (isThinking ? 24 : 0)) * condenseFactor;
+      const coreRadius = orbCompact ? corePulse * 4.0 : corePulse * 3.4;
       const coreGrad = ctx.createRadialGradient(
         center,
         center,
         0,
         center,
         center,
-        corePulse * 3.4
+        coreRadius
       );
 
       const coreAlpha = isThinking
-        ? 0.85 + Math.sin(rotY * 8) * 0.15
-        : 0.4 + smoothJarvis * 0.5 + smoothUser * 0.25;
+        ? Math.min(1.0, (orbCompact ? 0.92 : 0.85) + Math.sin(rotY * 8) * 0.15)
+        : orbCompact
+          ? Math.min(1.0, 0.85 + smoothJarvis * 0.25 + smoothUser * 0.15)
+          : 0.4 + smoothJarvis * 0.5 + smoothUser * 0.25;
 
       // Centro branco incandescente, transicionando para a cor neon e depois fade
       coreGrad.addColorStop(0, `rgba(255, 255, 255, ${Math.min(1.0, coreAlpha * 1.2)})`);
-      coreGrad.addColorStop(0.2, `rgba(${Math.min(255, cr + 60)}, ${Math.min(255, cg + 80)}, ${Math.min(255, cb + 60)}, ${coreAlpha * 0.85})`);
-      coreGrad.addColorStop(0.45, `rgba(${cr}, ${cg}, ${cb}, ${coreAlpha * 0.5})`);
-      coreGrad.addColorStop(0.75, `rgba(${cr * 0.7}, ${cg * 0.7}, ${cb * 0.7}, ${coreAlpha * 0.15})`);
+      coreGrad.addColorStop(
+        0.2,
+        `rgba(${Math.min(255, cr + 60)}, ${Math.min(255, cg + 80)}, ${Math.min(255, cb + 60)}, ${Math.min(1.0, coreAlpha * (orbCompact ? 0.95 : 0.85))})`
+      );
+      coreGrad.addColorStop(
+        0.45,
+        `rgba(${cr}, ${cg}, ${cb}, ${Math.min(1.0, coreAlpha * (orbCompact ? 0.72 : 0.5))})`
+      );
+      coreGrad.addColorStop(
+        0.75,
+        `rgba(${Math.round(cr * 0.7)}, ${Math.round(cg * 0.7)}, ${Math.round(cb * 0.7)}, ${Math.min(1.0, coreAlpha * (orbCompact ? 0.32 : 0.15))})`
+      );
       coreGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
 
       ctx.fillStyle = coreGrad;
       ctx.beginPath();
-      ctx.arc(center, center, corePulse * 3.4, 0, Math.PI * 2);
+      ctx.arc(center, center, coreRadius, 0, Math.PI * 2);
       ctx.fill();
 
       // --- 2. Matrizes de Rotação 3D ---
@@ -333,7 +380,11 @@ export const QuantumParticleOrb: React.FC<QuantumParticleOrbProps> = ({ color })
           finalAlpha = Math.min(1.0, finalAlpha + userSparkle * 0.65);
         }
 
-        let finalRadius = p.baseRadius * perspective;
+        if (orbCompact) {
+          finalAlpha = Math.max(0.58, Math.min(1.0, finalAlpha * 1.35));
+        }
+
+        let finalRadius = p.baseRadius * perspective * (orbCompact ? 1.45 : 1);
         if (smoothUser > 0.02) {
           finalRadius *= 1 + smoothUser * 0.9;
         }
@@ -353,7 +404,7 @@ export const QuantumParticleOrb: React.FC<QuantumParticleOrbProps> = ({ color })
       }
 
       // --- 3. Filamentos Cósmicos Sutis ---
-      ctx.lineWidth = 0.75;
+      ctx.lineWidth = orbCompact ? 1.2 : 0.75;
       const linkDist = 34 * condenseFactor;
 
       for (let i = 0; i < particleCount; i += 2) {
@@ -369,9 +420,10 @@ export const QuantumParticleOrb: React.FC<QuantumParticleOrbProps> = ({ color })
           const dist = Math.sqrt(dx * dx + dy * dy);
 
           if (dist < linkDist * p1.scale) {
-            const linkAlpha = (1 - dist / (linkDist * p1.scale)) * p1.alpha * p2.alpha * 0.42;
+            const linkAlpha =
+              (1 - dist / (linkDist * p1.scale)) * p1.alpha * p2.alpha * (orbCompact ? 0.72 : 0.42);
             if (linkAlpha > 0.03) {
-              ctx.strokeStyle = `hsla(${hue}, 95%, 65%, ${linkAlpha.toFixed(3)})`;
+              ctx.strokeStyle = `hsla(${hue}, 95%, ${orbCompact ? 74 : 65}%, ${Math.min(1, linkAlpha).toFixed(3)})`;
               ctx.beginPath();
               ctx.moveTo(p1.px, p1.py);
               ctx.lineTo(p2.px, p2.py);
@@ -382,6 +434,7 @@ export const QuantumParticleOrb: React.FC<QuantumParticleOrbProps> = ({ color })
       }
 
       // --- 4. Renderização das Partículas (Estrelas / Nós de Energia) ---
+      const orbBlurBoost = orbCompact ? 1.6 : 1;
       for (let i = 0; i < particleCount; i++) {
         const pt = projectedList[i];
 
@@ -389,17 +442,22 @@ export const QuantumParticleOrb: React.FC<QuantumParticleOrbProps> = ({ color })
         ctx.arc(pt.px, pt.py, pt.radius, 0, Math.PI * 2);
 
         if (pt.isCluster || smoothUser > 0.04) {
-          const glowMultiplier = smoothUser > 0.02 ? 1 + userSparkle : 1;
+          const glowMultiplier = (smoothUser > 0.02 ? 1 + userSparkle : 1) * orbBlurBoost;
           ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(1.0, pt.alpha * 1.3).toFixed(3)})`;
           ctx.shadowColor = `rgb(${cr}, ${cg}, ${cb})`;
           ctx.shadowBlur = (pt.isCluster ? 7 : 4) * pt.scale * glowMultiplier;
         } else if (pt.pz > 0) {
-          ctx.fillStyle = `hsla(${hue}, 95%, 72%, ${pt.alpha.toFixed(3)})`;
+          ctx.fillStyle = `hsla(${hue}, 95%, ${orbCompact ? 82 : 72}%, ${pt.alpha.toFixed(3)})`;
           ctx.shadowColor = `rgb(${cr}, ${cg}, ${cb})`;
-          ctx.shadowBlur = 3.5 * pt.scale;
+          ctx.shadowBlur = 3.5 * pt.scale * orbBlurBoost;
         } else {
-          ctx.fillStyle = `hsla(${hue}, 85%, 52%, ${(pt.alpha * 0.7).toFixed(3)})`;
-          ctx.shadowBlur = 0;
+          ctx.fillStyle = `hsla(${hue}, ${orbCompact ? 92 : 85}%, ${orbCompact ? 68 : 52}%, ${Math.min(1.0, pt.alpha * (orbCompact ? 0.92 : 0.7)).toFixed(3)})`;
+          if (orbCompact) {
+            ctx.shadowColor = `rgb(${cr}, ${cg}, ${cb})`;
+            ctx.shadowBlur = 2.5 * pt.scale;
+          } else {
+            ctx.shadowBlur = 0;
+          }
         }
 
         ctx.fill();
@@ -418,12 +476,16 @@ export const QuantumParticleOrb: React.FC<QuantumParticleOrbProps> = ({ color })
 
   const { r: cr, g: cg, b: cb } = parseHexColor(color);
 
+  const canvasFilter = isOrbMode
+    ? `drop-shadow(0 0 14px rgba(${cr}, ${cg}, ${cb}, 0.9)) drop-shadow(0 0 32px rgba(${cr}, ${cg}, ${cb}, 0.6)) brightness(1.22) contrast(1.12)`
+    : `drop-shadow(0 0 36px rgba(${cr}, ${cg}, ${cb}, 0.42))`;
+
   return (
     <div className="relative flex size-[360px] items-center justify-center overflow-visible select-none">
       <canvas
         ref={canvasRef}
-        style={{ width: 440, height: 440 }}
-        className="pointer-events-none drop-shadow-[0_0_45px_rgba(255,85,0,0.35)]"
+        style={{ width: 440, height: 440, filter: canvasFilter }}
+        className="pointer-events-none"
       />
     </div>
   );
