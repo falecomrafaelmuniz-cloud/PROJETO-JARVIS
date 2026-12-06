@@ -45,6 +45,7 @@ FERRAMENTAS_DIRETAS_VOZ: tuple[str, ...] = (
     "controlar_painel_hud",
     "consultar_memoria_curto_prazo",
     "abrir_ou_atualizar_rascunho_email",
+    "abrir_conversa_whatsapp",
     "obter_horario_brasilia",
     "executar_rotina_jarvis",
 )

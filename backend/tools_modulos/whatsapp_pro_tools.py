@@ -163,6 +163,77 @@ def _resolver_ultimo_id_mensagem_sync(
 class WhatsAppProToolsMixin:
     """Mixin com recursos avançados WhatsApp PRO (Baileys nativo) na classe Assistant."""
 
+    async def _publicar_abrir_conversa_wa(
+        self,
+        jid: str,
+        nome: str,
+        phone: str = "",
+        instancia: str = "pessoal",
+    ) -> bool:
+        """Publica no tópico jarvis.hud o comando para abrir e selecionar a conversa no WhatsAppPanel."""
+        try:
+            room = getattr(self, "board_room", None)
+            if room and room.local_participant:
+                payload = {
+                    "type": "jarvis_whatsapp_open_chat",
+                    "jid": str(jid),
+                    "name": str(nome or jid),
+                    "phone": str(phone or ""),
+                    "instance": str(instancia or "pessoal"),
+                }
+                await room.local_participant.publish_data(
+                    json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                    reliable=True,
+                    topic="jarvis.hud",
+                )
+                return True
+        except Exception:
+            pass
+        return False
+
+    @function_tool(
+        description=(
+            "Abre imediatamente na TELA do WhatsApp do JARVIS a conversa com um contato ou grupo específico "
+            "(ex.: 'abre a conversa com Rafael Muniz', 'abre o papo da Camille', 'mostra a conversa da clínica'). "
+            "Latência zero: resolve o contato, abre o painel WhatsApp se fechado e seleciona o chat na hora."
+        )
+    )
+    async def abrir_conversa_whatsapp(
+        self,
+        contato: str,
+        instancia: str = "pessoal",
+    ) -> str:
+        alvo = (contato or "").strip()
+        if not alvo:
+            return "Informe o nome ou número do contato para abrir a conversa no WhatsApp."
+
+        url_base, inst_norm, err = await asyncio.to_thread(_obter_bridge_pronta, instancia)
+        if err:
+            return err
+
+        def _resolver() -> dict[str, Any]:
+            r = httpx.get(f"{url_base}/resolve", params={"to": alvo}, timeout=5.0)
+            return r.json() if r.content else {}
+
+        try:
+            res = await asyncio.to_thread(_resolver)
+        except Exception as erro:
+            return f"Erro ao localizar conversa '{alvo}' no WhatsApp: {erro}"
+
+        if not res.get("found") or not res.get("jid"):
+            return (
+                f"Não encontrei nenhuma conversa ou contato correspondente a '{alvo}' no WhatsApp [{inst_norm}]. "
+                "Informe o nome exato como está na agenda ou o número com DDD."
+            )
+
+        jid = str(res["jid"])
+        nome = str(res.get("name") or alvo)
+        phone = str(res.get("phone") or "")
+        ok_pub = await self._publicar_abrir_conversa_wa(jid=jid, nome=nome, phone=phone, instancia=inst_norm)
+        if not ok_pub:
+            return f"Localizei '{nome}' ({jid}), mas a interface visual do JARVIS não está conectada no momento."
+        return f"Conversa com '{nome}' aberta na tela do WhatsApp, chefe."
+
     @function_tool(
         description=(
             "Transcreve automaticamente um ÁUDIO recebido no WhatsApp ou lê/analisa uma FOTO, PRINT, VÍDEO ou PDF "

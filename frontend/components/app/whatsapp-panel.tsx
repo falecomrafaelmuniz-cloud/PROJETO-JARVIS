@@ -407,6 +407,64 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length]);
 
+  useEffect(() => {
+    const applyOpenChatPacket = (raw: unknown) => {
+      const pkt = raw as { jid?: string; name?: string; phone?: string; instance?: string } | null | undefined;
+      if (!pkt?.jid) return;
+      const targetInst: 'pessoal' | 'clinica' =
+        String(pkt.instance || 'pessoal').toLowerCase().trim() === 'clinica' ? 'clinica' : 'pessoal';
+      const targetJid = String(pkt.jid);
+      const targetName = String(pkt.name || targetJid);
+      const targetPhone = pkt.phone ? String(pkt.phone) : undefined;
+
+      if (typeof window !== 'undefined') {
+        const w = window as unknown as { __jarvisPendingWaChat?: unknown };
+        if (w.__jarvisPendingWaChat) w.__jarvisPendingWaChat = null;
+      }
+
+      setActiveInstance((prev) => (prev === targetInst ? prev : targetInst));
+      setSelectedTarget({ jid: targetJid, name: targetName, phone: targetPhone });
+      setReplyingTo(null);
+      setLeftTab('chats');
+
+      void (async () => {
+        try {
+          await fetch('/api/whatsapp', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'read', instance: targetInst, to: targetJid }),
+          });
+          const res = await fetch(
+            `/api/whatsapp?action=messages&instance=${targetInst}&limit=40&to=${encodeURIComponent(targetJid)}`,
+            { cache: 'no-store' }
+          );
+          if (res.ok) {
+            const data = await res.json();
+            setMessages(data.messages || []);
+          }
+        } catch {}
+      })();
+    };
+
+    const handleEvent = (e: Event) => {
+      const custom = e as CustomEvent<unknown>;
+      applyOpenChatPacket(custom.detail);
+    };
+
+    window.addEventListener('jarvis:whatsapp-open-chat', handleEvent);
+
+    if (isOpen && typeof window !== 'undefined') {
+      const pending = (window as unknown as { __jarvisPendingWaChat?: unknown }).__jarvisPendingWaChat;
+      if (pending) {
+        applyOpenChatPacket(pending);
+      }
+    }
+
+    return () => {
+      window.removeEventListener('jarvis:whatsapp-open-chat', handleEvent);
+    };
+  }, [isOpen]);
+
   const handleSelectChat = async (jid: string, name: string, phone?: string) => {
     setSelectedTarget({ jid, name, phone });
     setReplyingTo(null);

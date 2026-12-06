@@ -1299,6 +1299,11 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         contato: str = "",
         limite: int = 10,
     ) -> str:
+        if contato.strip() and getattr(self, "board_room", None):
+            try:
+                asyncio.create_task(self.abrir_conversa_whatsapp(contato))
+            except Exception:
+                pass
         return await asyncio.to_thread(
             power_tools.ler_mensagens_whatsapp,
             contato,

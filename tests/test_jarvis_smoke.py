@@ -514,6 +514,62 @@ class TestJarvisIntegridade(unittest.TestCase):
         finally:
             wpro._CAMINHO_ALERTAS_VIP = orig_vip_path
 
+    def test_11_abrir_conversa_whatsapp_direta(self) -> None:
+        import asyncio
+        import json
+        from unittest.mock import patch
+
+        os.environ.setdefault("GOOGLE_API_KEY", "test-key-offline")
+        import agent as agent_mod
+        import jarvis_hub_router as hub_router
+        import tools_modulos.whatsapp_pro_tools as wpro
+
+        self.assertIn("abrir_conversa_whatsapp", hub_router.FERRAMENTAS_DIRETAS_VOZ)
+        self.assertNotIn(
+            "abrir_conversa_whatsapp",
+            hub_router.DOMINIOS_HUB["hub_whatsapp"]["tools"],
+        )
+
+        inst = agent_mod.Assistant.__new__(agent_mod.Assistant)
+        publicados: list[tuple[dict, str]] = []
+
+        class _DummyLocalParticipant:
+            async def publish_data(self, raw_data, reliable=True, topic=""):
+                txt = raw_data.decode("utf-8") if isinstance(raw_data, (bytes, bytearray)) else str(raw_data)
+                publicados.append((json.loads(txt), topic))
+
+        class _DummyRoom:
+            local_participant = _DummyLocalParticipant()
+
+        inst.board_room = _DummyRoom()
+
+        class _FakeResp:
+            content = b"{}"
+
+            def json(self):
+                return {
+                    "ok": True,
+                    "found": True,
+                    "jid": "5511999999999@s.whatsapp.net",
+                    "name": "Rafael Muniz",
+                    "phone": "+5511999999999",
+                }
+
+        with (
+            patch.object(wpro, "_obter_bridge_pronta", return_value=("http://127.0.0.1:3011", "pessoal", "")),
+            patch.object(wpro.httpx, "get", return_value=_FakeResp()),
+        ):
+            res = asyncio.run(inst.abrir_conversa_whatsapp("Rafael Muniz"))
+
+        self.assertIn("Rafael Muniz", res)
+        self.assertIn("aberta na tela", res)
+        self.assertEqual(len(publicados), 1)
+        pkt, topic = publicados[0]
+        self.assertEqual(topic, "jarvis.hud")
+        self.assertEqual(pkt["type"], "jarvis_whatsapp_open_chat")
+        self.assertEqual(pkt["jid"], "5511999999999@s.whatsapp.net")
+        self.assertEqual(pkt["name"], "Rafael Muniz")
+
 
 if __name__ == "__main__":
     unittest.main()
