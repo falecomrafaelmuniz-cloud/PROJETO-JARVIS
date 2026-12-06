@@ -242,9 +242,64 @@ class TestJarvisIntegridade(unittest.TestCase):
             "obter_status_tiktok_live",
             "trocar_agente_ativo",
             "delegar_para_especialista",
+            "controlar_janela_jarvis",
             "controlar_painel_hud",
         ):
             self.assertIn(esperada, tool_names, f"Tool ausente após modularização: {esperada}")
+
+    def test_07_controle_janela_jarvis_e_hud_completo(self) -> None:
+        import asyncio
+        import json
+        from unittest.mock import AsyncMock, patch
+
+        os.environ.setdefault("GOOGLE_API_KEY", "test-key-offline")
+        import agent as agent_mod
+        import jarvis_hub_router as hub_router
+
+        self.assertIn("controlar_janela_jarvis", hub_router.FERRAMENTAS_DIRETAS_VOZ)
+        self.assertIn("controlar_painel_hud", hub_router.FERRAMENTAS_DIRETAS_VOZ)
+
+        inst = agent_mod.Assistant.__new__(agent_mod.Assistant)
+        inst._active_notebook_id = None
+        inst._workspace_panel_open = False
+        inst._ultimo_texto_notebook_transcrito = ""
+        inst._resolver_caderno_por_nome = lambda _x: None
+
+        publicados: list[tuple[dict, str]] = []
+
+        class _DummyLocalParticipant:
+            async def publish_data(self, raw_bytes, reliable=True, topic=""):
+                publicados.append((json.loads(raw_bytes.decode("utf-8")), topic))
+
+        class _DummyRoom:
+            local_participant = _DummyLocalParticipant()
+
+        inst.board_room = _DummyRoom()
+
+        async def _rodar():
+            await inst.controlar_janela_jarvis("maximizar")
+            await inst.controlar_janela_jarvis("minimizar")
+            await inst.controlar_janela_jarvis("restaurar")
+            await inst.controlar_janela_jarvis("mover_monitor", "2")
+            await inst.maximizar_ou_restaurar_item_ou_janela("você")
+            await inst.minimizar_item_ou_janela("você")
+            await inst.controlar_painel_hud("chat", "abrir")
+            await inst.controlar_painel_hud("especialistas", "abrir")
+            await inst.controlar_painel_hud("memorias", "abrir")
+            await inst.controlar_painel_hud("voz", "abrir")
+
+        with patch.object(inst, "_restaurar_jarvis_se_minimizado_sync", return_value=False):
+            asyncio.run(_rodar())
+
+        topics = [t for _, t in publicados]
+        self.assertTrue(all(t == "jarvis.hud" for t in topics))
+        window_actions = [p.get("action") for p, _ in publicados if p.get("type") == "jarvis_window_control"]
+        self.assertEqual(
+            window_actions,
+            ["maximize", "minimize", "restore", "move_monitor", "maximize", "minimize"],
+        )
+        hud_panels = [p.get("panel") for p, _ in publicados if p.get("type") == "jarvis_hud_control"]
+        self.assertEqual(hud_panels, ["chat", "specialists", "memories", "voice_settings"])
 
 
 if __name__ == "__main__":

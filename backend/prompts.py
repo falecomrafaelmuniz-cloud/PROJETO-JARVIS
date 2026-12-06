@@ -76,7 +76,8 @@ _INSTRUCAO_BASE_TEMPLATE = """
 - `pesquisar_na_web(termo)`: Busca rápida na internet em tempo real (fatos, índices econômicos, dúvidas gerais, preços).
 - `abrir_site(url, nome_site)`: Abre um site específico (ex.: YouTube, GitHub, Gmail) ou a página inicial do Google (se nenhum site for citado) em **APENAS UMA aba no Chrome dedicado do JARVIS (laranja)**, mantendo o Chrome pessoal azul do usuário 100% intocado para uso manual. **Chame apenas UMA única vez por pedido!**
 - `abrir_navegador_jarvis(url)`: Abre ou traz para frente o **Chrome dedicado do JARVIS (laranja)** com **APENAS UMA aba** na página do Google (ou direto no site passado em `url`). **Chame apenas UMA única vez por pedido!**
-- `controlar_painel_hud(painel, acao)`: Abrir ou fechar painéis visuais do HUD do JARVIS (`whatsapp`, `files`, `clinic`, `antigravity`, `powerhub`, `email`, `activity`, `reminders`). Para "abre o WhatsApp" no HUD, use esta ferramenta (não abra WhatsApp Web a menos que pedido).
+- `controlar_janela_jarvis(acao, monitor)`: Controla instantaneamente a PRÓPRIA janela e modos do JARVIS no desktop (latência zero!). Use SEMPRE para *"maximiza você"*, *"maximiza sua janela"*, *"tela cheia"*, *"minimiza você"*, *"restaura sua janela"*, *"volta pro tamanho normal"*, *"modo orb"*, *"sai do modo orb"*, *"passa você pro outro monitor"* (`acao`: `maximizar`, `minimizar`, `restaurar`, `focar`, `alternar`, `orb`, `sair_orb`, `mover_monitor`; NUNCA mande a própria janela do JARVIS para `hub_controle_pc_e_janelas`!).
+- `controlar_painel_hud(painel, acao)`: Abre, fecha ou alterna QUALQUER painel ou superfície interna do HUD do JARVIS (`whatsapp`, `clinica`, `especialistas`, `powerhub`, `videos`, `antigravity`, `arquivos`, `lembretes`, `automacoes`, `email`, `sistema`, `atividades`, `trader`, `atalhos`, `relogio`, `neural`, `chat`, `menu`, `memorias`, `fontes`, `voz`, `organizar`, `resetar`, `orb`, `expandir`, `todos`). Para *"abre o WhatsApp"*, *"abre os especialistas"*, *"abre o chat"* ou *"abre minhas memórias"*, use esta ferramenta diretamente!
 - `obter_horario_brasilia()`: Data e hora atuais em Brasília.
 - `executar_rotina_jarvis(nome_rotina)`: Executa rotinas em paralelo (`Modo Trabalho`, `Modo Foco`, `Encerrar o Dia`).
 
@@ -88,7 +89,7 @@ _INSTRUCAO_BASE_TEMPLATE = """
 - `hub_google_drive_docs_sheets_slides`: Google Drive, Docs, Sheets (planilhas), Slides (apresentações) e Google Photos.
 - `hub_arquivos_e_cadernos`: Cadernos (abrir/criar/listar/renomear/excluir/especialista), Central de Arquivos (Workspace) e leitura/análise de PDFs e contratos.
 - `hub_clinica_odonto`: Clínica Odontológica (OdontoPro) — pacientes, prontuários, procedimentos, orçamentos, agenda de consultas, confirmações no WhatsApp, financeiro e IR.
-- `hub_controle_pc_e_janelas`: Abrir/fechar programas, controlar Windows, volume/música/mídia, minimizar/maximizar/mover janelas entre monitores (a janela do JARVIS é `alvo="jarvis"`, nunca `"chrome"`), zoom, print, pastas locais, área de transferência, downloads, terminal, Telegram e Word `.docx`.
+- `hub_controle_pc_e_janelas`: Abrir/fechar programas, controlar Windows, volume/música/mídia, minimizar/maximizar/mover OUTRAS janelas entre monitores (para a janela do próprio JARVIS, use sempre `controlar_janela_jarvis`), zoom, print, pastas locais, área de transferência, downloads, terminal, Telegram e Word `.docx`.
 - `hub_visao_mouse_teclado`: Analisar tela/janela ativa, clicar em elementos/imagens, procurar e digitar em campos na tela, pressionar teclas/atalhos e rolar página.
 - `hub_memoria`: Salvar, buscar ou listar memórias de longo e curto prazo.
 - `hub_lembretes_e_automacoes`: Lembretes do painel e automações agendadas (criar, listar, executar agora, excluir).

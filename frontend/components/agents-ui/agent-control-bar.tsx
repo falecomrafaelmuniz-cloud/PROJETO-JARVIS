@@ -526,20 +526,42 @@ export function AgentControlBar({
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
   const [chatSearchQuery, setChatSearchQuery] = useState('');
   const createdPreviewUrlsRef = useRef<string[]>([]);
-  const persistedIdsRef = useRef<Set<string>>(new Set());
+  const persistedTextMapRef = useRef<Map<string, string>>(new Map());
+  const pendingPersistTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const orderedMessagesRef = useRef<ReceivedMessage[]>([]);
 
   const specialistOptions: SpecialistCatalogItem[] = mergeSpecialistsWithCustom(customAgents, true);
 
-  const persistHistoryEntry = (entry: SavedHistoryItem) => {
-    if (!entry.id || persistedIdsRef.current.has(entry.id)) return;
-    persistedIdsRef.current.add(entry.id);
-    fetch('/api/chat-history', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(entry),
-    }).catch(() => {});
+  const persistHistoryEntry = (entry: SavedHistoryItem, immediate = true) => {
+    const cleanText = String(entry.text || '').trim();
+    if (!entry.id || (!cleanText && (!entry.attachments || entry.attachments.length === 0))) return;
+    if (persistedTextMapRef.current.get(entry.id) === cleanText) return;
+
+    const existingTimer = pendingPersistTimersRef.current.get(entry.id);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      pendingPersistTimersRef.current.delete(entry.id);
+    }
+
+    const flush = () => {
+      pendingPersistTimersRef.current.delete(entry.id);
+      if (persistedTextMapRef.current.get(entry.id) === cleanText) return;
+      persistedTextMapRef.current.set(entry.id, cleanText);
+      fetch('/api/chat-history', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...entry, text: cleanText }),
+      }).catch(() => {});
+    };
+
+    if (immediate) {
+      flush();
+      return;
+    }
+
+    const timer = setTimeout(flush, 450);
+    pendingPersistTimersRef.current.set(entry.id, timer);
   };
 
   useEffect(() => {
@@ -559,7 +581,7 @@ export function AgentControlBar({
         if (res.ok && data?.ok && Array.isArray(data.items)) {
           const items = data.items as SavedHistoryItem[];
           for (const it of items) {
-            if (it?.id) persistedIdsRef.current.add(it.id);
+            if (it?.id) persistedTextMapRef.current.set(it.id, String(it.text || '').trim());
           }
           setSavedHistoryItems(items);
         }
@@ -617,16 +639,18 @@ export function AgentControlBar({
   useEffect(() => {
     for (const msg of orderedMessages) {
       const txt = String(msg.message || '').trim();
-      if (!msg.id || !txt || persistedIdsRef.current.has(msg.id)) continue;
+      if (!msg.id || !txt || persistedTextMapRef.current.get(msg.id) === txt) continue;
       const isUser = msg.from?.isLocal === true;
-      // Só persiste mensagens quando já há conteúdo estável (ou após o próximo item chegar)
-      if (orderedMessages.length > 1 || isUser) {
-        persistHistoryEntry({
-          id: msg.id,
-          role: isUser ? 'user' : 'assistant',
-          text: txt,
-          timestamp: msg.timestamp,
-        });
+      if (orderedMessages.length > 1 || isUser || txt.length > 0) {
+        persistHistoryEntry(
+          {
+            id: msg.id,
+            role: isUser ? 'user' : 'assistant',
+            text: txt,
+            timestamp: msg.timestamp,
+          },
+          false
+        );
       }
     }
   }, [orderedMessages]);
@@ -734,6 +758,10 @@ export function AgentControlBar({
 
   useEffect(() => {
     return () => {
+      for (const timer of pendingPersistTimersRef.current.values()) {
+        clearTimeout(timer);
+      }
+      pendingPersistTimersRef.current.clear();
       for (const url of createdPreviewUrlsRef.current) {
         URL.revokeObjectURL(url);
       }
@@ -915,6 +943,11 @@ export function AgentControlBar({
     try {
       await fetch('/api/chat-history', { method: 'DELETE' });
     } catch {}
+    for (const timer of pendingPersistTimersRef.current.values()) {
+      clearTimeout(timer);
+    }
+    pendingPersistTimersRef.current.clear();
+    persistedTextMapRef.current.clear();
     setSavedHistoryItems([]);
     setLocalAttachmentBubbles([]);
     setSpecialistBubbles([]);
@@ -1454,6 +1487,43 @@ export function AgentControlBar({
 
 function WindowMaximizeButton() {
   const [isMaximized, setIsMaximized] = useState(false);
+
+  useEffect(() => {
+    const api = (
+      window as unknown as {
+        jarvisDesktop?: {
+          getWindowState?: () => Promise<{ isMaximized?: boolean }>;
+          onWindowStateChanged?: (cb: (state: { isMaximized?: boolean }) => void) => () => void;
+        };
+      }
+    ).jarvisDesktop;
+    if (!api) return;
+
+    let active = true;
+    if (api.getWindowState) {
+      api
+        .getWindowState()
+        .then((st) => {
+          if (active && st && typeof st.isMaximized === 'boolean') {
+            setIsMaximized(st.isMaximized);
+          }
+        })
+        .catch(() => {});
+    }
+
+    const unsub = api.onWindowStateChanged
+      ? api.onWindowStateChanged((st) => {
+          if (active && st && typeof st.isMaximized === 'boolean') {
+            setIsMaximized(st.isMaximized);
+          }
+        })
+      : undefined;
+
+    return () => {
+      active = false;
+      if (unsub) unsub();
+    };
+  }, []);
 
   const handleToggle = async () => {
     const api = (

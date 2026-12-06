@@ -514,9 +514,84 @@ export const SessionView = ({
           setPanelOpen('files', true);
           return;
         }
+        if (packet?.type === 'jarvis_window_control') {
+          const desktop =
+            typeof window !== 'undefined'
+              ? (
+                  window as unknown as {
+                    jarvisDesktop?: {
+                      setOrbMode?: (b: boolean) => void;
+                      minimizeWindow?: () => void;
+                      toggleMaximizeWindow?: () => Promise<boolean>;
+                      setMaximizeWindow?: (b: boolean) => Promise<boolean>;
+                      restoreWindow?: () => Promise<{ isMaximized: boolean }>;
+                      focusWindow?: () => Promise<boolean>;
+                      moveToMonitor?: (target?: string) => Promise<{ moved: boolean }>;
+                    };
+                  }
+                ).jarvisDesktop
+              : undefined;
+          const winAction = String(packet.action || '').toLowerCase().trim();
+          const exitOrbIfNeeded = () => {
+            setIsOrbMode((prevOrb) => {
+              if (prevOrb) {
+                try {
+                  localStorage.setItem('jarvis-orb-mode-v1', 'false');
+                  desktop?.setOrbMode?.(false);
+                } catch {}
+              }
+              return false;
+            });
+          };
+
+          if (winAction === 'maximize' || winAction === 'fullscreen') {
+            exitOrbIfNeeded();
+            if (desktop?.setMaximizeWindow) {
+              void desktop.setMaximizeWindow(true);
+            } else if (typeof document !== 'undefined') {
+              document.documentElement.requestFullscreen?.().catch(() => {});
+            }
+          } else if (winAction === 'restore' || winAction === 'unmaximize' || winAction === 'normal') {
+            exitOrbIfNeeded();
+            if (desktop?.restoreWindow) {
+              void desktop.restoreWindow();
+            } else if (desktop?.setMaximizeWindow) {
+              void desktop.setMaximizeWindow(false);
+            } else if (typeof document !== 'undefined' && document.fullscreenElement) {
+              document.exitFullscreen?.().catch(() => {});
+            }
+          } else if (winAction === 'minimize') {
+            desktop?.minimizeWindow?.();
+          } else if (winAction === 'focus' || winAction === 'show') {
+            void desktop?.focusWindow?.();
+          } else if (winAction === 'toggle_maximize') {
+            exitOrbIfNeeded();
+            void desktop?.toggleMaximizeWindow?.();
+          } else if (winAction === 'move_monitor') {
+            void desktop?.moveToMonitor?.(String(packet.monitor || 'next'));
+          }
+          return;
+        }
         if (packet?.type === 'jarvis_hud_control') {
           const target = String(packet.panel || '').toLowerCase().trim();
-          const action = packet.action || 'open';
+          const action = String(packet.action || 'open').toLowerCase().trim();
+          const desktopOrb =
+            typeof window !== 'undefined'
+              ? (window as unknown as { jarvisDesktop?: { setOrbMode?: (b: boolean) => void } }).jarvisDesktop
+              : undefined;
+          const exitOrbForPanel = () => {
+            if (action === 'open' || action === 'toggle') {
+              setIsOrbMode((prevOrb) => {
+                if (prevOrb) {
+                  try {
+                    localStorage.setItem('jarvis-orb-mode-v1', 'false');
+                    desktopOrb?.setOrbMode?.(false);
+                  } catch {}
+                }
+                return false;
+              });
+            }
+          };
 
           const panelMap: Record<string, HudPanelId> = {
             files: 'files',
@@ -575,6 +650,7 @@ export const SessionView = ({
             zap: 'whatsapp',
             whatsapp_panel: 'whatsapp',
             clinica: 'clinica',
+            clinic: 'clinica',
             odonto: 'clinica',
             clinica_odonto: 'clinica',
             specialists: 'specialists',
@@ -591,6 +667,14 @@ export const SessionView = ({
 
           if (target === 'all' || target === 'todos' || target === 'tudo') {
             const nextVal = action === 'open' ? true : action === 'close' ? false : undefined;
+            if (nextVal === true) exitOrbForPanel();
+            if (nextVal === false) {
+              setChatOpen(false);
+              setSidebarOpen(false);
+              setMemoriesOpen(false);
+              setDataSourcesOpen(false);
+              setVoiceModalOpen(false);
+            }
             setHudPanels((prev) => {
               const next = { ...prev };
               (Object.keys(next) as HudPanelId[]).forEach((k) => {
@@ -605,31 +689,88 @@ export const SessionView = ({
           }
 
           if (['orb', 'modo_orb', 'compacto', 'dock', 'mini', 'flutuante'].includes(target)) {
-            const nextVal = action === 'open' ? true : action === 'close' ? false : !isOrbMode;
-            setIsOrbMode(nextVal);
+            setIsOrbMode((prevOrb) => {
+              const nextVal = action === 'open' ? true : action === 'close' ? false : !prevOrb;
+              try {
+                localStorage.setItem('jarvis-orb-mode-v1', String(nextVal));
+                desktopOrb?.setOrbMode?.(nextVal);
+              } catch {}
+              return nextVal;
+            });
+            return;
+          }
+
+          if (['chat', 'conversa', 'mensagens', 'historico', 'histórico'].includes(target)) {
+            exitOrbForPanel();
+            setChatOpen((prev) => (action === 'open' ? true : action === 'close' ? false : !prev));
+            return;
+          }
+
+          if (['sidebar', 'menu', 'menu_lateral', 'navegacao', 'navegação'].includes(target)) {
+            exitOrbForPanel();
+            setSidebarOpen((prev) => (action === 'open' ? true : action === 'close' ? false : !prev));
+            return;
+          }
+
+          if (['memories', 'memorias', 'memórias', 'memoria', 'memória'].includes(target)) {
+            exitOrbForPanel();
+            setMemoriesOpen((prev) => (action === 'open' ? true : action === 'close' ? false : !prev));
+            return;
+          }
+
+          if (['data_sources', 'fontes', 'integracoes', 'integrações', 'conexoes', 'conexões'].includes(target)) {
+            exitOrbForPanel();
+            setDataSourcesOpen((prev) => (action === 'open' ? true : action === 'close' ? false : !prev));
+            return;
+          }
+
+          if (['voice_settings', 'voz', 'configuracoes', 'configurações', 'config_voz', 'ajustes'].includes(target)) {
+            exitOrbForPanel();
+            setVoiceModalOpen((prev) => (action === 'open' ? true : action === 'close' ? false : !prev));
+            return;
+          }
+
+          if (['organize', 'organizar', 'layout'].includes(target)) {
+            exitOrbForPanel();
+            setTimeout(() => {
+              const activePanels = (Object.keys(hudPanelsRef.current) as HudPanelId[]).filter(
+                (k) => hudPanelsRef.current[k]
+              );
+              const positions =
+                organizeHudPanelsDom(activePanels) ??
+                calculateLayoutPositions(activePanels, 'side_by_side', window.innerWidth, window.innerHeight);
+              window.dispatchEvent(
+                new CustomEvent('jarvis:hud-set-transforms', {
+                  detail: { positions },
+                })
+              );
+            }, 0);
+            return;
+          }
+
+          if (['reset', 'resetar', 'padrao', 'padrão'].includes(target)) {
+            setHudPanels(DEFAULT_HUD_PANELS);
             try {
-              localStorage.setItem('jarvis-orb-mode-v1', String(nextVal));
-              if (typeof window !== 'undefined' && (window as unknown as { jarvisDesktop?: { setOrbMode: (b: boolean) => void } }).jarvisDesktop) {
-                (window as unknown as { jarvisDesktop: { setOrbMode: (b: boolean) => void } }).jarvisDesktop.setOrbMode(nextVal);
-              }
+              localStorage.setItem('jarvis-hud-panels-v2', JSON.stringify(DEFAULT_HUD_PANELS));
             } catch {}
+            Object.values(HUD_PANEL_STORAGE_KEYS).forEach((key) => {
+              try {
+                localStorage.removeItem(key);
+              } catch {}
+            });
+            setChatOpen(false);
+            setSidebarOpen(false);
+            setMemoriesOpen(false);
+            setDataSourcesOpen(false);
+            setVoiceModalOpen(false);
+            window.dispatchEvent(new CustomEvent('jarvis:hud-reset-layout'));
             return;
           }
 
           const panelId = panelMap[target];
           if (panelId) {
-            if (action === 'open') {
-              setIsOrbMode((prevOrb) => {
-                if (prevOrb) {
-                  try {
-                    localStorage.setItem('jarvis-orb-mode-v1', 'false');
-                    if (typeof window !== 'undefined' && (window as unknown as { jarvisDesktop?: { setOrbMode: (b: boolean) => void } }).jarvisDesktop) {
-                      (window as unknown as { jarvisDesktop: { setOrbMode: (b: boolean) => void } }).jarvisDesktop.setOrbMode(false);
-                    }
-                  } catch {}
-                }
-                return false;
-              });
+            if (action === 'open' || action === 'toggle') {
+              exitOrbForPanel();
             }
             setHudPanels((prev) => {
               const current = prev[panelId];
@@ -684,7 +825,7 @@ export const SessionView = ({
             clock: 'clock', relogio: 'clock',
             powerhub: 'powerhub', rotinas: 'powerhub', poderes: 'powerhub',
             whatsapp: 'whatsapp', whats: 'whatsapp', zap: 'whatsapp',
-            clinica: 'clinica', odonto: 'clinica',
+            clinica: 'clinica', clinic: 'clinica', odonto: 'clinica',
             specialists: 'specialists', especialistas: 'specialists', especialista: 'specialists', agentes: 'specialists', equipe: 'specialists',
             videos: 'videos', estudio: 'videos',
           };
@@ -763,6 +904,10 @@ export const SessionView = ({
           ...(typeof parsed.neural === 'boolean' ? { neural: parsed.neural } : {}),
           ...(typeof parsed.videos === 'boolean' ? { videos: parsed.videos } : {}),
           ...(typeof parsed.powerhub === 'boolean' ? { powerhub: parsed.powerhub } : {}),
+          ...(typeof parsed.whatsapp === 'boolean' ? { whatsapp: parsed.whatsapp } : {}),
+          ...(typeof parsed.clinica === 'boolean' ? { clinica: parsed.clinica } : {}),
+          ...(typeof parsed.specialists === 'boolean' ? { specialists: parsed.specialists } : {}),
+          ...(typeof parsed.antigravity === 'boolean' ? { antigravity: parsed.antigravity } : {}),
         }));
       }
     } catch {

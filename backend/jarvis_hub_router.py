@@ -41,6 +41,7 @@ FERRAMENTAS_DIRETAS_VOZ: tuple[str, ...] = (
     "pesquisar_na_web",
     "abrir_site",
     "abrir_navegador_jarvis",
+    "controlar_janela_jarvis",
     "controlar_painel_hud",
     "obter_horario_brasilia",
     "executar_rotina_jarvis",

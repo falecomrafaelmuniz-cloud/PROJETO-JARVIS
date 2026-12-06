@@ -4660,8 +4660,7 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
                 if any(k in titulo_fg for k in ("jarvis", "localhost:3000")):
                     if user32.IsIconic(fg) or user32.IsZoomed(fg):
                         user32.ShowWindow(fg, SW_RESTORE)
-                    asyncio.create_task(self.controlar_painel_hud("expandir", "abrir"))
-                    return "Interface do Jarvis expandida para o modo completo com transparência ativa."
+                    return "Janela do Jarvis trazida ao foco."
                 user32.ShowWindow(fg, SW_SHOWMAXIMIZED)
                 return "Janela atual maximizada com sucesso."
 
@@ -4726,10 +4725,10 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
         if janelas_encontradas:
             if eh_pedido_jarvis:
                 for hwnd, _ in janelas_encontradas:
-                    user32.ShowWindow(hwnd, SW_RESTORE)
+                    if user32.IsIconic(hwnd):
+                        user32.ShowWindow(hwnd, SW_RESTORE)
                     user32.SwitchToThisWindow(hwnd, True)
-                asyncio.create_task(self.controlar_painel_hud("expandir", "abrir"))
-                return "Interface do Jarvis restaurada e expandida no modo completo."
+                return "Janela do Jarvis restaurada ao foco."
 
             for hwnd, _ in janelas_encontradas:
                 if user32.IsIconic(hwnd):
@@ -4775,6 +4774,148 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
 
         return ""
 
+    def _restaurar_jarvis_se_minimizado_sync(self) -> bool:
+        """Se a janela do Electron do JARVIS estiver minimizada (iconic), restaura antes do IPC fullscreen."""
+        try:
+            user32 = ctypes.windll.user32
+            SW_RESTORE = 9
+            encontrou_minimizada = False
+
+            def enum_cb(hwnd, _):
+                nonlocal encontrou_minimizada
+                if not user32.IsWindowVisible(hwnd):
+                    return True
+                length = user32.GetWindowTextLengthW(hwnd)
+                if length <= 0:
+                    return True
+                buff = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buff, length + 1)
+                titulo_low = buff.value.lower()
+                if any(k in titulo_low for k in ("jarvis system", "localhost:3000")):
+                    if user32.IsIconic(hwnd):
+                        user32.ShowWindow(hwnd, SW_RESTORE)
+                        encontrou_minimizada = True
+                    user32.SwitchToThisWindow(hwnd, True)
+                return True
+
+            WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+            user32.EnumWindows(WNDENUMPROC(enum_cb), 0)
+            return encontrou_minimizada
+        except Exception:
+            return False
+
+    def _janela_ativa_eh_jarvis_sync(self) -> bool:
+        """Retorna True se a janela atualmente em primeiro plano pertence ao JARVIS."""
+        try:
+            user32 = ctypes.windll.user32
+            fg = user32.GetForegroundWindow()
+            if not fg:
+                return False
+            length = user32.GetWindowTextLengthW(fg)
+            if length <= 0:
+                return False
+            buff = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(fg, buff, length + 1)
+            titulo_low = buff.value.lower()
+            return any(k in titulo_low for k in ("jarvis system", "jarvis", "localhost:3000"))
+        except Exception:
+            return False
+
+    async def _publicar_hud(self, payload: dict) -> bool:
+        """Publica comandos diretos de HUD e controle nativo de janela no tópico jarvis.hud."""
+        try:
+            if self.board_room and self.board_room.local_participant:
+                await self.board_room.local_participant.publish_data(
+                    json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                    reliable=True,
+                    topic="jarvis.hud",
+                )
+                return True
+        except Exception as e:
+            logger_memoria.error("evento=publicar_hud tipo=%s erro=%s", payload.get("type"), e)
+        return False
+
+    @function_tool(
+        description=(
+            "Controla instantaneamente a PRÓPRIA janela e os modos visuais do JARVIS no desktop (latência zero, sem risco de erro Win32). "
+            "Use OBRIGATORIAMENTE sempre que o usuário pedir para maximizar, colocar em tela cheia, minimizar, restaurar, "
+            "mostrar/focar, alternar modo orb, expandir ou mover a janela do próprio JARVIS para outro monitor "
+            "(ex.: 'maximiza você', 'maximiza sua janela', 'tela cheia', 'minimiza você', 'restaura sua janela', "
+            "'volta pro tamanho normal', 'modo orb', 'sai do modo orb', 'passa você pro outro monitor'). "
+            "`acao`: 'maximizar' (tela cheia escondendo a barra de tarefas), 'minimizar', 'restaurar' (tamanho normal), "
+            "'focar', 'alternar', 'orb', 'sair_orb' / 'expandir', ou 'mover_monitor'. "
+            "`monitor`: opcional ao mover de monitor ('next', 'prev', 'primary', 'secondary', '1', '2', '3')."
+        )
+    )
+    async def controlar_janela_jarvis(self, acao: str = "maximizar", monitor: str = "") -> str:
+        acao_raw = (acao or "maximizar").lower().strip()
+        mon_raw = (monitor or "").lower().strip()
+
+        if any(k in acao_raw for k in ("mover_monitor", "trocar_monitor", "outro_monitor", "monitor", "tela_2", "tela 2")):
+            monitor_norm = "next"
+            if any(k in mon_raw or k in acao_raw for k in ("anterior", "prev", "esquerda")):
+                monitor_norm = "prev"
+            elif any(k in mon_raw or k in acao_raw for k in ("principal", "primary", "1")):
+                monitor_norm = "1"
+            elif any(k in mon_raw or k in acao_raw for k in ("secundar", "secondary", "2")):
+                monitor_norm = "2"
+            elif "3" in mon_raw or "3" in acao_raw:
+                monitor_norm = "3"
+            elif mon_raw in {"next", "prev", "primary", "secondary"}:
+                monitor_norm = mon_raw
+            await asyncio.to_thread(self._restaurar_jarvis_se_minimizado_sync)
+            ok = await self._publicar_hud(
+                {"type": "jarvis_window_control", "action": "move_monitor", "monitor": monitor_norm}
+            )
+            if ok:
+                return f"Janela do JARVIS movida para o monitor solicitado ({monitor_norm}), chefe."
+            return "Não consegui comunicar com a interface visual do JARVIS agora."
+
+        if any(k in acao_raw for k in ("sair_orb", "sair do orb", "expandir", "completo")):
+            await asyncio.to_thread(self._restaurar_jarvis_se_minimizado_sync)
+            await self._publicar_hud({"type": "jarvis_hud_orb_mode", "orbMode": False, "compact": False})
+            await self._publicar_hud({"type": "jarvis_window_control", "action": "focus"})
+            return "Modo completo do JARVIS restaurado na tela, chefe."
+
+        if any(k in acao_raw for k in ("orb", "modo_orb", "compacto", "flutuante")):
+            await self._publicar_hud({"type": "jarvis_hud_orb_mode", "orbMode": True, "compact": True})
+            return "Modo Orb ativado, chefe."
+
+        if any(k in acao_raw for k in ("minimiz", "ocult", "escond", "recolher_janela")):
+            ok = await self._publicar_hud({"type": "jarvis_window_control", "action": "minimize"})
+            if ok:
+                return "Janela do JARVIS minimizada, chefe."
+            res_win = await asyncio.to_thread(self._minimizar_windows_nativo, "jarvis")
+            return res_win or "Janela do JARVIS minimizada, chefe."
+
+        if any(k in acao_raw for k in ("restaur", "desmaximiz", "normal", "tamanho_normal", "sair_tela_cheia", "diminuir")):
+            await asyncio.to_thread(self._restaurar_jarvis_se_minimizado_sync)
+            ok = await self._publicar_hud({"type": "jarvis_window_control", "action": "restore"})
+            if ok:
+                return "Janela do JARVIS restaurada ao tamanho normal, chefe."
+            return "Não consegui comunicar com a interface visual do JARVIS agora."
+
+        if any(k in acao_raw for k in ("focar", "focus", "mostrar", "trazer", "aparecer")):
+            await asyncio.to_thread(self._restaurar_jarvis_se_minimizado_sync)
+            ok = await self._publicar_hud({"type": "jarvis_window_control", "action": "focus"})
+            if ok:
+                return "Janela do JARVIS trazida para frente, chefe."
+            return "Não consegui comunicar com a interface visual do JARVIS agora."
+
+        if any(k in acao_raw for k in ("alternar", "toggle")):
+            await asyncio.to_thread(self._restaurar_jarvis_se_minimizado_sync)
+            ok = await self._publicar_hud({"type": "jarvis_window_control", "action": "toggle_maximize"})
+            if ok:
+                return "Estado da janela do JARVIS alternado, chefe."
+            return "Não consegui comunicar com a interface visual do JARVIS agora."
+
+        # Padrão: maximizar em tela cheia real (esconde barra de tarefas)
+        await asyncio.to_thread(self._restaurar_jarvis_se_minimizado_sync)
+        ok = await self._publicar_hud({"type": "jarvis_window_control", "action": "maximize"})
+        if ok:
+            return "Janela do JARVIS maximizada em tela cheia, chefe."
+        return "Não consegui comunicar com a interface visual do JARVIS agora."
+
     @function_tool(
         description=(
             "Minimiza qualquer janela, pasta do Explorador de Arquivos, programa/aplicativo, aba/site específico do navegador "
@@ -4791,12 +4932,30 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
         if "rascunho" in alvo_norm or ("janela" in alvo_norm and "email" in alvo_norm):
             return await self.fechar_rascunho_email()
 
-        # 1.5. Se for especificamente a janela do próprio Jarvis:
+        # 1.5. Se for especificamente a janela do próprio Jarvis: usa controle nativo Electron via jarvis.hud
         eh_pedido_jarvis = any(
-            k in alvo_norm for k in ("jarvis", "sua janela", "sua tela", "voce", "você", "seu app", "sua", "tela do jarvis", "sistema jarvis")
+            k in alvo_norm
+            for k in (
+                "jarvis",
+                "sua janela",
+                "sua tela",
+                "voce",
+                "você",
+                "te minimiza",
+                "se minimiza",
+                "seu app",
+                "sua",
+                "tela do jarvis",
+                "sistema jarvis",
+            )
         )
         if eh_pedido_jarvis:
-            return await asyncio.to_thread(self._minimizar_windows_nativo, "jarvis")
+            return await self.controlar_janela_jarvis("minimizar")
+
+        if alvo_norm in {"atual", "ativa", "janela", "janela atual"} and await asyncio.to_thread(
+            self._janela_ativa_eh_jarvis_sync
+        ):
+            return await self.controlar_janela_jarvis("minimizar")
 
         # 2. Se for um site ou aba específica aberta no Chrome, destaca e minimiza APENAS aquela aba (preservando as outras abas abertas!)
         eh_site_ou_aba = any(
@@ -4833,12 +4992,29 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
         if "rascunho" in alvo_norm or ("janela" in alvo_norm and "email" in alvo_norm):
             return await self.abrir_rascunho_email(reiniciar=False)
 
-        # 1.5. Se for especificamente a janela do próprio Jarvis:
+        # 1.5. Se for especificamente a janela do próprio Jarvis: usa controle nativo Electron via jarvis.hud
         eh_pedido_jarvis = any(
-            k in alvo_norm for k in ("jarvis", "sua janela", "sua tela", "voce", "você", "seu app", "sua", "tela do jarvis", "sistema jarvis")
+            k in alvo_norm
+            for k in (
+                "jarvis",
+                "sua janela",
+                "sua tela",
+                "voce",
+                "você",
+                "seu app",
+                "sua",
+                "tela do jarvis",
+                "sistema jarvis",
+            )
         )
+        quer_restaurar = any(k in alvo_norm for k in ("restaur", "desmaximiz", "normal", "sair", "diminuir"))
         if eh_pedido_jarvis:
-            return await asyncio.to_thread(self._maximizar_ou_restaurar_windows_nativo, "jarvis")
+            return await self.controlar_janela_jarvis("restaurar" if quer_restaurar else "maximizar")
+
+        if alvo_norm in {"atual", "ativa", "esta", "essa", "isso", "janela", "janela atual"} and await asyncio.to_thread(
+            self._janela_ativa_eh_jarvis_sync
+        ):
+            return await self.controlar_janela_jarvis("restaurar" if quer_restaurar else "maximizar")
 
         # 2. Aba ou site no Chrome via extensão (restaura a janela se estiver minimizada, maximiza e foca na aba solicitada!)
         eh_site_ou_aba = any(
@@ -6635,63 +6811,51 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
 
     @function_tool(
         description=(
-            "Abre, fecha ou alterna qualquer painel visual do HUD do Jarvis na tela. "
-            "Use OBRIGATORIAMENTE sempre que o usuário pedir: 'abra o painel X', 'mostra os lembretes', "
-            "'fecha o painel de arquivos', 'abra a central de arquivos', 'abre o painel de sistema', "
-            "'mostre o relógio', 'abre o trader', 'fecha todos os painéis', 'mostra as automações', "
-            "'abre as atividades', 'abre o compositor de e-mail', 'modo orb', 'ativar orb', 'recolhe os painéis', 'expandir tela'. "
-            "`painel`: nome do painel a controlar: 'whatsapp' (WhatsApp Command Center — use sempre para 'abre/mostra/fecha o WhatsApp'!), "
-            "'clinica' (Clínica Odonto), 'especialistas' (Painel dos Agentes Especialistas, Aprendizado e Sites), 'powerhub' (Power Hub / Rotinas / Telegram), 'videos' (Estúdio de Vídeos), 'antigravity' (Antigravity Code), "
-            "'arquivos' (Central de Arquivos / Notebooks), 'lembretes' (Painel de Lembretes), "
-            "'automacoes' (Painel de Automações Gmail/Drive), 'email' (Compositor de E-mails), 'sistema' (Dashboard de CPU/RAM/Rede), "
-            "'atividades' (Painel de Ações e Tarefas em Andamento), 'trader' (Painel Quant / Cripto / Mercado), "
-            "'atalhos' (Painel de Atalhos do Jarvis para sites e apps — NÃO é o navegador), "
-            "'relogio' (Relógio HUD), 'neural' (Visualizador da Rede Neural), 'orb' (Modo Orb 5x5 cm / Apenas o Orb com transparência), "
-            "'expandir' (Modo Completo / Restaurar painéis) ou 'todos' (para abrir ou fechar todos de uma vez). "
-            "`acao`: 'abrir' (padrão, para exibir o painel na tela), 'fechar' (para ocultar da tela) ou 'alternar'."
+            "Abre, fecha ou alterna QUALQUER painel visual, superfície interna ou controle do HUD do JARVIS na tela. "
+            "Use OBRIGATORIAMENTE sempre que o usuário pedir para abrir/fechar/alternar qualquer parte do sistema do JARVIS: "
+            "'whatsapp', 'clinica', 'especialistas' (Painel de Especialistas, Aprendizado e Sites), 'powerhub', 'videos', "
+            "'antigravity', 'arquivos' (Central de Arquivos / Notebooks), 'lembretes', 'automacoes', 'email', 'sistema', "
+            "'atividades', 'trader' (ou 'wdo'/'dolar'), 'atalhos' (favoritos), 'relogio', 'neural', 'chat' (conversa/histórico), "
+            "'menu' (sidebar lateral), 'memorias', 'fontes' (integrações), 'voz' (configurações de voz), 'organizar', 'resetar', "
+            "'orb' (Modo Orb flutuante), 'expandir' (Modo Completo) ou 'todos'. "
+            "Se pedir para maximizar/minimizar/restaurar a janela, prefira `controlar_janela_jarvis` (mas também redireciona aqui). "
+            "`acao`: 'abrir' (padrão), 'fechar' ou 'alternar'."
         )
     )
     async def controlar_painel_hud(self, painel: str, acao: str = "abrir") -> str:
         p_raw = (painel or "").lower().strip()
         a_raw = (acao or "abrir").lower().strip()
 
+        # Redireciona comandos de janela para o controle nativo Electron de latência zero
+        if any(
+            w in p_raw
+            for w in ("maximizar", "tela cheia", "fullscreen", "minimizar", "restaurar", "desmaximizar", "focar", "janela", "monitor")
+        ):
+            return await self.controlar_janela_jarvis(acao=p_raw)
+
         # Suporte a Modo Orb (apenas o Orb flutuante 5x5cm translúcido)
         if any(w in p_raw for w in ["orb", "modo orb", "compacto", "dock", "mini", "flutuante", "recolher"]):
             acao_compact = True if not any(w in a_raw for w in ["fechar", "desativar", "expandir", "normal", "completo"]) else False
             if "alternar" in a_raw or "toggle" in a_raw:
                 acao_compact = None
-            payload_compact = {
-                "type": "jarvis_hud_orb_mode",
-                "orbMode": acao_compact,
-                "compact": acao_compact,
-            }
-            try:
-                if self.board_room and self.board_room.local_participant:
-                    await self.board_room.local_participant.publish_data(
-                        json.dumps(payload_compact, ensure_ascii=False).encode("utf-8"),
-                        reliable=True,
-                        topic="jarvis.hud",
-                    )
-            except Exception as e:
-                logger_memoria.error("evento=orb_hud erro=%s", e)
+            await self._publicar_hud(
+                {
+                    "type": "jarvis_hud_orb_mode",
+                    "orbMode": acao_compact,
+                    "compact": acao_compact,
+                }
+            )
             status_txt = "ativado" if acao_compact else "desativado" if acao_compact is False else "alternado"
             return f"Modo Orb {status_txt}, chefe."
 
         if any(w in p_raw for w in ["expandir", "completo", "normal"]) and not any(w in p_raw for w in ["arquivo", "trader", "lembrete"]):
-            payload_compact = {
-                "type": "jarvis_hud_orb_mode",
-                "orbMode": False,
-                "compact": False,
-            }
-            try:
-                if self.board_room and self.board_room.local_participant:
-                    await self.board_room.local_participant.publish_data(
-                        json.dumps(payload_compact, ensure_ascii=False).encode("utf-8"),
-                        reliable=True,
-                        topic="jarvis.hud",
-                    )
-            except Exception as e:
-                logger_memoria.error("evento=expand_hud erro=%s", e)
+            await self._publicar_hud(
+                {
+                    "type": "jarvis_hud_orb_mode",
+                    "orbMode": False,
+                    "compact": False,
+                }
+            )
             return "Modo completo restaurado na tela, chefe."
 
         # Verifica primeiro se o comando é para abrir um caderno específico pelo nome (ex.: 'caderno do porto panorama', 'porto panorama')
@@ -6713,12 +6877,8 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
                 "notebookName": nb_nome,
             }
             try:
+                await self._publicar_hud(payload_hud)
                 if self.board_room and self.board_room.local_participant:
-                    await self.board_room.local_participant.publish_data(
-                        json.dumps(payload_hud, ensure_ascii=False).encode("utf-8"),
-                        reliable=True,
-                        topic="jarvis.hud",
-                    )
                     await self.board_room.local_participant.publish_data(
                         json.dumps(payload_ws, ensure_ascii=False).encode("utf-8"),
                         reliable=True,
@@ -6734,6 +6894,7 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
             "zap": ("whatsapp", "WhatsApp Command Center"),
             "clinica": ("clinica", "Clínica Odonto"),
             "clínica": ("clinica", "Clínica Odonto"),
+            "clinic": ("clinica", "Clínica Odonto"),
             "odonto": ("clinica", "Clínica Odonto"),
             "especialistas": ("specialists", "Painel de Especialistas"),
             "especialista": ("specialists", "Painel de Especialistas"),
@@ -6748,15 +6909,15 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
             "estudio": ("videos", "Estúdio de Vídeos"),
             "estúdio": ("videos", "Estúdio de Vídeos"),
             "antigravity": ("antigravity", "Antigravity Code"),
+            "central de arquivos": ("files", "Central de Arquivos"),
             "arquivos": ("files", "Central de Arquivos"),
             "arquivo": ("files", "Central de Arquivos"),
             "central": ("files", "Central de Arquivos"),
-            "central de arquivos": ("files", "Central de Arquivos"),
             "files": ("files", "Central de Arquivos"),
-            "notebook": ("files", "Central de Arquivos"),
             "notebooks": ("files", "Central de Arquivos"),
-            "caderno": ("files", "Central de Arquivos"),
+            "notebook": ("files", "Central de Arquivos"),
             "cadernos": ("files", "Central de Arquivos"),
+            "caderno": ("files", "Central de Arquivos"),
             "lembretes": ("reminders", "Painel de Lembretes"),
             "lembrete": ("reminders", "Painel de Lembretes"),
             "reminders": ("reminders", "Painel de Lembretes"),
@@ -6765,10 +6926,10 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
             "automacao": ("automations", "Painel de Automações"),
             "automação": ("automations", "Painel de Automações"),
             "automations": ("automations", "Painel de Automações"),
-            "email": ("email", "Compositor de E-mails"),
             "emails": ("email", "Compositor de E-mails"),
-            "e-mail": ("email", "Compositor de E-mails"),
+            "email": ("email", "Compositor de E-mails"),
             "e-mails": ("email", "Compositor de E-mails"),
+            "e-mail": ("email", "Compositor de E-mails"),
             "sistema": ("system", "Painel do Sistema"),
             "system": ("system", "Painel do Sistema"),
             "dashboard": ("system", "Painel do Sistema"),
@@ -6787,16 +6948,52 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
             "relógio": ("clock", "Relógio HUD"),
             "clock": ("clock", "Relógio HUD"),
             "neural": ("neural", "Rede Neural"),
+            "barra de atalhos": ("favorites", "Painel Atalhos"),
+            "meus atalhos": ("favorites", "Painel Atalhos"),
             "atalhos": ("favorites", "Painel Atalhos"),
             "atalho": ("favorites", "Painel Atalhos"),
-            "meus atalhos": ("favorites", "Painel Atalhos"),
-            "barra de atalhos": ("favorites", "Painel Atalhos"),
+            "barra de favoritos": ("favorites", "Painel Atalhos"),
+            "sites favoritos": ("favorites", "Painel Atalhos"),
             "favoritos": ("favorites", "Painel Atalhos"),
             "favorito": ("favorites", "Painel Atalhos"),
             "bookmarks": ("favorites", "Painel Atalhos"),
-            "barra de favoritos": ("favorites", "Painel Atalhos"),
-            "sites favoritos": ("favorites", "Painel Atalhos"),
             "favorites": ("favorites", "Painel Atalhos"),
+            "chat": ("chat", "Painel de Chat"),
+            "conversa": ("chat", "Painel de Chat"),
+            "mensagens": ("chat", "Painel de Chat"),
+            "historico": ("chat", "Painel de Chat"),
+            "histórico": ("chat", "Painel de Chat"),
+            "menu lateral": ("sidebar", "Menu Lateral"),
+            "sidebar": ("sidebar", "Menu Lateral"),
+            "menu": ("sidebar", "Menu Lateral"),
+            "navegacao": ("sidebar", "Menu Lateral"),
+            "navegação": ("sidebar", "Menu Lateral"),
+            "memorias": ("memories", "Painel de Memórias"),
+            "memórias": ("memories", "Painel de Memórias"),
+            "memoria": ("memories", "Painel de Memórias"),
+            "memória": ("memories", "Painel de Memórias"),
+            "memories": ("memories", "Painel de Memórias"),
+            "data_sources": ("data_sources", "Fontes e Integrações"),
+            "integracoes": ("data_sources", "Fontes e Integrações"),
+            "integrações": ("data_sources", "Fontes e Integrações"),
+            "conexoes": ("data_sources", "Fontes e Integrações"),
+            "conexões": ("data_sources", "Fontes e Integrações"),
+            "fontes": ("data_sources", "Fontes e Integrações"),
+            "configuracoes de voz": ("voice_settings", "Configurações de Voz"),
+            "configurações de voz": ("voice_settings", "Configurações de Voz"),
+            "config_voz": ("voice_settings", "Configurações de Voz"),
+            "voice_settings": ("voice_settings", "Configurações de Voz"),
+            "configuracoes": ("voice_settings", "Configurações de Voz"),
+            "configurações": ("voice_settings", "Configurações de Voz"),
+            "ajustes": ("voice_settings", "Configurações de Voz"),
+            "voz": ("voice_settings", "Configurações de Voz"),
+            "organizar": ("organize", "Organização do HUD"),
+            "layout": ("organize", "Organização do HUD"),
+            "arrumar": ("organize", "Organização do HUD"),
+            "resetar": ("reset", "Reset do Layout"),
+            "reset": ("reset", "Reset do Layout"),
+            "padrao": ("reset", "Reset do Layout"),
+            "padrão": ("reset", "Reset do Layout"),
             "todos": ("all", "Todos os painéis"),
             "tudo": ("all", "Todos os painéis"),
         }
@@ -6805,7 +7002,7 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
         nome_amigavel = "Central de Arquivos"
         encontrou = False
         for chave, (pid, nome) in mapa.items():
-            if chave in p_raw:
+            if chave == p_raw:
                 target_id = pid
                 nome_amigavel = nome
                 encontrou = True
@@ -6813,7 +7010,7 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
 
         if not encontrou:
             for chave, (pid, nome) in mapa.items():
-                if chave == p_raw:
+                if chave in p_raw:
                     target_id = pid
                     nome_amigavel = nome
                     encontrou = True
