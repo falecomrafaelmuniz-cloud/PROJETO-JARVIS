@@ -221,3 +221,47 @@ div[data-nextjs-dialog-overlay],
 [data-hud-panel][data-edge-hover="true"] * {
   cursor: inherit !important;
 }
+
+/* Cabeçalho de qualquer janela HUD mostra mãozinha para arrastar (exceto botões/inputs ou quando maximizada) */
+[data-hud-panel]:not(.hud-panel-maximized) > div:first-child {
+  cursor: grab;
+}
+[data-hud-panel]:not(.hud-panel-maximized) > div:first-child:active {
+  cursor: grabbing;
+}
+[data-hud-panel] > div:first-child button,
+[data-hud-panel] > div:first-child a,
+[data-hud-panel] > div:first-child select {
+  cursor: pointer;
+}
+[data-hud-panel] > div:first-child input,
+[data-hud-panel] > div:first-child textarea {
+  cursor: text;
+}
+
+/* Janela HUD maximizada no espaço útil acima da barra de controle */
+[data-hud-panel].hud-panel-maximized {
+  position: fixed !important;
+  top: 10px !important;
+  left: 10px !important;
+  right: 10px !important;
+  bottom: 82px !important;
+  width: auto !important;
+  max-width: none !important;
+  height: auto !important;
+  max-height: none !important;
+  transform: none !important;
+  margin: 0 !important;
+  z-index: 48 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+}
+[data-hud-panel].hud-panel-maximized > div:first-child {
+  flex: 0 0 auto !important;
+}
+[data-hud-panel].hud-panel-maximized > div:not(:first-child) {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  overflow-y: auto !important;
+}

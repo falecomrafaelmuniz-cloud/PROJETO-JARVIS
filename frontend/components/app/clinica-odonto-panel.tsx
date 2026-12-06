@@ -1069,26 +1069,34 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
       {/* Header arrastável */}
       <div
         data-drag-handle="true"
-        className="flex cursor-grab flex-wrap items-center justify-between gap-2 border-b border-cyan-500/20 px-4 py-2.5 active:cursor-grabbing"
+        className="border-b border-cyan-500/20 px-4 py-2.5"
       >
-        <div className="flex items-center gap-2.5">
-          <div className="flex size-8 items-center justify-center rounded-xl border border-cyan-400/40 bg-cyan-500/15 text-cyan-300">
-            <Stethoscope className="size-4" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2 text-xs font-bold tracking-wider uppercase text-cyan-300">
-              Clínica Odontológica • Jarvis Pro
-              <span className="rounded-full bg-cyan-500/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-200">
-                Completo (5 Fases)
-              </span>
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-cyan-400/40 bg-cyan-500/15 text-cyan-300">
+              <Stethoscope className="size-4" />
             </div>
-            <p className="text-[11px] text-zinc-400">
-              {resumo.total_pacientes} paciente(s) • {agendamentos.length} consulta(s) • Orçamentos aprovados: {formatBRL(kpis.valor_aprovado)} ({kpis.conversao_pct}% conv.)
-            </p>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs font-bold tracking-wider uppercase text-cyan-300">
+                Clínica Odontológica • Jarvis Pro
+                <span className="rounded-full bg-cyan-500/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-200">
+                  Completo (5 Fases)
+                </span>
+              </div>
+              <p className="truncate text-[11px] text-zinc-400">
+                {resumo.total_pacientes} paciente(s) • {agendamentos.length} consulta(s) • Orçamentos aprovados: {formatBRL(kpis.valor_aprovado)} ({kpis.conversao_pct}% conv.)
+              </p>
+            </div>
           </div>
+
+          <PanelHeaderControls
+            minimized={minimized}
+            onToggleMinimize={toggleMinimized}
+            onClose={onClose}
+          />
         </div>
 
-        <div className="flex items-center gap-1.5" data-no-drag="true">
+        <div className="mt-2 flex flex-wrap items-center gap-1.5" data-no-drag="true">
           <button
             type="button"
             onClick={() => setRightMode(rightMode === 'financeiro' ? 'ficha' : 'financeiro')}
@@ -1150,17 +1158,12 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
             <UserPlus className="size-3.5" />
             Novo CPF
           </button>
-          <PanelHeaderControls
-            minimized={minimized}
-            onToggleMinimize={toggleMinimized}
-            onClose={onClose}
-          />
         </div>
       </div>
 
       {!minimized && (
-        <div className="p-3" data-no-drag="true">
-          <div className="grid h-[530px] grid-cols-1 gap-3 md:grid-cols-[270px_1fr]">
+        <div className="flex min-h-0 flex-1 flex-col p-3" data-no-drag="true">
+          <div className="grid min-h-[530px] flex-1 grid-cols-1 gap-3 md:grid-cols-[270px_1fr]">
             {/* Coluna Esquerda: Pacientes */}
             <div className="flex min-h-0 flex-col rounded-xl border border-zinc-800/90 bg-zinc-900/55 p-2.5">
               <div className="relative mb-2">

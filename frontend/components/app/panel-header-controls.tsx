@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { Hand, Maximize2, Minimize2, X } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Copy, Minus, Square, X } from 'lucide-react';
 
 export function usePanelMinimized(storageKey: string, defaultMinimized = false) {
   const [minimized, setMinimized] = useState(defaultMinimized);
@@ -45,6 +45,8 @@ interface PanelHeaderControlsProps {
   dragTitle?: string;
   minimizeTitle?: string;
   expandTitle?: string;
+  maximizeTitle?: string;
+  restoreTitle?: string;
   closeTitle?: string;
 }
 
@@ -52,43 +54,89 @@ export function PanelHeaderControls({
   minimized,
   onToggleMinimize,
   onClose,
-  dragTitle = 'Segure e arraste para mover o painel',
-  minimizeTitle = 'Minimizar painel',
-  expandTitle = 'Expandir painel',
-  closeTitle = 'Fechar painel',
+  minimizeTitle = 'Minimizar',
+  expandTitle = 'Restaurar tamanho',
+  maximizeTitle = 'Maximizar',
+  restoreTitle = 'Restaurar',
+  closeTitle = 'Fechar',
 }: PanelHeaderControlsProps) {
+  const controlsRef = useRef<HTMLDivElement | null>(null);
+  const [maximized, setMaximized] = useState(false);
+
+  const getPanelEl = useCallback(() => {
+    return controlsRef.current?.closest('[data-hud-panel]') as HTMLElement | null;
+  }, []);
+
+  useEffect(() => {
+    const panelEl = getPanelEl();
+    if (!panelEl) return;
+    setMaximized(panelEl.classList.contains('hud-panel-maximized'));
+    return () => {
+      panelEl.classList.remove('hud-panel-maximized');
+    };
+  }, [getPanelEl]);
+
+  const handleMinimize = () => {
+    const panelEl = getPanelEl();
+    if (panelEl?.classList.contains('hud-panel-maximized')) {
+      panelEl.classList.remove('hud-panel-maximized');
+      setMaximized(false);
+    }
+    onToggleMinimize();
+  };
+
+  const handleToggleMaximize = () => {
+    const panelEl = getPanelEl();
+    if (!panelEl) return;
+    if (minimized) {
+      onToggleMinimize();
+    }
+    const next = !panelEl.classList.contains('hud-panel-maximized');
+    panelEl.classList.toggle('hud-panel-maximized', next);
+    setMaximized(next);
+  };
+
+  const handleClose = () => {
+    const panelEl = getPanelEl();
+    if (panelEl) {
+      panelEl.classList.remove('hud-panel-maximized');
+    }
+    setMaximized(false);
+    onClose?.();
+  };
+
   return (
-    <div className="flex items-center gap-1">
-      <span
-        data-drag-handle="true"
-        role="button"
-        tabIndex={-1}
-        aria-label={dragTitle}
-        title={dragTitle}
-        className="inline-flex h-6 w-6 cursor-grab items-center justify-center rounded-md border border-cyan-300/20 bg-cyan-400/10 text-cyan-200/80 transition hover:border-cyan-300/45 hover:bg-cyan-400/20 hover:text-cyan-100 active:cursor-grabbing"
-      >
-        <Hand className="h-3 w-3" />
-      </span>
+    <div ref={controlsRef} data-no-drag="true" className="ml-auto flex shrink-0 items-center gap-0.5 self-start">
       <button
         type="button"
         data-no-drag="true"
-        onClick={onToggleMinimize}
+        onClick={handleMinimize}
         title={minimized ? expandTitle : minimizeTitle}
         aria-label={minimized ? expandTitle : minimizeTitle}
-        className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-cyan-300/20 bg-cyan-400/10 text-cyan-200/80 transition hover:border-cyan-300/45 hover:bg-cyan-400/20 hover:text-cyan-100"
+        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-300/85 transition hover:bg-white/10 hover:text-white cursor-pointer"
       >
-        {minimized ? <Maximize2 className="h-3 w-3" /> : <Minimize2 className="h-3 w-3" />}
+        <Minus className="h-3.5 w-3.5" />
+      </button>
+      <button
+        type="button"
+        data-no-drag="true"
+        onClick={handleToggleMaximize}
+        title={maximized ? restoreTitle : maximizeTitle}
+        aria-label={maximized ? restoreTitle : maximizeTitle}
+        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-300/85 transition hover:bg-white/10 hover:text-white cursor-pointer"
+      >
+        {maximized ? <Copy className="h-3 w-3" /> : <Square className="h-3 w-3" />}
       </button>
       {onClose ? (
         <button
           type="button"
           data-no-drag="true"
-          onClick={onClose}
+          onClick={handleClose}
           title={closeTitle}
           aria-label={closeTitle}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-cyan-300/20 bg-cyan-400/10 text-cyan-200/80 transition hover:border-rose-400/50 hover:bg-rose-500/20 hover:text-rose-200"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-300/85 transition hover:bg-rose-600 hover:text-white cursor-pointer"
         >
-          <X className="h-3 w-3" />
+          <X className="h-3.5 w-3.5" />
         </button>
       ) : null}
     </div>

@@ -329,6 +329,7 @@ export function useDraggableFloating(
   const onPointerDown = useCallback(
     (event: React.PointerEvent<HTMLElement>) => {
       if (event.button !== 0) return;
+      if (event.currentTarget.classList.contains('hud-panel-maximized')) return;
       const target = event.target as HTMLElement | null;
       const noDragEl = target?.closest('button, a, input, textarea, select, [data-no-drag="true"]');
       const handleEl = target?.closest('[data-drag-handle="true"]');
@@ -392,6 +393,7 @@ export function useDraggableFloating(
 
   const onPointerMove = useCallback(
     (event: React.PointerEvent<HTMLElement>) => {
+      if (event.currentTarget.classList.contains('hud-panel-maximized')) return;
       if (interactionRef.current) return;
       const target = event.target as HTMLElement | null;
       const noDragEl = target?.closest('button, a, input, textarea, select, [data-no-drag="true"]');
