@@ -33,8 +33,9 @@ _MODELOS_ROTEADOR = (
     "gemini-flash-latest",
 )
 
-# 7 ferramentas ultra-frequentes mantidas DIRETAS no modelo de voz (latência zero)
+# Ferramentas ultra-frequentes mantidas DIRETAS no modelo de voz (latência zero)
 FERRAMENTAS_DIRETAS_VOZ: tuple[str, ...] = (
+    "delegar_para_especialista",
     "navegar_e_consultar_site",
     "pesquisar_na_web",
     "abrir_site",
@@ -530,6 +531,7 @@ def instalar_hub_spoke(assistant: Any) -> dict[str, int]:
             raw_by_name[nome] = t
 
     assistant._all_raw_tools = raw_by_name
+    assistant._raw_tools_by_name = dict(raw_by_name)
 
     # Mapeia quais tools foram atribuídas a algum domínio
     atribuidas: set[str] = set(FERRAMENTAS_DIRETAS_VOZ)

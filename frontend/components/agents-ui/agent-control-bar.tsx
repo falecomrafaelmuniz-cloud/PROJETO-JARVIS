@@ -1,8 +1,9 @@
 'use client';
 
 import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from 'react';
-import { Track } from 'livekit-client';
+import { RoomEvent, Track } from 'livekit-client';
 import {
+  Bot,
   FileText,
   Loader,
   Maximize2,
@@ -14,6 +15,7 @@ import {
   Plus,
   Power,
   SendHorizontal,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -87,6 +89,7 @@ interface LocalChatBubble {
   id: string;
   timestamp: number;
   text: string;
+  targetAgentName?: string;
   attachments: Array<{
     id: string;
     name: string;
@@ -95,16 +98,144 @@ interface LocalChatBubble {
   }>;
 }
 
+interface SpecialistReplyBubble {
+  id: string;
+  timestamp: number;
+  agenteId: string;
+  agenteNome: string;
+  cor: string;
+  modoEfetivo: string;
+  modeloUsado: string;
+  cadeia: string[];
+  resposta: string;
+  ok: boolean;
+}
+
+type SpecialistModelMode = 'auto' | 'rapido' | 'profundo';
+
+interface SpecialistOption {
+  id: string;
+  label: string;
+  shortLabel: string;
+  description: string;
+  dotClass: string;
+  badgeClass: string;
+  bubbleClass: string;
+}
+
+const SPECIALIST_AGENTS: SpecialistOption[] = [
+  {
+    id: 'geral',
+    label: 'JARVIS Maestro (Geral)',
+    shortLabel: 'Maestro',
+    description: 'Coordenador geral (delega automaticamente quando necessário)',
+    dotClass: 'bg-cyan-400',
+    badgeClass: 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200',
+    bubbleClass: 'border-white/10 bg-white/5 text-white/90',
+  },
+  {
+    id: 'clinica',
+    label: 'Clínica Odonto',
+    shortLabel: 'Clínica',
+    description: 'Prontuários, orçamentos, exames no +, agenda clínica e IR',
+    dotClass: 'bg-emerald-400',
+    badgeClass: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200',
+    bubbleClass: 'border-emerald-400/35 bg-emerald-950/45 text-emerald-50',
+  },
+  {
+    id: 'saude',
+    label: 'Saúde (Médico / Dentista / Psico)',
+    shortLabel: 'Saúde',
+    description: 'Exames, bulas, protocolos clínicos e orientação multidisciplinar',
+    dotClass: 'bg-teal-400',
+    badgeClass: 'border-teal-400/40 bg-teal-500/15 text-teal-200',
+    bubbleClass: 'border-teal-400/35 bg-teal-950/45 text-teal-50',
+  },
+  {
+    id: 'advogado',
+    label: 'Advogado',
+    shortLabel: 'Advogado',
+    description: 'Contratos, TCLE, Cível, Trabalhista, Consumidor e notificações',
+    dotClass: 'bg-amber-400',
+    badgeClass: 'border-amber-400/40 bg-amber-500/15 text-amber-200',
+    bubbleClass: 'border-amber-400/35 bg-amber-950/45 text-amber-50',
+  },
+  {
+    id: 'trader',
+    label: 'Trader CME & B3',
+    shortLabel: 'Trader',
+    description: 'Mini Dólar, Índice, gráficos no +, macro e gerenciamento de risco',
+    dotClass: 'bg-orange-400',
+    badgeClass: 'border-orange-400/40 bg-orange-500/15 text-orange-200',
+    bubbleClass: 'border-orange-400/35 bg-orange-950/45 text-orange-50',
+  },
+  {
+    id: 'investimentos',
+    label: 'Investimentos',
+    shortLabel: 'Investimentos',
+    description: 'Carteira, Renda Fixa, Ações, FIIs, dólar e planejamento financeiro',
+    dotClass: 'bg-cyan-400',
+    badgeClass: 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200',
+    bubbleClass: 'border-cyan-400/35 bg-cyan-950/45 text-cyan-50',
+  },
+  {
+    id: 'comunicacao',
+    label: 'Comunicação (Wpp & Gmail)',
+    shortLabel: 'Comunicação',
+    description: 'Triagem de mensagens/e-mails e redação de respostas prontas',
+    dotClass: 'bg-sky-400',
+    badgeClass: 'border-sky-400/40 bg-sky-500/15 text-sky-200',
+    bubbleClass: 'border-sky-400/35 bg-sky-950/45 text-sky-50',
+  },
+  {
+    id: 'pesquisa',
+    label: 'Pesquisa & Docs',
+    shortLabel: 'Pesquisa',
+    description: 'Chrome do JARVIS, pesquisas profundas, PDFs e Google Drive',
+    dotClass: 'bg-indigo-400',
+    badgeClass: 'border-indigo-400/40 bg-indigo-500/15 text-indigo-200',
+    bubbleClass: 'border-indigo-400/35 bg-indigo-950/45 text-indigo-50',
+  },
+  {
+    id: 'marketing',
+    label: 'Marketing & Conteúdo',
+    shortLabel: 'Marketing',
+    description: 'TikTok Live, roteiros virais, copywriting e vendas do JARVIS',
+    dotClass: 'bg-pink-400',
+    badgeClass: 'border-pink-400/40 bg-pink-500/15 text-pink-200',
+    bubbleClass: 'border-pink-400/35 bg-pink-950/45 text-pink-50',
+  },
+  {
+    id: 'dev',
+    label: 'Dev / Antigravity',
+    shortLabel: 'Dev',
+    description: 'Código-fonte do JARVIS, diagnóstico de bugs e tarefas técnicas',
+    dotClass: 'bg-violet-400',
+    badgeClass: 'border-violet-400/40 bg-violet-500/15 text-violet-200',
+    bubbleClass: 'border-violet-400/35 bg-violet-950/45 text-violet-50',
+  },
+];
+
+function getSpecialistOption(agentId: string): SpecialistOption {
+  return SPECIALIST_AGENTS.find((a) => a.id === agentId) ?? SPECIALIST_AGENTS[0];
+}
+
 const IMAGE_FILE_REGEX = /\.(png|jpe?g|webp|gif|bmp)$/i;
 const MAX_CHAT_ATTACHMENTS = 5;
 
 interface AgentChatInputProps {
   chatOpen: boolean;
   onSend?: (message: string, attachments: ChatAttachmentItem[]) => Promise<void> | void;
+  placeholder?: string;
   className?: string;
 }
 
-function AgentChatInput({ chatOpen, onSend = async () => {}, className }: AgentChatInputProps) {
+function AgentChatInput({
+  chatOpen,
+  onSend = async () => {},
+  placeholder,
+  className,
+}: AgentChatInputProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isSending, setIsSending] = useState(false);
@@ -287,7 +418,7 @@ function AgentChatInput({ chatOpen, onSend = async () => {}, className }: AgentC
           placeholder={
             attachments.length > 0
               ? 'Pergunte sobre o anexo ou pressione Enter...'
-              : 'Digite uma ordem ou mensagem (Ctrl+V cola print)...'
+              : placeholder || 'Digite uma ordem ou mensagem (Ctrl+V cola print)...'
           }
           onChange={(e) => setMessage(e.target.value)}
           onPaste={(e) => {
@@ -469,7 +600,11 @@ export function AgentControlBar({
   const room = useRoomContext();
   const publishPermissions = usePublishPermissions();
   const [isChatOpenUncontrolled, setIsChatOpenUncontrolled] = useState(isChatOpen);
+  const [selectedAgent, setSelectedAgent] = useState<string>('geral');
+  const [modelMode, setModelMode] = useState<SpecialistModelMode>('auto');
+  const [specialistBusy, setSpecialistBusy] = useState<string | null>(null);
   const [localAttachmentBubbles, setLocalAttachmentBubbles] = useState<LocalChatBubble[]>([]);
+  const [specialistBubbles, setSpecialistBubbles] = useState<SpecialistReplyBubble[]>([]);
   const createdPreviewUrlsRef = useRef<string[]>([]);
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const orderedMessagesRef = useRef<ReceivedMessage[]>([]);
@@ -515,7 +650,57 @@ export function AgentControlBar({
     if (chatScrollRef.current) {
       chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
     }
-  }, [orderedMessages, localAttachmentBubbles, isChatOpen, isChatOpenUncontrolled]);
+  }, [orderedMessages, localAttachmentBubbles, specialistBubbles, specialistBusy, isChatOpen, isChatOpenUncontrolled]);
+
+  useEffect(() => {
+    const handleSpecialistData = (
+      payload: Uint8Array,
+      _participant?: unknown,
+      _kind?: unknown,
+      topic?: string
+    ) => {
+      if (topic !== 'jarvis.specialist_reply') return;
+      try {
+        const data = JSON.parse(new TextDecoder().decode(payload)) as {
+          type?: string;
+          id?: string;
+          agente_id?: string;
+          agente_nome?: string;
+          cor?: string;
+          modo_efetivo?: string;
+          modelo_usado?: string;
+          cadeia?: string[];
+          resposta?: string;
+          ok?: boolean;
+        };
+        if (data.type !== 'jarvis_specialist_reply' || !data.resposta) return;
+        const opt = getSpecialistOption(String(data.agente_id || 'geral'));
+        setSpecialistBubbles((prev) => [
+          ...prev,
+          {
+            id: String(data.id || `sp-${Date.now()}`),
+            timestamp: Date.now(),
+            agenteId: String(data.agente_id || opt.id),
+            agenteNome: String(data.agente_nome || opt.shortLabel),
+            cor: String(data.cor || 'cyan'),
+            modoEfetivo: String(data.modo_efetivo || 'rapido'),
+            modeloUsado: String(data.modelo_usado || ''),
+            cadeia: Array.isArray(data.cadeia) ? data.cadeia : [],
+            resposta: String(data.resposta),
+            ok: Boolean(data.ok ?? true),
+          },
+        ]);
+        setSpecialistBusy(null);
+      } catch {
+        // ignore invalid packet
+      }
+    };
+
+    room.on(RoomEvent.DataReceived, handleSpecialistData);
+    return () => {
+      room.off(RoomEvent.DataReceived, handleSpecialistData);
+    };
+  }, [room]);
 
   useEffect(() => {
     return () => {
@@ -553,40 +738,47 @@ export function AgentControlBar({
   }, [isLocked]);
 
   const handleSendMessage = async (message: string, attachments: ChatAttachmentItem[] = []) => {
-    if (attachments.length === 0) {
+    const trimmed = message.trim();
+
+    if (selectedAgent === 'geral' && attachments.length === 0) {
       await send(message);
       return;
     }
 
-    const formData = new FormData();
-    for (const att of attachments) {
-      formData.append('files', att.file, att.name);
-    }
+    let uploadedFiles: Array<Record<string, unknown>> = [];
+    if (attachments.length > 0) {
+      const formData = new FormData();
+      for (const att of attachments) {
+        formData.append('files', att.file, att.name);
+      }
 
-    const response = await fetch('/api/chat-attachment', {
-      method: 'POST',
-      body: formData,
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      throw new Error(result?.error || 'Falha ao enviar os arquivos para o servidor.');
-    }
+      const response = await fetch('/api/chat-attachment', {
+        method: 'POST',
+        body: formData,
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(result?.error || 'Falha ao enviar os arquivos para o servidor.');
+      }
 
-    const uploadedFiles = Array.isArray(result?.files) ? result.files : [];
-    if (uploadedFiles.length === 0) {
-      throw new Error('Nenhum arquivo válido foi salvo.');
-    }
+      uploadedFiles = Array.isArray(result?.files) ? result.files : [];
+      if (uploadedFiles.length === 0) {
+        throw new Error('Nenhum arquivo válido foi salvo.');
+      }
 
-    for (const att of attachments) {
-      if (att.previewUrl) {
-        createdPreviewUrlsRef.current.push(att.previewUrl);
+      for (const att of attachments) {
+        if (att.previewUrl) {
+          createdPreviewUrlsRef.current.push(att.previewUrl);
+        }
       }
     }
 
+    const activeSpec = getSpecialistOption(selectedAgent);
     const bubble: LocalChatBubble = {
       id: `local-att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       timestamp: Date.now(),
-      text: message.trim(),
+      text: trimmed,
+      targetAgentName: selectedAgent !== 'geral' ? activeSpec.shortLabel : undefined,
       attachments: attachments.map((att) => ({
         id: att.id,
         name: att.name,
@@ -596,9 +788,27 @@ export function AgentControlBar({
     };
     setLocalAttachmentBubbles((prev) => [...prev, bubble]);
 
+    if (selectedAgent !== 'geral') {
+      setSpecialistBusy(activeSpec.shortLabel);
+      const payload = JSON.stringify({
+        type: 'jarvis_chat_specialist',
+        agente: selectedAgent,
+        modo_modelo: modelMode,
+        mensagem: trimmed,
+        anexos: uploadedFiles,
+      });
+      await room.localParticipant.publishData(new TextEncoder().encode(payload), {
+        reliable: true,
+        topic: 'jarvis.chat_specialist',
+      });
+      return;
+    }
+
     const payload = JSON.stringify({
       type: 'jarvis_chat_attachment',
-      mensagem: message.trim(),
+      agente: selectedAgent,
+      modo_modelo: modelMode,
+      mensagem: trimmed,
       anexos: uploadedFiles,
     });
     await room.localParticipant.publishData(new TextEncoder().encode(payload), {
@@ -618,7 +828,14 @@ export function AgentControlBar({
       timestamp: bubble.timestamp,
       bubble,
     })),
+    ...specialistBubbles.map((reply) => ({
+      kind: 'specialist_reply' as const,
+      timestamp: reply.timestamp,
+      reply,
+    })),
   ].sort((a, b) => a.timestamp - b.timestamp);
+
+  const activeSpecialist = getSpecialistOption(selectedAgent);
 
   const visibleControls = {
     leave: controls?.leave ?? true,
@@ -672,7 +889,68 @@ export function AgentControlBar({
           animate={isChatOpen || isChatOpenUncontrolled ? 'visible' : 'hidden'}
           className="border-input/50 flex w-full min-w-0 flex-col overflow-hidden border-b"
         >
-          {timelineItems.length > 0 && (
+          {/* Seletor de Agente Especialista + Nível de Inteligência (Auto / Rápido / Profundo) */}
+          <div
+            data-no-drag="true"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-500/20 bg-white/[0.03] px-2.5 py-1.5"
+          >
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className={cn('size-2 shrink-0 rounded-full', activeSpecialist.dotClass)} />
+              <Bot className="size-3.5 shrink-0 text-cyan-300/80" />
+              <select
+                value={selectedAgent}
+                data-no-drag="true"
+                onPointerDown={(e) => e.stopPropagation()}
+                onChange={(e) => {
+                  setSelectedAgent(e.target.value);
+                  setSpecialistBusy(null);
+                }}
+                title={activeSpecialist.description}
+                aria-label="Selecionar Agente Especialista"
+                className="max-w-[230px] cursor-pointer truncate rounded-md bg-transparent text-xs font-medium text-cyan-100 focus:outline-none [&_option]:bg-zinc-950 [&_option]:text-white"
+              >
+                {SPECIALIST_AGENTS.map((agentOpt) => (
+                  <option key={agentOpt.id} value={agentOpt.id}>
+                    {agentOpt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div
+              data-no-drag="true"
+              onPointerDown={(e) => e.stopPropagation()}
+              className="flex items-center gap-0.5 rounded-full border border-white/10 bg-black/50 p-0.5 text-[10px]"
+              title="Nível de raciocínio do especialista: Auto (padrão por área), Rápido (Flash) ou Profundo (Pro)"
+            >
+              {(
+                [
+                  { id: 'auto', label: 'Auto' },
+                  { id: 'rapido', label: 'Rápido' },
+                  { id: 'profundo', label: 'Profundo' },
+                ] as const
+              ).map((tier) => (
+                <button
+                  key={tier.id}
+                  type="button"
+                  data-no-drag="true"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => setModelMode(tier.id)}
+                  className={cn(
+                    'cursor-pointer rounded-full px-2 py-0.5 font-medium transition-colors',
+                    modelMode === tier.id
+                      ? 'bg-cyan-500/30 text-cyan-100'
+                      : 'text-white/55 hover:text-white/90'
+                  )}
+                >
+                  {tier.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {(timelineItems.length > 0 || specialistBusy) && (
             <div
               ref={chatScrollRef}
               onPointerDown={(e) => e.stopPropagation()}
@@ -686,31 +964,70 @@ export function AgentControlBar({
                       key={bubble.id}
                       className="ml-auto flex max-w-[82%] flex-col gap-1.5 rounded-2xl border border-cyan-400/40 bg-cyan-500/25 px-2.5 py-1.5 text-xs leading-snug break-words text-cyan-50"
                     >
-                      <div className="flex flex-wrap gap-1.5">
-                        {bubble.attachments.map((att) =>
-                          att.isImage && att.previewUrl ? (
-                            <div key={att.id} className="flex flex-col gap-0.5">
-                              <img
-                                src={att.previewUrl}
-                                alt={att.name}
-                                className="max-h-24 max-w-[160px] rounded-lg border border-cyan-300/30 object-cover"
-                              />
-                              <span className="max-w-[160px] truncate text-[10px] text-cyan-200/80">
-                                {att.name}
+                      {bubble.targetAgentName && (
+                        <span className="text-[10px] font-semibold text-cyan-200/90">
+                          Para {bubble.targetAgentName}
+                        </span>
+                      )}
+                      {bubble.attachments.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {bubble.attachments.map((att) =>
+                            att.isImage && att.previewUrl ? (
+                              <div key={att.id} className="flex flex-col gap-0.5">
+                                <img
+                                  src={att.previewUrl}
+                                  alt={att.name}
+                                  className="max-h-24 max-w-[160px] rounded-lg border border-cyan-300/30 object-cover"
+                                />
+                                <span className="max-w-[160px] truncate text-[10px] text-cyan-200/80">
+                                  {att.name}
+                                </span>
+                              </div>
+                            ) : (
+                              <span
+                                key={att.id}
+                                className="inline-flex max-w-[190px] items-center gap-1 rounded-md border border-cyan-300/35 bg-cyan-950/60 px-2 py-0.5 text-[11px] text-cyan-100"
+                              >
+                                <Paperclip className="size-3 shrink-0" />
+                                <span className="truncate">{att.name}</span>
                               </span>
-                            </div>
-                          ) : (
-                            <span
-                              key={att.id}
-                              className="inline-flex max-w-[190px] items-center gap-1 rounded-md border border-cyan-300/35 bg-cyan-950/60 px-2 py-0.5 text-[11px] text-cyan-100"
-                            >
-                              <Paperclip className="size-3 shrink-0" />
-                              <span className="truncate">{att.name}</span>
-                            </span>
-                          )
+                            )
+                          )}
+                        </div>
+                      )}
+                      {bubble.text && <span>{bubble.text}</span>}
+                    </div>
+                  );
+                }
+
+                if (entry.kind === 'specialist_reply') {
+                  const { reply } = entry;
+                  const opt = getSpecialistOption(reply.agenteId);
+                  return (
+                    <div
+                      key={reply.id}
+                      className={cn(
+                        'mr-auto flex max-w-[88%] flex-col gap-1.5 rounded-2xl border px-3 py-2 text-xs leading-relaxed break-words',
+                        opt.bubbleClass
+                      )}
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold',
+                            opt.badgeClass
+                          )}
+                        >
+                          <Sparkles className="size-2.5" />
+                          {reply.agenteNome} · {reply.modoEfetivo === 'profundo' ? 'Profundo' : 'Rápido'}
+                        </span>
+                        {reply.cadeia.length > 0 && (
+                          <span className="rounded-full border border-white/15 bg-black/35 px-2 py-0.5 text-[10px] text-white/75">
+                            {reply.cadeia.join(' | ')}
+                          </span>
                         )}
                       </div>
-                      {bubble.text && <span>{bubble.text}</span>}
+                      <div className="whitespace-pre-wrap">{reply.resposta}</div>
                     </div>
                   );
                 }
@@ -731,11 +1048,23 @@ export function AgentControlBar({
                   </div>
                 );
               })}
+
+              {specialistBusy && (
+                <div className="mr-auto inline-flex items-center gap-1.5 rounded-2xl border border-cyan-400/25 bg-cyan-950/40 px-3 py-1.5 text-xs text-cyan-200">
+                  <Loader className="size-3.5 animate-spin" />
+                  <span>{specialistBusy} analisando...</span>
+                </div>
+              )}
             </div>
           )}
           <AgentChatInput
             chatOpen={isChatOpen || isChatOpenUncontrolled}
             onSend={handleSendMessage}
+            placeholder={
+              selectedAgent === 'geral'
+                ? 'Digite uma ordem ou mensagem (Ctrl+V cola print)...'
+                : `Perguntar para ${activeSpecialist.shortLabel} (Ctrl+V cola print)...`
+            }
             className={cn(variant === 'livekit' && '[&_button]:rounded-full')}
           />
         </motion.div>

@@ -236,6 +236,7 @@ from jarvis_automacoes import gerenciador_automacoes
 from jarvis_browser import JarvisBrowserError, jarvis_chrome
 import jarvis_web_agent
 import jarvis_hub_router
+import jarvis_agents_team
 import jarvis_power_tools as power_tools
 import clinica_odonto
 from prompts import (
@@ -11788,6 +11789,150 @@ class Assistant(Agent):
         if self._active_agent_session:
             await self._active_agent_session.generate_reply(user_input=prompt_sessao)
 
+    @function_tool(
+        description=(
+            "Delega análises profundas, missões com vários passos ou consultas técnicas para um ou mais "
+            "Agentes Especialistas da equipe do JARVIS. "
+            "IDs disponíveis em `agente`: 'clinica' (Clínica Odonto), 'saude' (Médico/Dentista/Psicólogo), "
+            "'advogado', 'trader' (CME/B3/Mini Dólar/Índice), 'investimentos', 'comunicacao' (WhatsApp/Gmail), "
+            "'pesquisa' (Chrome/Docs/Web), 'marketing' (Conteúdo/TikTok/Vendas) e 'dev' (Código/Antigravity). "
+            "Use `modo_modelo` como 'auto' (padrão), 'rapido' ou 'profundo'. "
+            "Para acionar vários especialistas em paralelo na mesma hora, passe outros IDs separados por vírgula em `agentes_extras`."
+        )
+    )
+    async def delegar_para_especialista(
+        self,
+        agente: str,
+        missao: str,
+        modo_modelo: str = "auto",
+        agentes_extras: str = "",
+    ) -> str:
+        missao_limpa = (missao or "").strip()
+        if not missao_limpa:
+            return "Informe qual missão ou pergunta devo passar para o especialista."
+
+        anexos_ctx = ""
+        if getattr(self, "_ultimos_anexos_chat", None):
+            try:
+                partes = []
+                for anx in self._ultimos_anexos_chat[:3]:
+                    if isinstance(anx, dict) and os.path.isfile(str(anx.get("caminho") or "")):
+                        partes.append(await asyncio.to_thread(self._processar_um_anexo_chat_sync, anx, missao_limpa))
+                anexos_ctx = "\n\n".join(partes)
+            except Exception:
+                pass
+
+        extras = [
+            jarvis_agents_team.normalizar_id_agente(x)
+            for x in re.split(r"[,;]+", agentes_extras or "")
+            if x.strip()
+        ]
+        extras = [x for x in extras if x and x != jarvis_agents_team.normalizar_id_agente(agente)]
+
+        if extras:
+            principal = jarvis_agents_team.normalizar_id_agente(agente)
+            lista_ids = ([principal] if principal else []) + extras
+            resultados = await jarvis_agents_team.executar_equipe_em_paralelo(
+                assistant=self,
+                missoes=[(aid, missao_limpa) for aid in lista_ids],
+                modo_modelo=modo_modelo,
+                anexos_texto=anexos_ctx,
+            )
+            blocos = []
+            for r in resultados:
+                cadeia_txt = f" | Cadeia: {' ➔ '.join(r['cadeia'])}" if r.get("cadeia") else ""
+                blocos.append(
+                    f"=== {r.get('agente_nome')} ({r.get('modo_efetivo', 'auto')}{cadeia_txt}) ===\n"
+                    f"{r.get('resposta', '')}"
+                )
+            return "\n\n".join(blocos)
+
+        res = await jarvis_agents_team.executar_agente_especialista(
+            assistant=self,
+            agente_id=agente,
+            missao=missao_limpa,
+            modo_modelo=modo_modelo,
+            anexos_texto=anexos_ctx,
+        )
+        cadeia_txt = f" | Consultou: {' ➔ '.join(res['cadeia'])}" if res.get("cadeia") else ""
+        return (
+            f"[{res.get('agente_nome')} · modo {res.get('modo_efetivo')} ({res.get('modelo_usado')}){cadeia_txt}]\n"
+            f"{res.get('resposta', '')}"
+        )
+
+    async def processar_mensagem_chat_especialista(
+        self,
+        agente_id: str,
+        modo_modelo: str = "auto",
+        mensagem: str = "",
+        anexos: list[dict] | None = None,
+    ) -> None:
+        """Processa uma mensagem (e eventuais anexos do '+') diretamente pelo Agente Especialista selecionado no chat."""
+        msg_limpa = (mensagem or "").strip()
+        anexos_lista = [a for a in (anexos or [])[:5] if isinstance(a, dict)]
+        anexos_ctx = ""
+
+        if anexos_lista:
+            self._ultimos_anexos_chat = anexos_lista
+            blocos_anx: list[str] = []
+            for anx in anexos_lista:
+                res_anx = await asyncio.to_thread(self._processar_um_anexo_chat_sync, anx, msg_limpa)
+                blocos_anx.append(res_anx)
+            anexos_ctx = "\n\n========================================\n\n".join(blocos_anx)
+
+        res = await jarvis_agents_team.executar_agente_especialista(
+            assistant=self,
+            agente_id=agente_id,
+            missao=msg_limpa,
+            modo_modelo=modo_modelo,
+            anexos_texto=anexos_ctx,
+        )
+
+        reply_payload = {
+            "type": "jarvis_specialist_reply",
+            "id": f"sp-{uuid.uuid4().hex[:10]}",
+            "agente_id": res.get("agente_id", agente_id),
+            "agente_nome": res.get("agente_nome", agente_id),
+            "cor": res.get("cor", "cyan"),
+            "modo_efetivo": res.get("modo_efetivo", "rapido"),
+            "modelo_usado": res.get("modelo_usado", ""),
+            "cadeia": res.get("cadeia") or [],
+            "resposta": res.get("resposta", ""),
+            "ok": bool(res.get("ok")),
+        }
+
+        try:
+            await self._room.local_participant.publish_data(
+                json.dumps(reply_payload, ensure_ascii=False),
+                topic="jarvis.specialist_reply",
+            )
+        except Exception as erro_pub:
+            logger_memoria.warning("evento=specialist_reply_publish status=erro motivo=%s", erro_pub)
+
+        logger_memoria.info(
+            "evento=especialista_chat_respondido agente=%s modo=%s modelo=%s ok=%s",
+            reply_payload["agente_id"],
+            reply_payload["modo_efetivo"],
+            reply_payload["modelo_usado"],
+            reply_payload["ok"],
+        )
+
+        if self._active_agent_session:
+            resumo_curto = str(reply_payload["resposta"] or "")[:1200]
+            try:
+                await self._active_agent_session.generate_reply(
+                    instructions=(
+                        f"INFORMAÇÃO DO ESPECIALISTA NO CHAT: O usuário falou no chat diretamente com o agente "
+                        f"'{reply_payload['agente_nome']}', que já respondeu por escrito na tela do chat:\n"
+                        f"\"{resumo_curto}\"\n"
+                        "Diga APENAS 1 frase bem curta e natural em Português do Brasil avisando que o "
+                        f"especialista {reply_payload['agente_nome']} já respondeu no chat (com o ponto principal em poucas palavras), "
+                        "sem ler textos longos em voz alta, e guarde este contexto para próximas perguntas."
+                    )
+                )
+            except Exception as erro_voz:
+                logger_memoria.warning("evento=especialista_aviso_voz status=erro motivo=%s", erro_voz)
+
     # --- FIM DAS FERRAMENTAS ---
 
 async def _destravar_thinking_watchdog(session: AgentSession, timeout: float = 6.0):
@@ -12062,7 +12207,40 @@ def _handle_room_data(
         if payload.get("type") == "jarvis_chat_attachment":
             anexos = payload.get("anexos") or []
             mensagem = str(payload.get("mensagem") or "").strip()
-            if isinstance(anexos, list) and anexos:
+            agente = str(payload.get("agente") or "geral").strip().lower()
+            modo_modelo = str(payload.get("modo_modelo") or "auto").strip().lower()
+            if agente and agente != "geral":
+                asyncio.create_task(
+                    agent.processar_mensagem_chat_especialista(
+                        agente_id=agente,
+                        modo_modelo=modo_modelo,
+                        mensagem=mensagem,
+                        anexos=anexos if isinstance(anexos, list) else [],
+                    )
+                )
+            elif isinstance(anexos, list) and anexos:
+                asyncio.create_task(agent.analisar_anexos_chat(anexos=anexos, mensagem=mensagem))
+        return
+    if data_packet.topic == "jarvis.chat_specialist":
+        try:
+            payload = json.loads(data_packet.data)
+        except Exception:
+            return
+        if payload.get("type") == "jarvis_chat_specialist":
+            agente = str(payload.get("agente") or "geral").strip().lower()
+            modo_modelo = str(payload.get("modo_modelo") or "auto").strip().lower()
+            mensagem = str(payload.get("mensagem") or "").strip()
+            anexos = payload.get("anexos") or []
+            if agente and agente != "geral":
+                asyncio.create_task(
+                    agent.processar_mensagem_chat_especialista(
+                        agente_id=agente,
+                        modo_modelo=modo_modelo,
+                        mensagem=mensagem,
+                        anexos=anexos if isinstance(anexos, list) else [],
+                    )
+                )
+            elif isinstance(anexos, list) and anexos:
                 asyncio.create_task(agent.analisar_anexos_chat(anexos=anexos, mensagem=mensagem))
         return
 
