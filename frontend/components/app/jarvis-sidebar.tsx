@@ -195,7 +195,8 @@ export function JarvisSidebar({
             <SidebarItem
               icon={FileText}
               label="Briefing do Dia"
-              subtitle="Lembretes, atividades e relógio"
+              subtitle="Abertura 9h & Direção WIN / WDO"
+              active={Boolean(panels?.briefing)}
               onClick={() => onSelectAction('briefing')}
             />
             <div className="grid grid-cols-2 gap-1.5 pt-1">

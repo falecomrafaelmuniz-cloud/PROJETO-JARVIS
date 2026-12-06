@@ -43,6 +43,7 @@ import { MemoriesPanel } from '@/components/app/memories-panel';
 import { PowerHubPanel } from '@/components/app/power-hub-panel';
 import { WhatsAppPanel } from '@/components/app/whatsapp-panel';
 import { ClinicaOdontoPanel } from '@/components/app/clinica-odonto-panel';
+import { BriefingPanel } from '@/components/app/briefing-panel';
 import { SpecialistsPanel } from '@/components/app/specialists-panel';
 import { VoiceSettingsModal } from '@/components/app/voice-selector';
 import type { JarvisVoiceConfig } from '@/lib/jarvis-voices';
@@ -1085,6 +1086,7 @@ export const SessionView = ({
             email: false,
             automations: false,
             trader: false,
+            briefing: false,
             videos: false,
             reminders: false,
             favorites: false,
@@ -1098,7 +1100,7 @@ export const SessionView = ({
           setDataSourcesOpen(false);
           break;
         case 'briefing':
-          setHudPanels((p) => ({ ...p, reminders: true, activity: true, clock: true }));
+          toggleHudPanel('briefing');
           break;
         case 'data-sources':
           setDataSourcesOpen((prev) => !prev);
@@ -1451,6 +1453,11 @@ export const SessionView = ({
       {!isOrbMode && hudPanels.trader && (
         <QuantPanel isOpen={hudPanels.trader} onClose={handleCloseTrader} />
       )}
+      <BriefingPanel
+        isOpen={!isOrbMode && hudPanels.briefing}
+        onClose={() => toggleHudPanel('briefing')}
+        onOpenTrader={() => setHudPanels((p) => ({ ...p, trader: true }))}
+      />
       {!isOrbMode && hudPanels.videos && (
         <VideoStudioPanel isOpen={hudPanels.videos} onClose={handleCloseVideos} />
       )}

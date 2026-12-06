@@ -14,6 +14,7 @@ import {
   LayoutGrid,
   Mail,
   MessageCircle,
+  Newspaper,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
@@ -37,6 +38,7 @@ export type HudPanelId =
   | 'clock'
   | 'activity'
   | 'trader'
+  | 'briefing'
   | 'automations'
   | 'reminders'
   | 'favorites'
@@ -57,6 +59,7 @@ export const DEFAULT_HUD_PANELS: HudPanelsState = {
   clock: false,
   activity: false,
   trader: false,
+  briefing: false,
   automations: false,
   reminders: false,
   favorites: false,
@@ -103,6 +106,7 @@ const MENU_ITEMS: MenuItemDef[] = [
   { id: 'activity', label: 'Atividades', icon: Zap },
   { id: 'files', label: 'Central de Arquivos', icon: FolderOpen },
   { id: 'trader', label: 'Trader B3', icon: TrendingUp },
+  { id: 'briefing', label: 'Briefing 9h (WIN/WDO)', icon: Newspaper },
   { id: 'automations', label: 'Automações', icon: Bot },
   { id: 'reminders', label: 'Lembretes', icon: Bell },
   { id: 'favorites', label: 'Atalhos', icon: Star },
