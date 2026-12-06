@@ -44,6 +44,7 @@ FERRAMENTAS_DIRETAS_VOZ: tuple[str, ...] = (
     "controlar_janela_jarvis",
     "controlar_painel_hud",
     "consultar_memoria_curto_prazo",
+    "abrir_ou_atualizar_rascunho_email",
     "obter_horario_brasilia",
     "executar_rotina_jarvis",
 )
@@ -103,16 +104,16 @@ DOMINIOS_HUB: dict[str, dict[str, Any]] = {
     },
     "hub_gmail": {
         "descricao": (
-            "Executa ações no Gmail/E-mails: listar ou ler e-mails, abrir/atualizar/fechar rascunho de e-mail, "
-            "anexar ou remover arquivos no e-mail, confirmar/enviar ou responder e-mail, marcar como lido, "
-            "enviar para lixeira, pesquisar no Gmail, gerenciar marcadores/organização e configurar alertas de "
-            "chegada de e-mail."
+            "Executa ações no Gmail/E-mails: listar, ler ou pesquisar e-mails, anexar/remover arquivos no rascunho, "
+            "confirmar/enviar (`confirmar_e_enviar_email` SOMENTE após confirmação explícita do usuário), "
+            "responder e-mail, marcar como lido, enviar para lixeira, gerenciar marcadores/organização e configurar "
+            "alertas de chegada. Para abrir ou preencher ao vivo na tela destinatário, assunto ou corpo, use "
+            "diretamente `abrir_ou_atualizar_rascunho_email`."
         ),
         "tools": [
             "listar_emails_gmail",
             "ler_email_gmail",
             "abrir_rascunho_email",
-            "abrir_ou_atualizar_rascunho_email",
             "abrir_explorador_para_anexar",
             "anexar_selecao_ou_contexto_atual",
             "anexar_arquivo_no_email",

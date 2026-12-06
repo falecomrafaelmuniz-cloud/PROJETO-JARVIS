@@ -268,8 +268,9 @@ class TestJarvisIntegridade(unittest.TestCase):
         publicados: list[tuple[dict, str]] = []
 
         class _DummyLocalParticipant:
-            async def publish_data(self, raw_bytes, reliable=True, topic=""):
-                publicados.append((json.loads(raw_bytes.decode("utf-8")), topic))
+            async def publish_data(self, raw_data, reliable=True, topic=""):
+                txt = raw_data.decode("utf-8") if isinstance(raw_data, (bytes, bytearray)) else str(raw_data)
+                publicados.append((json.loads(txt), topic))
 
         class _DummyRoom:
             local_participant = _DummyLocalParticipant()
@@ -388,6 +389,71 @@ class TestJarvisIntegridade(unittest.TestCase):
             self.assertIn("Schengen = 90 dias a cada 180, somando tudo.", resumo_completo)
             self.assertNotIn("Inicialização concluída.", bloco_boot)
             self.assertEqual(len(mem2.obter_ultimos_anexos_meta()), 1)
+
+    def test_09_rascunho_email_ao_vivo_e_confirmacao(self) -> None:
+        import asyncio
+        import json
+        from unittest.mock import AsyncMock, patch
+
+        os.environ.setdefault("GOOGLE_API_KEY", "test-key-offline")
+        import agent as agent_mod
+        import jarvis_hub_router as hub_router
+
+        self.assertIn("abrir_ou_atualizar_rascunho_email", hub_router.FERRAMENTAS_DIRETAS_VOZ)
+        self.assertNotIn(
+            "abrir_ou_atualizar_rascunho_email",
+            hub_router.DOMINIOS_HUB["hub_gmail"]["tools"],
+        )
+
+        inst = agent_mod.Assistant.__new__(agent_mod.Assistant)
+        inst._rascunho_email = {
+            "aberto": False,
+            "para": "",
+            "cc": "",
+            "assunto": "",
+            "mensagem": "",
+            "anexos": [],
+            "status": "rascunho",
+            "erro": "",
+        }
+
+        publicados: list[tuple[dict, str]] = []
+
+        class _DummyLocalParticipant:
+            async def publish_data(self, raw_data, reliable=True, topic=""):
+                txt = raw_data.decode("utf-8") if isinstance(raw_data, (bytes, bytearray)) else str(raw_data)
+                publicados.append((json.loads(txt), topic))
+
+        class _DummyRoom:
+            local_participant = _DummyLocalParticipant()
+
+        inst.board_room = _DummyRoom()
+
+        async def _rodar():
+            await inst.abrir_ou_atualizar_rascunho_email(para="rafael@exemplo.com")
+            await inst.abrir_ou_atualizar_rascunho_email(assunto="Assunto Ao Vivo")
+            await inst.abrir_ou_atualizar_rascunho_email(mensagem="Corpo escrito na hora.")
+            with patch.object(inst, "confirmar_e_enviar_email", new_callable=AsyncMock) as mock_env:
+                res = await inst.enviar_email_gmail(
+                    para="rafael@exemplo.com",
+                    assunto="Teste Final",
+                    mensagem="Teste JARV 4",
+                    confirmado=False,
+                )
+                mock_env.assert_not_awaited()
+                self.assertIn("NÃO enviado ainda", res)
+
+        asyncio.run(_rodar())
+
+        rascunhos = [p for p, t in publicados if t == "jarvis.email" and p.get("type") == "jarvis_email_draft"]
+        # Cada chamada publica _abrir_rascunho_imediato + _publicar_rascunho_email atualizado; verificamos os estados progressivos
+        paras = [r.get("para") for r in rascunhos]
+        assuntos = [r.get("assunto") for r in rascunhos]
+        mensagens = [r.get("mensagem") for r in rascunhos]
+        self.assertIn("rafael@exemplo.com", paras)
+        self.assertIn("Assunto Ao Vivo", assuntos)
+        self.assertIn("Corpo escrito na hora.", mensagens)
+        self.assertIn("Teste JARV 4", mensagens)
 
 
 if __name__ == "__main__":

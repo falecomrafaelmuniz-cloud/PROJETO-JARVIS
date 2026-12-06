@@ -9049,11 +9049,12 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
 
     @function_tool(
         description=(
-            "Abre na tela a janela visual de composição de e-mail do Jarvis e/ou atualiza em tempo real "
-            "os campos (para, assunto, mensagem, cc) conforme o usuário for falando. "
-            "Chame esta ferramenta IMEDIATAMENTE assim que o usuário quiser escrever/enviar um e-mail "
-            "(mesmo que todos os campos ainda estejam vazios, para abrir a janela na tela) e chame novamente "
-            "a cada resposta do usuário (destinatário, assunto, mensagem) para ele ver o e-mail sendo preenchido ao vivo."
+            "Abre na tela a janela visual de composição de e-mail do Jarvis e preenche AO VIVO "
+            "os campos (`para`, `assunto`, `mensagem`, `cc`) conforme o usuário vai falando. "
+            "OBRIGATÓRIO chamar IMEDIATAMENTE na 1ª fala sobre enviar/escrever e-mail (mesmo com apenas o destinatário "
+            "ou vazio) e OBRIGATÓRIO chamar DE NOVO a CADA nova fala do usuário (quando informar destinatário, depois assunto, "
+            "depois texto/mensagem) para ele ver cada campo sendo escrito na tela antes do envio. "
+            "NUNCA apenas diga que definiu o campo por voz sem chamar esta ferramenta antes."
         )
     )
     async def abrir_ou_atualizar_rascunho_email(
@@ -9525,20 +9526,32 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
         await self._publicar_rascunho_email()
         return "Janela de rascunho de e-mail fechada."
 
-    @function_tool(description="Envia um novo e-mail pelo Gmail do usuário (também exibe na janela de e-mail na tela).")
+    @function_tool(
+        description=(
+            "Preenche o rascunho do e-mail na tela e só envia pelo Gmail se `confirmado=True` (após o usuário confirmar). "
+            "Se `confirmado=False`, apenas exibe e preenche na tela para o usuário conferir."
+        )
+    )
     async def enviar_email_gmail(
         self,
         para: str,
         assunto: str,
         mensagem: str,
         cc: str = "",
+        confirmado: bool = False,
     ):
-        await self.abrir_ou_atualizar_rascunho_email(
+        rascunho_json = await self.abrir_ou_atualizar_rascunho_email(
             para=para,
             assunto=assunto,
             mensagem=mensagem,
             cc=cc,
         )
+        if not confirmado:
+            return (
+                "Rascunho preenchido na tela para conferência do usuário (NÃO enviado ainda). "
+                "Informe em 1 frase curta que preencheu os campos na tela e peça confirmação explícita antes de chamar `confirmar_e_enviar_email`. "
+                f"Estado atual: {rascunho_json}"
+            )
         return await self.confirmar_e_enviar_email()
 
     @function_tool(description="Responde a um e-mail existente no Gmail mantendo a mesma conversa (thread).")
