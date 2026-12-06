@@ -734,6 +734,69 @@ def _resolver_url_abertura_jarvis(url: str = "") -> tuple[str, bool]:
     return f"https://www.google.com/search?q={quote_plus(bruto)}", True
 
 
+def _focar_janela_chrome_jarvis() -> bool:
+    """Restaura (se minimizada) e traz para primeiro plano no Windows EXCLUSIVAMENTE a janela do Chrome laranja do JARVIS."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        import psutil
+
+        jarvis_pids: set[int] = set()
+        for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+            try:
+                if (proc.info.get("name") or "").lower() != "chrome.exe":
+                    continue
+                cmd = " ".join(proc.info.get("cmdline") or []).lower()
+                if "jarvis_chrome_profile" in cmd:
+                    jarvis_pids.add(int(proc.info["pid"]))
+            except Exception:
+                continue
+
+        if not jarvis_pids:
+            return False
+
+        user32 = ctypes.windll.user32
+        try:
+            hdesk = user32.OpenDesktopW("Default", 0, False, 0x01FF)
+            if hdesk:
+                user32.SetThreadDesktop(hdesk)
+        except Exception:
+            pass
+
+        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        encontrados: list[int] = []
+
+        def _cb(hwnd, _lparam):
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            if user32.GetWindowTextLengthW(hwnd) <= 0:
+                return True
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if int(pid.value) in jarvis_pids:
+                encontrados.append(hwnd)
+            return True
+
+        user32.EnumWindows(WNDENUMPROC(_cb), 0)
+        if not encontrados:
+            return False
+
+        hwnd = encontrados[0]
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            user32.ShowWindow(hwnd, 3)  # SW_SHOWMAXIMIZED
+        else:
+            user32.ShowWindow(hwnd, 5)  # SW_SHOW
+        user32.SwitchToThisWindow(hwnd, True)
+        user32.keybd_event(0x12, 0, 0, 0)  # ALT down
+        user32.SetForegroundWindow(hwnd)
+        user32.BringWindowToTop(hwnd)
+        user32.keybd_event(0x12, 0, 2, 0)  # ALT up
+        return True
+    except Exception:
+        return False
+
+
 def _abrir_navegador_chrome_jarvis_sync(url: str = "") -> dict[str, Any]:
     """Abre (ou traz para frente) o Chrome dedicado do JARVIS (laranja) com 1 aba limpa no Google ou no site pedido."""
     global _LAST_JARVIS_OPEN_KEY, _LAST_JARVIS_OPEN_AT
@@ -755,6 +818,7 @@ def _abrir_navegador_chrome_jarvis_sync(url: str = "") -> dict[str, Any]:
                         paginas[-1].bring_to_front()
                     except Exception:
                         pass
+                _focar_janela_chrome_jarvis()
                 return {
                     "ok": True,
                     "total_abas": len(context.pages),
@@ -827,12 +891,14 @@ def _abrir_navegador_chrome_jarvis_sync(url: str = "") -> dict[str, Any]:
                 alvo_page.bring_to_front()
             except Exception:
                 pass
+            _focar_janela_chrome_jarvis()
 
             if precisa_navegar:
                 try:
                     alvo_page.goto(alvo_url, wait_until="domcontentloaded", timeout=20000)
                 except Exception as nav_err:
                     logger.debug("Aviso ao navegar no Chrome do JARVIS para %s: %s", alvo_url, nav_err)
+                _focar_janela_chrome_jarvis()
 
             _limpar_abas_vazias_extras(context, manter_ao_menos_uma=True)
             _LAST_JARVIS_OPEN_KEY = chave_dedup
@@ -1227,6 +1293,7 @@ def _executar_agente_web_sync(
                 if page is None:
                     page = context.new_page()
                 page.bring_to_front()
+                _focar_janela_chrome_jarvis()
                 _navegar_com_fallback_dns(page, url_norm, objetivo_limpo)
                 _limpar_abas_vazias_extras(context, manter_ao_menos_uma=True)
             else:
@@ -1234,6 +1301,7 @@ def _executar_agente_web_sync(
                     page.bring_to_front()
                 except Exception:
                     pass
+                _focar_janela_chrome_jarvis()
                 # Só navega se o host for exatamente o mesmo e o caminho pedido for diferente
                 p_host = (urlparse(page.url).netloc or "").lower().removeprefix("www.")
                 alvo_host = (urlparse(url_norm).netloc or "").lower().removeprefix("www.")
@@ -1255,6 +1323,7 @@ def _executar_agente_web_sync(
                 page.bring_to_front()
             except Exception:
                 pass
+            _focar_janela_chrome_jarvis()
 
         for passo in range(1, max_passos + 1):
             if (time.monotonic() - inicio) > timeout_total_segundos:

@@ -732,7 +732,7 @@ class Assistant(Agent):
                                 f"Você acabou de assumir a voz ({nova_voz}) como {nome_exib}. "
                                 f"Fale imediatamente em Português do Brasil em 1 frase curta e natural exatamente: {saudacao}"
                             )
-                            await self._active_agent_session.generate_reply(user_input=msg_conf)
+                            await self._active_agent_session.generate_reply(instructions=msg_conf)
                         except Exception as erro_fala:
                             logger_memoria.warning("evento=saudacao_agente status=erro motivo=%s", erro_fala)
             except Exception as erro_task:
