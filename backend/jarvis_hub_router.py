@@ -35,6 +35,7 @@ _MODELOS_ROTEADOR = (
 
 # Ferramentas ultra-frequentes mantidas DIRETAS no modelo de voz (latência zero)
 FERRAMENTAS_DIRETAS_VOZ: tuple[str, ...] = (
+    "trocar_agente_ativo",
     "delegar_para_especialista",
     "navegar_e_consultar_site",
     "pesquisar_na_web",

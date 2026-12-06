@@ -117,6 +117,7 @@ interface SpecialistOption {
   id: string;
   label: string;
   shortLabel: string;
+  voiceName: string;
   description: string;
   dotClass: string;
   badgeClass: string;
@@ -128,6 +129,7 @@ const SPECIALIST_AGENTS: SpecialistOption[] = [
     id: 'geral',
     label: 'JARVIS Maestro (Geral)',
     shortLabel: 'Maestro',
+    voiceName: 'Padrão',
     description: 'Coordenador geral (delega automaticamente quando necessário)',
     dotClass: 'bg-cyan-400',
     badgeClass: 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200',
@@ -137,6 +139,7 @@ const SPECIALIST_AGENTS: SpecialistOption[] = [
     id: 'clinica',
     label: 'Clínica Odonto',
     shortLabel: 'Clínica',
+    voiceName: 'Aoede',
     description: 'Prontuários, orçamentos, exames no +, agenda clínica e IR',
     dotClass: 'bg-emerald-400',
     badgeClass: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200',
@@ -146,6 +149,7 @@ const SPECIALIST_AGENTS: SpecialistOption[] = [
     id: 'saude',
     label: 'Saúde (Médico / Dentista / Psico)',
     shortLabel: 'Saúde',
+    voiceName: 'Kore',
     description: 'Exames, bulas, protocolos clínicos e orientação multidisciplinar',
     dotClass: 'bg-teal-400',
     badgeClass: 'border-teal-400/40 bg-teal-500/15 text-teal-200',
@@ -155,6 +159,7 @@ const SPECIALIST_AGENTS: SpecialistOption[] = [
     id: 'advogado',
     label: 'Advogado',
     shortLabel: 'Advogado',
+    voiceName: 'Orus',
     description: 'Contratos, TCLE, Cível, Trabalhista, Consumidor e notificações',
     dotClass: 'bg-amber-400',
     badgeClass: 'border-amber-400/40 bg-amber-500/15 text-amber-200',
@@ -164,6 +169,7 @@ const SPECIALIST_AGENTS: SpecialistOption[] = [
     id: 'trader',
     label: 'Trader CME & B3',
     shortLabel: 'Trader',
+    voiceName: 'Fenrir',
     description: 'Mini Dólar, Índice, gráficos no +, macro e gerenciamento de risco',
     dotClass: 'bg-orange-400',
     badgeClass: 'border-orange-400/40 bg-orange-500/15 text-orange-200',
@@ -173,6 +179,7 @@ const SPECIALIST_AGENTS: SpecialistOption[] = [
     id: 'investimentos',
     label: 'Investimentos',
     shortLabel: 'Investimentos',
+    voiceName: 'Algieba',
     description: 'Carteira, Renda Fixa, Ações, FIIs, dólar e planejamento financeiro',
     dotClass: 'bg-cyan-400',
     badgeClass: 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200',
@@ -182,6 +189,7 @@ const SPECIALIST_AGENTS: SpecialistOption[] = [
     id: 'comunicacao',
     label: 'Comunicação (Wpp & Gmail)',
     shortLabel: 'Comunicação',
+    voiceName: 'Zephyr',
     description: 'Triagem de mensagens/e-mails e redação de respostas prontas',
     dotClass: 'bg-sky-400',
     badgeClass: 'border-sky-400/40 bg-sky-500/15 text-sky-200',
@@ -191,6 +199,7 @@ const SPECIALIST_AGENTS: SpecialistOption[] = [
     id: 'pesquisa',
     label: 'Pesquisa & Docs',
     shortLabel: 'Pesquisa',
+    voiceName: 'Sadaltager',
     description: 'Chrome do JARVIS, pesquisas profundas, PDFs e Google Drive',
     dotClass: 'bg-indigo-400',
     badgeClass: 'border-indigo-400/40 bg-indigo-500/15 text-indigo-200',
@@ -200,6 +209,7 @@ const SPECIALIST_AGENTS: SpecialistOption[] = [
     id: 'marketing',
     label: 'Marketing & Conteúdo',
     shortLabel: 'Marketing',
+    voiceName: 'Leda',
     description: 'TikTok Live, roteiros virais, copywriting e vendas do JARVIS',
     dotClass: 'bg-pink-400',
     badgeClass: 'border-pink-400/40 bg-pink-500/15 text-pink-200',
@@ -209,6 +219,7 @@ const SPECIALIST_AGENTS: SpecialistOption[] = [
     id: 'dev',
     label: 'Dev / Antigravity',
     shortLabel: 'Dev',
+    voiceName: 'Rasalgethi',
     description: 'Código-fonte do JARVIS, diagnóstico de bugs e tarefas técnicas',
     dotClass: 'bg-violet-400',
     badgeClass: 'border-violet-400/40 bg-violet-500/15 text-violet-200',
@@ -601,6 +612,7 @@ export function AgentControlBar({
   const publishPermissions = usePublishPermissions();
   const [isChatOpenUncontrolled, setIsChatOpenUncontrolled] = useState(isChatOpen);
   const [selectedAgent, setSelectedAgent] = useState<string>('geral');
+  const [activeVoiceLabel, setActiveVoiceLabel] = useState<string>('');
   const [modelMode, setModelMode] = useState<SpecialistModelMode>('auto');
   const [specialistBusy, setSpecialistBusy] = useState<string | null>(null);
   const [localAttachmentBubbles, setLocalAttachmentBubbles] = useState<LocalChatBubble[]>([]);
@@ -659,6 +671,23 @@ export function AgentControlBar({
       _kind?: unknown,
       topic?: string
     ) => {
+      if (topic === 'jarvis.active_agent') {
+        try {
+          const data = JSON.parse(new TextDecoder().decode(payload)) as {
+            type?: string;
+            agente_id?: string;
+            voz?: string;
+          };
+          if (data.type !== 'jarvis_active_agent') return;
+          const nextId = String(data.agente_id || 'geral');
+          setSelectedAgent(nextId);
+          setActiveVoiceLabel(String(data.voz || ''));
+          setSpecialistBusy(null);
+        } catch {
+          // ignore invalid packet
+        }
+        return;
+      }
       if (topic !== 'jarvis.specialist_reply') return;
       try {
         const data = JSON.parse(new TextDecoder().decode(payload)) as {
@@ -903,12 +932,25 @@ export function AgentControlBar({
                 data-no-drag="true"
                 onPointerDown={(e) => e.stopPropagation()}
                 onChange={(e) => {
-                  setSelectedAgent(e.target.value);
+                  const nextAgent = e.target.value;
+                  const nextOpt = getSpecialistOption(nextAgent);
+                  setSelectedAgent(nextAgent);
+                  setActiveVoiceLabel(nextAgent === 'geral' ? '' : nextOpt.voiceName);
                   setSpecialistBusy(null);
+                  const payload = JSON.stringify({
+                    type: 'jarvis_set_active_agent',
+                    agente_id: nextAgent,
+                  });
+                  room.localParticipant
+                    .publishData(new TextEncoder().encode(payload), {
+                      reliable: true,
+                      topic: 'jarvis.active_agent',
+                    })
+                    .catch(() => {});
                 }}
                 title={activeSpecialist.description}
                 aria-label="Selecionar Agente Especialista"
-                className="max-w-[230px] cursor-pointer truncate rounded-md bg-transparent text-xs font-medium text-cyan-100 focus:outline-none [&_option]:bg-zinc-950 [&_option]:text-white"
+                className="max-w-[205px] cursor-pointer truncate rounded-md bg-transparent text-xs font-medium text-cyan-100 focus:outline-none [&_option]:bg-zinc-950 [&_option]:text-white"
               >
                 {SPECIALIST_AGENTS.map((agentOpt) => (
                   <option key={agentOpt.id} value={agentOpt.id}>
@@ -916,6 +958,14 @@ export function AgentControlBar({
                   </option>
                 ))}
               </select>
+              {selectedAgent !== 'geral' && (
+                <span
+                  className="hidden shrink-0 rounded-full border border-white/15 bg-black/40 px-1.5 py-0.5 text-[10px] text-white/75 sm:inline-block"
+                  title="Voz Gemini ativa para este especialista"
+                >
+                  Voz: {activeVoiceLabel || activeSpecialist.voiceName}
+                </span>
+              )}
             </div>
 
             <div

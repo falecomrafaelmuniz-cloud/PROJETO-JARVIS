@@ -30,6 +30,7 @@ interface ActivityPacket {
 }
 
 const TOOL_LABELS: Record<string, string> = {
+  trocar_agente_ativo: 'Conectando voz ao agente especialista',
   delegar_para_especialista: 'Acionando agente especialista',
   obter_horario_brasilia: 'Consultando horário de Brasília',
   obter_localizacao_atual: 'Obtendo localização atual',

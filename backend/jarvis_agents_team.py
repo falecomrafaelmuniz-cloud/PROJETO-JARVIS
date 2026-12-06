@@ -65,6 +65,8 @@ AGENTES_ESPECIALISTAS: dict[str, dict[str, Any]] = {
         "nome": "Clínica Odonto",
         "modo_padrao": "profundo",
         "cor": "emerald",
+        "voz": "Aoede",
+        "saudacao_voz": "Especialista da Clínica Odonto na escuta, Doutor. O que vamos revisar?",
         "aliases": (
             "clinica",
             "clínica",
@@ -110,6 +112,8 @@ AGENTES_ESPECIALISTAS: dict[str, dict[str, Any]] = {
         "nome": "Saúde",
         "modo_padrao": "profundo",
         "cor": "teal",
+        "voz": "Kore",
+        "saudacao_voz": "Equipe de Saúde na linha, Doutor. Pode mandar o caso ou o exame.",
         "aliases": (
             "saude",
             "saúde",
@@ -145,6 +149,8 @@ AGENTES_ESPECIALISTAS: dict[str, dict[str, Any]] = {
         "nome": "Advogado",
         "modo_padrao": "profundo",
         "cor": "amber",
+        "voz": "Orus",
+        "saudacao_voz": "Advogado na linha, chefe. Pode mandar o contrato ou a questão jurídica.",
         "aliases": (
             "advogado",
             "juridico",
@@ -179,6 +185,8 @@ AGENTES_ESPECIALISTAS: dict[str, dict[str, Any]] = {
         "nome": "Trader CME & B3",
         "modo_padrao": "profundo",
         "cor": "orange",
+        "voz": "Fenrir",
+        "saudacao_voz": "Trader na escuta, chefe. Qual cenário ou gráfico vamos analisar?",
         "aliases": (
             "trader",
             "trading",
@@ -217,6 +225,8 @@ AGENTES_ESPECIALISTAS: dict[str, dict[str, Any]] = {
         "nome": "Investimentos",
         "modo_padrao": "profundo",
         "cor": "cyan",
+        "voz": "Algieba",
+        "saudacao_voz": "Especialista de Investimentos na escuta, chefe. Qual ativo ou carteira vamos avaliar?",
         "aliases": (
             "investimentos",
             "investimento",
@@ -255,6 +265,8 @@ AGENTES_ESPECIALISTAS: dict[str, dict[str, Any]] = {
         "nome": "Comunicação",
         "modo_padrao": "rapido",
         "cor": "sky",
+        "voz": "Zephyr",
+        "saudacao_voz": "Comunicação na escuta, chefe. Vamos organizar recados ou redigir alguma mensagem?",
         "aliases": (
             "comunicacao",
             "comunicação",
@@ -292,6 +304,8 @@ AGENTES_ESPECIALISTAS: dict[str, dict[str, Any]] = {
         "nome": "Pesquisa & Docs",
         "modo_padrao": "rapido",
         "cor": "indigo",
+        "voz": "Sadaltager",
+        "saudacao_voz": "Especialista de Pesquisa na escuta, chefe. O que devo investigar?",
         "aliases": (
             "pesquisa",
             "pesquisa e docs",
@@ -327,6 +341,8 @@ AGENTES_ESPECIALISTAS: dict[str, dict[str, Any]] = {
         "nome": "Marketing",
         "modo_padrao": "rapido",
         "cor": "pink",
+        "voz": "Leda",
+        "saudacao_voz": "Marketing na escuta, chefe! Qual campanha, copy ou roteiro vamos criar?",
         "aliases": (
             "marketing",
             "conteudo",
@@ -361,6 +377,8 @@ AGENTES_ESPECIALISTAS: dict[str, dict[str, Any]] = {
         "nome": "Dev / Antigravity",
         "modo_padrao": "profundo",
         "cor": "violet",
+        "voz": "Rasalgethi",
+        "saudacao_voz": "Engenheiro Dev na escuta, chefe. Qual módulo ou melhoria do JARVIS vamos analisar?",
         "aliases": (
             "dev",
             "antigravity",
@@ -429,6 +447,33 @@ def _resolver_modo_modelo(modo_modelo: str, spec: dict[str, Any]) -> tuple[str, 
     return "rapido", MODELOS_RAPIDO
 
 
+def obter_voz_especialista(agente_id: str, voz_jarvis_padrao: str = "") -> str:
+    """Retorna a voz Gemini distinta do especialista, garantindo que não repita a voz oficial do JARVIS."""
+    canon = normalizar_id_agente(agente_id) or "clinica"
+    spec = AGENTES_ESPECIALISTAS.get(canon, {})
+    voz = str(spec.get("voz") or "Orus").strip()
+    padrao_low = (voz_jarvis_padrao or "").strip().lower()
+    if padrao_low and voz.lower() == padrao_low:
+        return "Callirrhoe" if padrao_low == "alnilam" else "Alnilam"
+    return voz
+
+
+def construir_instrucao_voz_especialista(agente_id: str, instrucao_base: str) -> str:
+    """Monta a instrução da sessão de voz quando um Especialista assume diretamente o microfone."""
+    canon = normalizar_id_agente(agente_id)
+    if not canon:
+        return instrucao_base
+    spec = AGENTES_ESPECIALISTAS[canon]
+    return (
+        f"{instrucao_base}\n\n"
+        f"# MODO ESPECIALISTA ATIVO NA VOZ: {spec['nome'].upper()}\n"
+        f"{spec['instrucoes']}\n"
+        "- Você está falando DIRETAMENTE com o usuário como este especialista (mantenha respostas faladas claras, diretas e em Português do Brasil).\n"
+        f"- Para análises profundas em múltiplos passos (Pro) ou para consultar outros especialistas da equipe, acione `delegar_para_especialista(agente='{canon}', ...)`.\n"
+        "- Se o usuário pedir para voltar ao JARVIS normal ('volta pro Jarvis', 'sair do especialista', 'modo geral') ou falar com outro especialista ('me passa pro Trader/Advogado/...'), chame IMEDIATAMENTE `trocar_agente_ativo(...)`.\n"
+    )
+
+
 def listar_especialistas_resumo() -> list[dict[str, Any]]:
     """Lista enxuta dos especialistas disponíveis (útil para UI/diagnóstico)."""
     return [
@@ -437,6 +482,7 @@ def listar_especialistas_resumo() -> list[dict[str, Any]]:
             "nome": cfg["nome"],
             "modo_padrao": cfg["modo_padrao"],
             "cor": cfg["cor"],
+            "voz": cfg.get("voz", "Orus"),
             "descricao": cfg["descricao"],
         }
         for aid, cfg in AGENTES_ESPECIALISTAS.items()

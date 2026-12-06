@@ -568,6 +568,7 @@ class Assistant(Agent):
         self._modelo_voz: str = cfg_voz_inicial["model"]
         self._active_agent_session: AgentSession | None = None
         self._ultimos_anexos_chat: list[dict] = []
+        self._agente_ativo: str = "geral"
         self._troca_voz_lock = asyncio.Lock()
         self._power_config: dict = power_tools.carregar_power_config()
         self._ultima_ativacao_wake: float = 0.0
@@ -625,6 +626,118 @@ class Assistant(Agent):
         except Exception as erro:
             logger_memoria.warning("evento=sync_estilo_voz_hud status=erro motivo=%s", erro)
 
+    async def _publicar_agente_ativo_hud(self, voz_atual: str = "") -> None:
+        if self._room is None:
+            return
+        aid = getattr(self, "_agente_ativo", "geral") or "geral"
+        spec = jarvis_agents_team.AGENTES_ESPECIALISTAS.get(aid)
+        nome_exib = spec["nome"] if spec else "JARVIS Maestro (Geral)"
+        voz = voz_atual or (
+            jarvis_agents_team.obter_voz_especialista(aid, self._nome_voz) if spec else self._nome_voz
+        )
+        payload = {
+            "type": "jarvis_active_agent",
+            "agente_id": aid,
+            "agente_nome": nome_exib,
+            "voz": voz,
+        }
+        try:
+            await self._room.local_participant.publish_data(
+                json.dumps(payload, ensure_ascii=False),
+                topic="jarvis.active_agent",
+            )
+        except Exception as erro:
+            logger_memoria.warning("evento=sync_agente_ativo_hud status=erro motivo=%s", erro)
+
+    async def ativar_agente_voz(self, agente_id: str, falar_confirmacao: bool = True) -> str:
+        """Alterna ao vivo a voz + persona do microfone entre JARVIS Maestro e um dos 9 Especialistas (sem alterar a voz padrão salva)."""
+        bruto = (agente_id or "").strip().lower()
+        if not bruto or bruto in {"geral", "jarvis", "maestro", "auto", "voltar", "padrao", "padrão", "normal"}:
+            alvo = "geral"
+        else:
+            alvo = jarvis_agents_team.normalizar_id_agente(agente_id)
+            if not alvo:
+                nomes_ok = ", ".join(v["nome"] for v in jarvis_agents_team.AGENTES_ESPECIALISTAS.values())
+                return f"Especialista '{agente_id}' não reconhecido. Opções: Geral (JARVIS), {nomes_ok}."
+
+        async with self._troca_voz_lock:
+            novo_modelo = os.environ.get("GEMINI_LIVE_MODEL") or self._modelo_voz
+            instrucao_base = obter_agent_instruction(self._estilo_voz)
+
+            if alvo == "geral":
+                nova_voz = self._nome_voz
+                nova_instrucao = instrucao_base
+                nova_temp = (
+                    0.30
+                    if self._estilo_voz == "executivo"
+                    else (0.60 if "2.5" in novo_modelo else 0.65)
+                )
+                nome_exib = "JARVIS Maestro (Geral)"
+                saudacao = "De volta no comando, chefe! JARVIS Maestro na escuta."
+            else:
+                spec = jarvis_agents_team.AGENTES_ESPECIALISTAS[alvo]
+                nova_voz = jarvis_agents_team.obter_voz_especialista(alvo, self._nome_voz)
+                nova_instrucao = jarvis_agents_team.construir_instrucao_voz_especialista(alvo, instrucao_base)
+                nova_temp = 0.45
+                nome_exib = spec["nome"]
+                saudacao = str(spec.get("saudacao_voz") or f"{nome_exib} na escuta, chefe.")
+
+            if alvo == self._agente_ativo:
+                await self._publicar_agente_ativo_hud(voz_atual=nova_voz)
+                return f"{nome_exib} já está ativo na escuta (voz {nova_voz})."
+
+            self._agente_ativo = alvo
+
+            if self._active_agent_session is not None:
+                try:
+                    self._active_agent_session.interrupt()
+                except Exception:
+                    pass
+
+            sessoes_ativas = []
+            try:
+                sessoes_ativas = list(getattr(self.llm, "_sessions", []))
+                for rt_sess in sessoes_ativas:
+                    rt_sess._session_resumption_handle = None
+                    rt_sess._opts.model = novo_modelo
+                    rt_sess._opts.instructions = nova_instrucao
+                    rt_sess._opts.voice = nova_voz
+                    rt_sess._opts.temperature = nova_temp
+                    if "2.5" in novo_modelo:
+                        rt_sess._opts.thinking_config = genai_types.ThinkingConfig(thinking_budget=0)
+                    else:
+                        rt_sess._opts.thinking_config = lk_google_realtime.NOT_GIVEN
+                    rt_sess._mark_restart_needed()
+                self._instructions = nova_instrucao
+            except Exception as erro:
+                logger_memoria.warning("evento=hotswap_agente_voz status=erro motivo=%s", erro)
+
+            await self._publicar_agente_ativo_hud(voz_atual=nova_voz)
+            logger_memoria.info("evento=agente_voz_trocado agente=%s voz=%s", alvo, nova_voz)
+
+            if falar_confirmacao and self._active_agent_session is not None:
+                async def _saudar_especialista():
+                    try:
+                        await asyncio.sleep(0.6)
+                        for _ in range(20):
+                            if not sessoes_ativas or any(
+                                getattr(s, "_active_session", None) is not None for s in sessoes_ativas
+                            ):
+                                break
+                            await asyncio.sleep(0.15)
+                        await asyncio.sleep(0.25)
+                        msg_conf = (
+                            f"Você acabou de assumir a voz ({nova_voz}) como {nome_exib}. "
+                            f"Fale imediatamente em Português do Brasil em 1 frase curta e natural exatamente: {saudacao}"
+                        )
+                        await self._active_agent_session.generate_reply(user_input=msg_conf)
+                    except Exception as erro_fala:
+                        logger_memoria.warning("evento=saudacao_agente status=erro motivo=%s", erro_fala)
+
+                asyncio.create_task(_saudar_especialista())
+
+            return f"Conectado ao agente {nome_exib} com a voz {nova_voz}."
+
     async def aplicar_config_voz(
         self,
         voice: str | None = None,
@@ -633,6 +746,7 @@ class Assistant(Agent):
         falar_confirmacao: bool = True,
     ) -> str:
         async with self._troca_voz_lock:
+            self._agente_ativo = "geral"
             salvo = _salvar_config_voz(voice=voice, style=style, model=model)
             self._nome_voz = salvo["voice"]
             self._estilo_voz = salvo["style"]
@@ -672,6 +786,7 @@ class Assistant(Agent):
                 logger_memoria.warning("evento=hotswap_voz_gemini status=erro motivo=%s", erro)
 
             await self._publicar_estilo_voz_hud()
+            await self._publicar_agente_ativo_hud(voz_atual=nova_voz)
             logger_memoria.info(
                 "evento=config_voz_alterada voz=%s estilo=%s modelo=%s temp=%s",
                 nova_voz,
@@ -11917,8 +12032,8 @@ class Assistant(Agent):
             reply_payload["ok"],
         )
 
+        resumo_curto = str(reply_payload["resposta"] or "")[:1200]
         if self._active_agent_session:
-            resumo_curto = str(reply_payload["resposta"] or "")[:1200]
             try:
                 await self._active_agent_session.generate_reply(
                     instructions=(
@@ -11932,6 +12047,17 @@ class Assistant(Agent):
                 )
             except Exception as erro_voz:
                 logger_memoria.warning("evento=especialista_aviso_voz status=erro motivo=%s", erro_voz)
+
+    @function_tool(
+        description=(
+            "Passa a conversa de voz e o chat diretamente para um Especialista (mudando a voz ao vivo "
+            "para a voz daquele agente) ou volta para o JARVIS Maestro padrão. "
+            "Valores aceitos para `agente`: 'geral' (volta pro Jarvis), 'clinica', 'saude', 'advogado', "
+            "'trader', 'investimentos', 'comunicacao', 'pesquisa', 'marketing', 'dev'."
+        )
+    )
+    async def trocar_agente_ativo(self, agente: str) -> str:
+        return await self.ativar_agente_voz(agente, falar_confirmacao=True)
 
     # --- FIM DAS FERRAMENTAS ---
 
@@ -12221,6 +12347,15 @@ def _handle_room_data(
             elif isinstance(anexos, list) and anexos:
                 asyncio.create_task(agent.analisar_anexos_chat(anexos=anexos, mensagem=mensagem))
         return
+    if data_packet.topic == "jarvis.active_agent":
+        try:
+            payload = json.loads(data_packet.data)
+        except Exception:
+            return
+        if payload.get("type") == "jarvis_set_active_agent":
+            agente_id = str(payload.get("agente_id") or "geral").strip().lower()
+            asyncio.create_task(agent.ativar_agente_voz(agente_id, falar_confirmacao=True))
+        return
     if data_packet.topic == "jarvis.chat_specialist":
         try:
             payload = json.loads(data_packet.data)
@@ -12242,6 +12377,15 @@ def _handle_room_data(
                 )
             elif isinstance(anexos, list) and anexos:
                 asyncio.create_task(agent.analisar_anexos_chat(anexos=anexos, mensagem=mensagem))
+        return
+    if data_packet.topic == "jarvis.active_agent":
+        try:
+            payload = json.loads(data_packet.data)
+        except Exception:
+            return
+        if payload.get("type") == "jarvis_set_active_agent":
+            agente_id = str(payload.get("agente_id") or "geral").strip().lower()
+            asyncio.create_task(agent.ativar_agente_voz(agente_id, falar_confirmacao=True))
         return
 
 
