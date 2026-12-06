@@ -46,5 +46,6 @@ backend/cofre_sites_index.json
 backend/especialistas_conhecimento/
 backend/usuario_perfil.json
 backend/historico_chat_jarvis.json
+backend/memoria_curto_prazo.json
 backend/.dados_drive_sync_state.json
 solicitacoes_antigravity.json

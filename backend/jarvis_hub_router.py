@@ -43,6 +43,7 @@ FERRAMENTAS_DIRETAS_VOZ: tuple[str, ...] = (
     "abrir_navegador_jarvis",
     "controlar_janela_jarvis",
     "controlar_painel_hud",
+    "consultar_memoria_curto_prazo",
     "obter_horario_brasilia",
     "executar_rotina_jarvis",
 )
@@ -297,14 +298,13 @@ DOMINIOS_HUB: dict[str, dict[str, Any]] = {
     },
     "hub_memoria": {
         "descricao": (
-            "Gerencia a memória do JARVIS: salvar uma informação/preferência/fato na memória de longo prazo, "
-            "buscar algo lembrado anteriormente, contar/listar memórias ou consultar memória de curto prazo."
+            "Gerencia a memória de longo prazo do JARVIS: salvar uma informação/preferência/fato permanente, "
+            "buscar algo lembrado anteriormente ou contar/listar memórias salvas."
         ),
         "tools": [
             "salvar_na_memoria",
             "buscar_na_memoria",
             "contar_ou_listar_memorias",
-            "consultar_memoria_curto_prazo",
         ],
     },
     "hub_lembretes_e_automacoes": {

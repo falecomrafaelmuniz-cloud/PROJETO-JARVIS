@@ -301,6 +301,94 @@ class TestJarvisIntegridade(unittest.TestCase):
         hud_panels = [p.get("panel") for p, _ in publicados if p.get("type") == "jarvis_hud_control"]
         self.assertEqual(hud_panels, ["chat", "specialists", "memories", "voice_settings"])
 
+    def test_08_memoria_curto_prazo_persistente_e_contexto_boot(self) -> None:
+        import json
+        import time
+
+        os.environ.setdefault("GOOGLE_API_KEY", "test-key-offline")
+        import agent as agent_mod
+        import jarvis_hub_router as hub_router
+
+        self.assertIn("consultar_memoria_curto_prazo", hub_router.FERRAMENTAS_DIRETAS_VOZ)
+        self.assertNotIn(
+            "consultar_memoria_curto_prazo",
+            hub_router.DOMINIOS_HUB["hub_memoria"]["tools"],
+        )
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            tmp = Path(td)
+            estado_path = tmp / "memoria_curto_prazo.json"
+            chat_path = tmp / "historico_chat_jarvis.json"
+
+            mem1 = agent_mod.MemoriaCurtoPrazo(
+                capacidade=40,
+                arquivo_estado=str(estado_path),
+                arquivo_chat=str(chat_path),
+            )
+            # Ruído de boot deve ser ignorado
+            mem1.registrar(
+                "USUARIO",
+                "Inicialização concluída. Fale imediatamente em voz alta: E aí, chefe!",
+            )
+            mem1.registrar("JARVIS", "E aí, chefe! Sistemas online, tudo pronto por aqui.")
+            mem1.registrar("USUARIO", "Mas o que é esse espaço Shein?")
+            mem1.registrar("JARVIS", "É o Espaço Schengen na Europa, chefe.")
+
+            analise_longa = (
+                "Título principal: REGRAS QUE NINGUÉM TE CONTA NA EUROPA.\n"
+                + ("Item 1: Banheiro público é pago, leve moedas. Item 2: Água no restaurante é cobrada. " * 6)
+                + "\nItem 3 (destacado por seta vermelha): Schengen = 90 dias a cada 180, somando tudo."
+            )
+            self.assertGreater(len(analise_longa), 500)
+            anexo_img = tmp / "europa.jpg"
+            anexo_img.write_bytes(b"fake-jpg")
+            mem1.registrar_anexo(
+                nomes=["europa.jpg"],
+                mensagem="Mandei para você aí no chat.",
+                analise=analise_longa,
+                anexos_meta=[{"nome": "europa.jpg", "caminho": str(anexo_img), "tipo": "imagem", "mime": "image/jpeg"}],
+            )
+
+            # Simula mensagens extras persistidas só pelo frontend em historico_chat_jarvis.json
+            agora_ms = int(time.time() * 1000)
+            chat_path.write_text(
+                json.dumps(
+                    [
+                        {
+                            "id": "m-boot",
+                            "role": "assistant",
+                            "text": "Sistemas online, chefe.",
+                            "timestamp": agora_ms - 5000,
+                        },
+                        {
+                            "id": "m-u2",
+                            "role": "user",
+                            "text": "Continua a explicação sobre a seta vermelha da foto.",
+                            "timestamp": agora_ms - 1000,
+                        },
+                    ],
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            # Nova instância (reconexão / reinício) carrega tudo do disco automaticamente
+            mem2 = agent_mod.MemoriaCurtoPrazo(
+                capacidade=40,
+                arquivo_estado=str(estado_path),
+                arquivo_chat=str(chat_path),
+            )
+            bloco_boot = mem2.gerar_bloco_contexto_boot()
+            resumo_completo = mem2.resumo(ultimos=20, incluir_anexos=True)
+
+            self.assertIn("MEMÓRIA DE CONTEXTO E CURTO PRAZO", bloco_boot)
+            self.assertIn("Mas o que é esse espaço Shein?", bloco_boot)
+            self.assertIn("Continua a explicação sobre a seta vermelha da foto.", bloco_boot)
+            self.assertIn("Schengen = 90 dias a cada 180, somando tudo.", bloco_boot)
+            self.assertIn("Schengen = 90 dias a cada 180, somando tudo.", resumo_completo)
+            self.assertNotIn("Inicialização concluída.", bloco_boot)
+            self.assertEqual(len(mem2.obter_ultimos_anexos_meta()), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

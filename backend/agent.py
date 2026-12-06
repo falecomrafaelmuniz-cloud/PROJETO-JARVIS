@@ -464,20 +464,225 @@ def _update_session_location(
 
 
 class MemoriaCurtoPrazo:
-    """Buffer circular com os últimos eventos da conversa (falas, respostas e ações)."""
+    """Buffer persistente de contexto e curto prazo (falas, ações, chat e análises de anexos)."""
 
-    def __init__(self, capacidade: int = 40):
+    def __init__(
+        self,
+        capacidade: int = 60,
+        arquivo_estado: str | None = None,
+        arquivo_chat: str | None = None,
+    ):
         from collections import deque
-        self._eventos = deque(maxlen=capacidade)
+
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        self._capacidade = max(10, int(capacidade or 60))
+        self._arquivo_estado = arquivo_estado or os.path.join(base_dir, "memoria_curto_prazo.json")
+        self._arquivo_chat = arquivo_chat or os.path.join(base_dir, "historico_chat_jarvis.json")
+        self._eventos: deque[dict] = deque(maxlen=self._capacidade)
+        self._anexos: deque[dict] = deque(maxlen=5)
         self._chamadas: dict[str, str] = {}
+        self._carregar_estado()
+
+    @staticmethod
+    def _eh_ruido_boot(texto: str) -> bool:
+        low = " ".join(str(texto or "").split()).lower()
+        if not low:
+            return True
+        if low.startswith("inicialização concluída.") or low.startswith("inicializacao concluida."):
+            return True
+        if low.startswith("[sistema interno") or low.startswith("[anexos enviados no chat do jarvis:"):
+            return True
+        if low in {
+            "sistemas online, chefe.",
+            "e aí, chefe! sistemas online, tudo pronto por aqui.",
+            "de volta no comando, chefe! jarvis maestro na escuta.",
+        }:
+            return True
+        return False
+
+    @staticmethod
+    def _limite_por_tipo(tipo: str) -> int:
+        if tipo == "ANEXO":
+            return 4000
+        if tipo in ("USUARIO", "JARVIS"):
+            return 900
+        return 350
+
+    def _carregar_estado(self) -> None:
+        try:
+            if not os.path.isfile(self._arquivo_estado):
+                return
+            with open(self._arquivo_estado, "r", encoding="utf-8") as f:
+                dados = json.load(f)
+            if not isinstance(dados, dict):
+                return
+            for ev in dados.get("eventos", [])[-self._capacidade:]:
+                if isinstance(ev, dict) and ev.get("texto"):
+                    self._eventos.append(
+                        {
+                            "ts": float(ev.get("ts") or 0.0),
+                            "tipo": str(ev.get("tipo") or "JARVIS"),
+                            "texto": str(ev.get("texto") or ""),
+                        }
+                    )
+            for ax in dados.get("anexos", [])[-5:]:
+                if isinstance(ax, dict) and (ax.get("analise") or ax.get("nomes")):
+                    self._anexos.append(
+                        {
+                            "ts": float(ax.get("ts") or 0.0),
+                            "nomes": list(ax.get("nomes") or []),
+                            "mensagem": str(ax.get("mensagem") or ""),
+                            "analise": str(ax.get("analise") or ""),
+                            "meta": list(ax.get("meta") or []),
+                        }
+                    )
+        except Exception as erro:
+            logger_memoria.warning("evento=carregar_memoria_curta status=erro motivo=%s", erro)
+
+    def _salvar_estado(self) -> None:
+        try:
+            pasta = os.path.dirname(os.path.abspath(self._arquivo_estado))
+            if pasta:
+                os.makedirs(pasta, exist_ok=True)
+            payload = {
+                "eventos": list(self._eventos),
+                "anexos": list(self._anexos),
+            }
+            tmp_path = f"{self._arquivo_estado}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, self._arquivo_estado)
+        except Exception as erro:
+            logger_memoria.warning("evento=salvar_memoria_curta status=erro motivo=%s", erro)
 
     def registrar(self, tipo: str, texto: str) -> None:
         texto = " ".join(str(texto or "").split())
-        if not texto:
+        if self._eh_ruido_boot(texto):
             return
-        if len(texto) > 280:
-            texto = texto[:280] + "…"
-        self._eventos.append((time.time(), tipo, texto))
+        limite = self._limite_por_tipo(tipo)
+        if len(texto) > limite:
+            texto = texto[:limite] + "…"
+        agora = time.time()
+        if self._eventos:
+            ultimo = self._eventos[-1]
+            if (
+                ultimo.get("tipo") == tipo
+                and ultimo.get("texto") == texto
+                and abs(agora - float(ultimo.get("ts") or 0.0)) < 15.0
+            ):
+                return
+        self._eventos.append({"ts": agora, "tipo": tipo, "texto": texto})
+        self._salvar_estado()
+
+    def registrar_anexo(
+        self,
+        nomes: list[str],
+        mensagem: str,
+        analise: str,
+        anexos_meta: list[dict] | None = None,
+    ) -> None:
+        nomes_limpos = [str(n).strip() for n in (nomes or []) if str(n).strip()] or ["anexo"]
+        msg_limpa = " ".join(str(mensagem or "").split())[:500]
+        analise_limpa = str(analise or "").strip()[:4000]
+        if not analise_limpa and not nomes_limpos:
+            return
+        meta_leve = []
+        for a in (anexos_meta or [])[:5]:
+            if isinstance(a, dict):
+                meta_leve.append(
+                    {
+                        "nome": str(a.get("nome") or ""),
+                        "caminho": str(a.get("caminho") or ""),
+                        "tipo": str(a.get("tipo") or ""),
+                        "mime": str(a.get("mime") or ""),
+                    }
+                )
+        agora = time.time()
+        self._anexos.append(
+            {
+                "ts": agora,
+                "nomes": nomes_limpos,
+                "mensagem": msg_limpa,
+                "analise": analise_limpa,
+                "meta": meta_leve,
+            }
+        )
+        resumo_ev = (
+            f"Arquivos: {', '.join(nomes_limpos)} | "
+            f"Pergunta: {msg_limpa or '(sem texto)'} | "
+            f"Conteúdo: {analise_limpa}"
+        )[:4000]
+        self._eventos.append({"ts": agora, "tipo": "ANEXO", "texto": resumo_ev})
+        self._salvar_estado()
+
+    def obter_ultimos_anexos_meta(self) -> list[dict]:
+        for ax in reversed(self._anexos):
+            validos = [
+                m for m in (ax.get("meta") or [])
+                if isinstance(m, dict) and os.path.isfile(str(m.get("caminho") or ""))
+            ]
+            if validos:
+                return validos
+        return []
+
+    def _carregar_turnos_historico_chat(self, limite: int = 20) -> list[dict]:
+        try:
+            if not os.path.isfile(self._arquivo_chat):
+                return []
+            with open(self._arquivo_chat, "r", encoding="utf-8") as f:
+                dados = json.load(f)
+            if not isinstance(dados, list):
+                return []
+            turnos: list[dict] = []
+            for item in dados[-max(10, limite * 2):]:
+                if not isinstance(item, dict):
+                    continue
+                role = str(item.get("role") or "").lower().strip()
+                if role == "user":
+                    tipo = "USUARIO"
+                elif role in ("assistant", "specialist"):
+                    tipo = "JARVIS"
+                else:
+                    continue
+                txt = " ".join(str(item.get("text") or "").split())
+                if self._eh_ruido_boot(txt):
+                    continue
+                if role == "specialist" and item.get("agentName"):
+                    txt = f"[Especialista {item.get('agentName')}] {txt}"
+                if len(txt) > 900:
+                    txt = txt[:900] + "…"
+                raw_ts = float(item.get("timestamp") or 0.0)
+                ts_sec = raw_ts / 1000.0 if raw_ts > 1e12 else raw_ts
+                turnos.append({"ts": ts_sec, "tipo": tipo, "texto": txt})
+            return turnos[-limite:]
+        except Exception as erro:
+            logger_memoria.warning("evento=ler_historico_chat_memoria status=erro motivo=%s", erro)
+            return []
+
+    def _mesclar_eventos_com_chat(self, ultimos: int = 20) -> list[dict]:
+        limite = max(1, min(int(ultimos or 20), 60))
+        combinado = list(self._eventos) + self._carregar_turnos_historico_chat(limite=max(20, limite))
+        combinado.sort(key=lambda e: float(e.get("ts") or 0.0))
+
+        dedup: list[dict] = []
+        for ev in combinado:
+            tipo = str(ev.get("tipo") or "")
+            txt = str(ev.get("texto") or "").strip()
+            ts = float(ev.get("ts") or 0.0)
+            if not txt:
+                continue
+            txt_norm = txt.lower()
+            duplicado = False
+            for prev in reversed(dedup[-6:]):
+                if prev.get("tipo") != tipo:
+                    continue
+                prev_norm = str(prev.get("texto") or "").strip().lower()
+                if prev_norm == txt_norm and abs(ts - float(prev.get("ts") or 0.0)) <= 90.0:
+                    duplicado = True
+                    break
+            if not duplicado:
+                dedup.append({"ts": ts, "tipo": tipo, "texto": txt})
+        return dedup[-limite:]
 
     def registrar_inicio_ferramenta(self, call_id: str, nome: str, argumentos: str) -> None:
         if nome == "consultar_memoria_curto_prazo":
@@ -490,16 +695,87 @@ class MemoriaCurtoPrazo:
         if nome:
             self.registrar("RESULTADO", f"{nome} -> {status}")
 
-    def resumo(self, ultimos: int = 15) -> str:
-        eventos = list(self._eventos)[-max(1, min(int(ultimos or 15), 40)):]
-        if not eventos:
-            return "Memória de curto prazo vazia: nada aconteceu ainda nesta sessão."
-        rotulos = {"USUARIO": "USUÁRIO", "JARVIS": "JARVIS", "ACAO": "AÇÃO", "RESULTADO": "RESULTADO"}
-        linhas = [
-            f"[{datetime.fromtimestamp(ts).strftime('%H:%M:%S')}] {rotulos.get(tipo, tipo)}: {txt}"
-            for ts, tipo, txt in eventos
-        ]
-        return "\n".join(linhas)
+    def resumo_anexos(self, max_anexos: int = 2, max_chars_por_anexo: int = 2200) -> str:
+        itens = list(self._anexos)[-max(1, max_anexos):]
+        if not itens:
+            return ""
+        blocos: list[str] = []
+        for ax in itens:
+            ts = float(ax.get("ts") or 0.0)
+            hora = datetime.fromtimestamp(ts).strftime("%H:%M:%S") if ts > 0 else "--:--:--"
+            nomes = ", ".join(ax.get("nomes") or ["anexo"])
+            msg = str(ax.get("mensagem") or "").strip()
+            analise = str(ax.get("analise") or "").strip()
+            if len(analise) > max_chars_por_anexo:
+                analise = analise[:max_chars_por_anexo] + "…"
+            cabecalho = f"[{hora}] ANEXO ({nomes})"
+            if msg:
+                cabecalho += f" | Pergunta: {msg}"
+            blocos.append(f"{cabecalho}\n{analise}")
+        return "\n\n---\n\n".join(blocos)
+
+    def resumo(self, ultimos: int = 20, incluir_anexos: bool = True) -> str:
+        eventos = self._mesclar_eventos_com_chat(ultimos=ultimos)
+        anexos_txt = self.resumo_anexos() if incluir_anexos else ""
+        if not eventos and not anexos_txt:
+            return "Memória de curto prazo vazia: nenhuma conversa ou anexo recente encontrado."
+        rotulos = {
+            "USUARIO": "USUÁRIO",
+            "JARVIS": "JARVIS",
+            "ACAO": "AÇÃO",
+            "RESULTADO": "RESULTADO",
+            "ANEXO": "ANEXO",
+        }
+        partes: list[str] = []
+        if eventos:
+            linhas = [
+                f"[{datetime.fromtimestamp(float(ev['ts'])).strftime('%H:%M:%S') if float(ev['ts']) > 0 else '--:--:--'}] "
+                f"{rotulos.get(ev['tipo'], ev['tipo'])}: {ev['texto']}"
+                for ev in eventos
+            ]
+            partes.append("### HISTÓRICO RECENTE (VOZ, CHAT E AÇÕES)\n" + "\n".join(linhas))
+        if anexos_txt:
+            partes.append("### ÚLTIMAS FOTOS / ARQUIVOS ANALISADOS NO CHAT\n" + anexos_txt)
+        return "\n\n".join(partes)
+
+    def gerar_bloco_contexto_boot(
+        self,
+        max_turnos: int = 16,
+        max_anexos: int = 2,
+        max_chars: int = 5500,
+    ) -> str:
+        eventos = [
+            ev
+            for ev in self._mesclar_eventos_com_chat(ultimos=max_turnos * 2)
+            if ev.get("tipo") in ("USUARIO", "JARVIS", "ANEXO")
+        ][-max_turnos:]
+        anexos_txt = self.resumo_anexos(max_anexos=max_anexos, max_chars_por_anexo=1800)
+        if not eventos and not anexos_txt:
+            return ""
+
+        cabecalho = (
+            "# MEMÓRIA DE CONTEXTO E CURTO PRAZO (CONVERSA E ANEXOS RECENTES)\n"
+            "Use estes fatos reais caso o usuário peça para continuar um assunto, pergunte sobre o chat ou sobre uma imagem/arquivo recente:\n"
+        )
+        bloco_anexos = f"\n[ANEXOS RECENTES DO CHAT]\n{anexos_txt}\n" if anexos_txt else ""
+        espaco_turnos = max(600, max_chars - len(cabecalho) - len(bloco_anexos) - 80)
+
+        linhas_turnos: list[str] = []
+        acumulado = 0
+        for ev in reversed(eventos):
+            ts = float(ev.get("ts") or 0.0)
+            hora = datetime.fromtimestamp(ts).strftime("%H:%M") if ts > 0 else "--:--"
+            rotulo = "USUÁRIO" if ev["tipo"] == "USUARIO" else ("ANEXO" if ev["tipo"] == "ANEXO" else "JARVIS")
+            linha = f"- [{hora}] {rotulo}: {str(ev['texto'])[:450]}"
+            if acumulado + len(linha) + 1 > espaco_turnos and linhas_turnos:
+                break
+            linhas_turnos.append(linha)
+            acumulado += len(linha) + 1
+        linhas_turnos.reverse()
+
+        corpo_turnos = "[ÚLTIMOS TURNOS DA CONVERSA]\n" + "\n".join(linhas_turnos) if linhas_turnos else ""
+        resultado = f"{cabecalho}{corpo_turnos}{bloco_anexos}".strip()
+        return resultado[:max_chars]
 
 
 class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, Agent):
@@ -561,7 +837,7 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
         self._nome_voz: str = cfg_voz_inicial["voice"]
         self._modelo_voz: str = cfg_voz_inicial["model"]
         self._active_agent_session: AgentSession | None = None
-        self._ultimos_anexos_chat: list[dict] = []
+        self._ultimos_anexos_chat: list[dict] = self._memoria_curta.obter_ultimos_anexos_meta()
         self._agente_ativo: str = "geral"
         self._troca_voz_lock = asyncio.Lock()
         self._trocando_agente_voz: bool = False
@@ -595,13 +871,23 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
             realtime_kwargs["thinking_config"] = genai_types.ThinkingConfig(thinking_budget=0)
 
         super().__init__(
-            instructions=obter_agent_instruction(self._estilo_voz),
+            instructions=self._montar_instrucoes_com_contexto(obter_agent_instruction(self._estilo_voz)),
             llm=google.beta.realtime.RealtimeModel(**realtime_kwargs),
         )
         if os.environ.get("JARVIS_DISABLE_HUB_ROUTER", "").strip() != "1":
             self._hub_stats = jarvis_hub_router.instalar_hub_spoke(self)
         else:
             self._hub_stats = {"total_originais": len(self._tools), "expostas_voz": len(self._tools)}
+
+    def _montar_instrucoes_com_contexto(self, instrucao_base: str) -> str:
+        """Anexa o resumo persistente de curto prazo e anexos recentes às instruções do modelo."""
+        try:
+            bloco = self._memoria_curta.gerar_bloco_contexto_boot()
+        except Exception:
+            bloco = ""
+        if bloco:
+            return f"{instrucao_base}\n\n{bloco}"
+        return instrucao_base
 
     async def _publicar_estilo_voz_hud(self) -> None:
         if not self.board_room or not self.board_room.local_participant:
@@ -668,7 +954,7 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
 
         if alvo == "geral":
             nova_voz = self._nome_voz
-            nova_instrucao = instrucao_base
+            nova_instrucao = self._montar_instrucoes_com_contexto(instrucao_base)
             nova_temp = (
                 0.30
                 if self._estilo_voz == "executivo"
@@ -679,7 +965,9 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
         else:
             spec = todos[alvo]
             nova_voz = jarvis_agents_team.obter_voz_especialista(alvo, self._nome_voz)
-            nova_instrucao = jarvis_agents_team.construir_instrucao_voz_especialista(alvo, instrucao_base)
+            nova_instrucao = self._montar_instrucoes_com_contexto(
+                jarvis_agents_team.construir_instrucao_voz_especialista(alvo, instrucao_base)
+            )
             nova_temp = 0.45
             nome_exib = spec["nome"]
             saudacao = str(spec.get("saudacao_voz") or f"{nome_exib} na escuta, chefe.")
@@ -763,7 +1051,7 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
             self._estilo_voz = salvo["style"]
             self._modelo_voz = salvo["model"]
 
-            nova_instrucao = obter_agent_instruction(self._estilo_voz)
+            nova_instrucao = self._montar_instrucoes_com_contexto(obter_agent_instruction(self._estilo_voz))
             novo_modelo = os.environ.get("GEMINI_LIVE_MODEL") or self._modelo_voz
             nova_voz = self._nome_voz
             nova_temp = (
@@ -1127,15 +1415,16 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
 
     @function_tool(
         description=(
-            "Consulta a MEMÓRIA DE CURTO PRAZO: os últimos eventos desta conversa (falas do usuário, "
-            "suas respostas e ações/ferramentas executadas, com horário). Use SEMPRE que o usuário se referir "
-            "ao que acabou de acontecer: 'o que você acabou de falar/abrir/fazer?', 'fecha ele', 'repete', "
-            "'aquilo', 'isso', 'o último', 'por que fez isso?', 'sobre o que estávamos falando?'. "
-            "Parâmetro `ultimos`: quantos eventos recentes ler (padrão 15)."
+            "Consulta a MEMÓRIA DE CONTEXTO E CURTO PRAZO (leitura instantânea e real em disco): "
+            "recupera os últimos turnos do chat (historico_chat_jarvis.json), falas recentes da voz, ações "
+            "executadas e a análise completa das últimas fotos, prints e arquivos enviados no chat. "
+            "Use SEMPRE que o usuário disser: 'continua a explicação', 'vê no nosso chat', 'qual era a palavra da foto?', "
+            "'o que você acabou de falar/abrir/fazer?', 'repete', 'do que estávamos falando?', mesmo após reconexão ou reinício. "
+            "Parâmetros: `ultimos` (padrão 20) e `incluir_anexos` (padrão True)."
         )
     )
-    async def consultar_memoria_curto_prazo(self, ultimos: int = 15) -> str:
-        return self._memoria_curta.resumo(ultimos)
+    async def consultar_memoria_curto_prazo(self, ultimos: int = 20, incluir_anexos: bool = True) -> str:
+        return self._memoria_curta.resumo(ultimos=ultimos, incluir_anexos=incluir_anexos)
 
     def _carregar_alertas_email(self) -> list[dict]:
         try:
@@ -11514,6 +11803,16 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
             else "O usuário enviou este(s) anexo(s) no chat sem texto adicional; analise e explique de forma clara e objetiva o conteúdo."
         )
         conteudo_combinado = "\n\n========================================\n\n".join(blocos_analise)
+        try:
+            self._memoria_curta.registrar_anexo(
+                nomes=nomes_arquivos,
+                mensagem=msg_limpa,
+                analise=conteudo_combinado,
+                anexos_meta=anexos_validos,
+            )
+        except Exception as erro_mem_anx:
+            logger_memoria.warning("evento=salvar_anexo_memoria_curta status=erro motivo=%s", erro_mem_anx)
+
         if len(conteudo_combinado) > 24000:
             conteudo_combinado = conteudo_combinado[:24000] + "\n... (conteúdo truncado)"
 
@@ -11617,6 +11916,16 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
                 res_anx = await asyncio.to_thread(self._processar_um_anexo_chat_sync, anx, msg_limpa)
                 blocos_anx.append(res_anx)
             anexos_ctx = "\n\n========================================\n\n".join(blocos_anx)
+            try:
+                nomes_esp = [str(a.get("nome") or "anexo") for a in anexos_lista]
+                self._memoria_curta.registrar_anexo(
+                    nomes=nomes_esp,
+                    mensagem=msg_limpa,
+                    analise=anexos_ctx,
+                    anexos_meta=anexos_lista,
+                )
+            except Exception:
+                pass
 
         res = await jarvis_agents_team.executar_agente_especialista(
             assistant=self,
@@ -11625,6 +11934,15 @@ class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, A
             modo_modelo=modo_modelo,
             anexos_texto=anexos_ctx,
         )
+        try:
+            if msg_limpa:
+                self._memoria_curta.registrar("USUARIO", msg_limpa)
+            resp_esp = str(res.get("resposta") or "").strip()
+            if resp_esp:
+                nome_esp = str(res.get("agente_nome") or agente_id)
+                self._memoria_curta.registrar("JARVIS", f"[Especialista {nome_esp}] {resp_esp}")
+        except Exception:
+            pass
 
         reply_payload = {
             "type": "jarvis_specialist_reply",
@@ -12693,7 +13011,9 @@ async def entrypoint(ctx: agents.JobContext):
             texto = " ".join(str(p) for p in partes if isinstance(p, str))
         logger_memoria.info("evento=conversation_item_added role=%s texto=%s", role, texto)
         if role in ("user", "assistant"):
-            assistant._memoria_curta.registrar("USUARIO" if role == "user" else "JARVIS", str(texto))
+            txt_item = str(texto)
+            if not (role == "user" and txt_item.strip().startswith("[ANEXOS ENVIADOS NO CHAT DO JARVIS:")):
+                assistant._memoria_curta.registrar("USUARIO" if role == "user" else "JARVIS", txt_item)
         _verificar_texto_abrir_rascunho(str(texto), role == "user", assistant)
         if role == "user":
             txt_u = str(texto).strip()
