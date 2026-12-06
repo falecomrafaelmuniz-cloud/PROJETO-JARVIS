@@ -294,6 +294,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
   const [selectedTarget, setSelectedTarget] = useState<{ jid: string; name: string; phone?: string } | null>(null);
   const [messages, setMessages] = useState<WaMessage[]>([]);
   const [replyingTo, setReplyingTo] = useState<WaMessage | null>(null);
+  const [precadastroPickMode, setPrecadastroPickMode] = useState<{ active: boolean; baseUrl?: string } | null>(null);
   const [sendAsVoice, setSendAsVoice] = useState(false);
   const [composer, setComposer] = useState('');
   const [newNumber, setNewNumber] = useState('');
@@ -465,9 +466,90 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
     };
   }, [isOpen]);
 
+  useEffect(() => {
+    const activatePick = (raw: unknown) => {
+      const detail = (raw as { baseUrl?: string } | null | undefined) || {};
+      if (typeof window !== 'undefined') {
+        const w = window as unknown as { __jarvisPendingWaPrecadastro?: unknown };
+        if (w.__jarvisPendingWaPrecadastro) w.__jarvisPendingWaPrecadastro = null;
+      }
+      setPrecadastroPickMode({ active: true, baseUrl: detail.baseUrl || '' });
+      setLeftTab('chats');
+    };
+
+    const handlePickEvent = (e: Event) => {
+      activatePick((e as CustomEvent<unknown>).detail);
+    };
+
+    window.addEventListener('jarvis:whatsapp-pick-precadastro', handlePickEvent);
+    if (isOpen && typeof window !== 'undefined') {
+      const pending = (window as unknown as { __jarvisPendingWaPrecadastro?: unknown }).__jarvisPendingWaPrecadastro;
+      if (pending) activatePick(pending);
+    }
+    return () => {
+      window.removeEventListener('jarvis:whatsapp-pick-precadastro', handlePickEvent);
+    };
+  }, [isOpen]);
+
   const handleSelectChat = async (jid: string, name: string, phone?: string) => {
     setSelectedTarget({ jid, name, phone });
     setReplyingTo(null);
+
+    if (precadastroPickMode?.active) {
+      const baseUrlPick = precadastroPickMode.baseUrl || '';
+      setPrecadastroPickMode(null);
+      setSending(true);
+      try {
+        const rawPhone = phone || (!jid.endsWith('@g.us') && !jid.endsWith('@lid') ? jid.split('@')[0] : '');
+        const linkRes = await fetch('/api/clinica', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'criar_precadastro',
+            nome: name,
+            telefone: rawPhone,
+            base_url: baseUrlPick,
+            enviar_whatsapp: false,
+          }),
+        });
+        const linkData = await linkRes.json();
+        if (!linkRes.ok || !linkData.ok || !linkData.url) {
+          flash(linkData.erro || 'Falha ao gerar link de pré-cadastro.');
+          return;
+        }
+        const msg =
+          `Olá, *${name}*! 😊\n` +
+          'Para agilizar seu atendimento na *Clínica Odontológica* e evitar preenchimento na recepção, ' +
+          'preencha seu pré-cadastro e anamnese rapidinho por este link exclusivo (leva menos de 2 min):\n\n' +
+          `🔗 ${linkData.url}\n\n` +
+          'Assim que clicar em *Enviar Cadastro*, sua ficha já fica pronta no nosso sistema. Qualquer dúvida, responda por aqui mesmo! 🦷';
+
+        const sendRes = await fetch('/api/whatsapp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'send',
+            instance: activeInstance,
+            to: jid,
+            message: msg,
+          }),
+        });
+        const sendData = await sendRes.json();
+        if (sendRes.ok && sendData.ok) {
+          flash(`Link de pré-cadastro enviado para ${name}!`);
+          await fetchMessages(jid);
+          await fetchChats(search);
+        } else {
+          flash(`Erro ao enviar no WhatsApp: ${sendData.error || 'falha'}`);
+        }
+      } catch {
+        flash('Erro ao gerar/enviar pré-cadastro.');
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+
     try {
       await fetch('/api/whatsapp', {
         method: 'POST',
@@ -755,6 +837,20 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
 
       {!minimized && (
         <div className="p-3" data-no-drag="true">
+          {precadastroPickMode?.active && (
+            <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-3 py-2 text-xs text-emerald-100">
+              <span>
+                <b>Pré-Cadastro da Clínica:</b> clique no paciente ou contato abaixo para enviar o formulário de cadastro na hora.
+              </span>
+              <button
+                type="button"
+                onClick={() => setPrecadastroPickMode(null)}
+                className="shrink-0 rounded-md border border-emerald-400/40 px-2 py-0.5 text-[11px] font-semibold hover:bg-emerald-500/20 cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          )}
           {!status.connected ? (
             <div className="flex flex-col items-center justify-center gap-3 py-8 text-center">
               <div className="flex items-center gap-2 text-sm font-semibold text-emerald-300">

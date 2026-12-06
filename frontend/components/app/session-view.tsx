@@ -911,6 +911,39 @@ export const SessionView = ({
   }, [room]);
 
   useEffect(() => {
+    const handlePickWaPrecadastro = (e: Event) => {
+      const custom = e as CustomEvent<unknown>;
+      if (typeof window !== 'undefined') {
+        (window as unknown as { __jarvisPendingWaPrecadastro?: unknown }).__jarvisPendingWaPrecadastro =
+          custom.detail ?? { active: true };
+      }
+      setIsOrbMode((prevOrb) => {
+        if (prevOrb) {
+          try {
+            localStorage.setItem('jarvis-orb-mode-v1', 'false');
+            const d = (window as unknown as { jarvisDesktop?: { setOrbMode?: (b: boolean) => void } }).jarvisDesktop;
+            d?.setOrbMode?.(false);
+          } catch {}
+        }
+        return false;
+      });
+      setHudPanels((prev) => {
+        if (prev.whatsapp) return prev;
+        const next = { ...prev, whatsapp: true };
+        try {
+          localStorage.setItem('jarvis-hud-panels-v2', JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+    };
+
+    window.addEventListener('jarvis:whatsapp-pick-precadastro', handlePickWaPrecadastro);
+    return () => {
+      window.removeEventListener('jarvis:whatsapp-pick-precadastro', handlePickWaPrecadastro);
+    };
+  }, []);
+
+  useEffect(() => {
     try {
       const saved = localStorage.getItem('jarvis-hud-panels-v2');
       if (saved) {
