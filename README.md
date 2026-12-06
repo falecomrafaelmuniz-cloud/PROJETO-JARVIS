@@ -81,3 +81,22 @@ private images can be added by the user through the board's image upload.
 
 Local environments, dependencies, build output, application memory, logs, and secrets
 are excluded from Git.
+
+## Principais Recursos Recentes
+
+- **Equipe de Agentes Especialistas + Customizados**: 9 especialistas nativos (Clínica Odonto, Saúde, Advogado, Trader CME & B3, Investimentos, Comunicação, Pesquisa & Docs, Marketing, Dev / Antigravity) com troca de voz ao vivo e criação/edição de **Especialistas Personalizados** pelo HUD (`Especialistas · Cérebro & Sites`).
+- **Base de Conhecimento & RAG (ChromaDB)**: cards de aprendizado por especialista com instruções personalizadas, upload universal de arquivos (PDF, DOCX, XLSX, PPTX, textos, códigos, imagens e mídia) e busca semântica em `especialistas_kb_chunks`.
+- **Sites & Cofre Seguro do Windows**: cadastro de sites por especialista com login criptografado no Windows Credential Manager (`keyring`, nunca salvo em JSON/Git) e navegação autônoma no Chrome dedicado do JARVIS (`jarvis_web_agent`).
+- **Sincronização Privada Multi-PC (Google Drive)**: backup/sync automático por conta Google conectada para memórias, automações, especialistas/cards/sites, lembretes, atalhos e Clínica Odonto.
+- **Histórico Persistente do Chat & HUD Desktop**: histórico salvo localmente com busca e limpeza rápida no chat, Modo Orb transparente arrastável, tela cheia real (ocultando a barra de tarefas) e modularização das ferramentas em `backend/tools_modulos/`.
+- **Perfil Local (`backend/usuario_perfil.json`) & Modelos (`backend/modelos_config.py`)**: senhas de PDF, nome e handles locais ficam isolados do Git; modelos Gemini centralizados em um só arquivo.
+
+## Testes Automatizados
+
+Execute a suíte de integridade do backend e a checagem do frontend:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+node --check frontend/desktop/main.cjs
+pnpm --dir frontend exec tsc --noEmit
+```

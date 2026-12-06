@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
-import { exec } from 'child_process';
+import { execFile, spawn } from 'child_process';
+import { ensureLocalRequest } from '@/lib/local-api-guard';
 
 export const dynamic = 'force-dynamic';
 
@@ -98,12 +99,16 @@ function normalizeUrl(url: string): string {
   return u;
 }
 
-export async function GET() {
+export async function GET(req: Request) {
+  const denied = ensureLocalRequest(req);
+  if (denied) return denied;
   const favorites = readFavorites();
   return NextResponse.json({ status: 'ok', favorites });
 }
 
 export async function POST(req: Request) {
+  const denied = ensureLocalRequest(req);
+  if (denied) return denied;
   try {
     const body = await req.json();
     const action = String(body.action || 'add').toLowerCase();
@@ -296,10 +301,11 @@ export async function POST(req: Request) {
     if (action === 'browse_folder') {
       const scriptPath = getBackendScriptPath('browse_folder.ps1');
       return new Promise<Response>((resolve) => {
-        exec(
-          `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${scriptPath}"`,
-          { timeout: 90000, maxBuffer: 1024 * 1024 },
-          (err, stdout) => {
+        execFile(
+          'powershell.exe',
+          ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
+          { timeout: 90000, maxBuffer: 1024 * 1024, windowsHide: true },
+          (_err, stdout) => {
             const selectedPath = (stdout || '').trim();
             if (selectedPath) {
               const folderName = path.basename(selectedPath);
@@ -315,10 +321,11 @@ export async function POST(req: Request) {
     if (action === 'browse_file') {
       const scriptPath = getBackendScriptPath('browse_file.ps1');
       return new Promise<Response>((resolve) => {
-        exec(
-          `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${scriptPath}"`,
-          { timeout: 90000, maxBuffer: 1024 * 1024 },
-          (err, stdout) => {
+        execFile(
+          'powershell.exe',
+          ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
+          { timeout: 90000, maxBuffer: 1024 * 1024, windowsHide: true },
+          (_err, stdout) => {
             const selectedPath = (stdout || '').trim();
             if (selectedPath) {
               const fileName = path.basename(selectedPath);
@@ -334,18 +341,60 @@ export async function POST(req: Request) {
     if (action === 'open') {
       const target = String(body.url || body.item || '').trim();
       const tipo = String(body.tipo || '').toLowerCase();
-      if (target) {
-        if (tipo === 'pasta') {
-          exec(`explorer.exe "${target}"`, { windowsHide: true }, () => {});
-        } else if (tipo === 'arquivo' || tipo === 'script') {
-          exec(`start "" "${target}"`, { windowsHide: true }, () => {});
-        } else if (tipo === 'sistema') {
-          exec(`start "" ${target}`, { windowsHide: true }, () => {});
-        } else if (tipo === 'site' || target.startsWith('http://') || target.startsWith('https://')) {
-          exec(`start "" "${target}"`, { windowsHide: true }, () => {});
-        } else {
-          exec(`start "" "${target}"`, { windowsHide: true }, () => {});
+      if (!target) {
+        return NextResponse.json({ status: 'error', message: 'Destino vazio.' }, { status: 400 });
+      }
+      if (/[\r\n\0&|;<>^`$]/.test(target)) {
+        return NextResponse.json(
+          { status: 'error', message: 'Destino contém caracteres não permitidos.' },
+          { status: 400 }
+        );
+      }
+
+      if (tipo === 'site' || /^https?:\/\//i.test(target)) {
+        let parsedUrl: URL;
+        try {
+          parsedUrl = new URL(target);
+        } catch {
+          return NextResponse.json({ status: 'error', message: 'URL inválida.' }, { status: 400 });
         }
+        if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+          return NextResponse.json({ status: 'error', message: 'Protocolo de URL não permitido.' }, { status: 400 });
+        }
+        spawn('rundll32.exe', ['url.dll,FileProtocolHandler', parsedUrl.toString()], {
+          windowsHide: true,
+          detached: true,
+          stdio: 'ignore',
+          shell: false,
+        }).unref();
+      } else if (tipo === 'sistema') {
+        const allowList = new Set(['calc', 'calc.exe', 'notepad', 'notepad.exe', 'mspaint', 'mspaint.exe', 'explorer', 'explorer.exe']);
+        const lowTarget = target.toLowerCase();
+        if (!allowList.has(lowTarget) && !/^ms-settings:[a-z0-9-]+$/i.test(target)) {
+          return NextResponse.json(
+            { status: 'error', message: 'Atalho de sistema fora da lista permitida.' },
+            { status: 400 }
+          );
+        }
+        spawn('explorer.exe', [target], {
+          windowsHide: true,
+          detached: true,
+          stdio: 'ignore',
+          shell: false,
+        }).unref();
+      } else {
+        if (!fs.existsSync(target)) {
+          return NextResponse.json(
+            { status: 'error', message: 'Arquivo, pasta ou aplicativo não encontrado.' },
+            { status: 404 }
+          );
+        }
+        spawn('explorer.exe', [path.resolve(target)], {
+          windowsHide: true,
+          detached: true,
+          stdio: 'ignore',
+          shell: false,
+        }).unref();
       }
       return NextResponse.json({ status: 'ok', action: 'open', target, tipo });
     }

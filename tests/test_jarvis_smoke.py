@@ -1,0 +1,251 @@
+"""Suíte de testes automatizados de fumaça e integridade do projeto JARVIS."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import py_compile
+import re
+import sys
+import tempfile
+import unittest
+import zipfile
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+BACKEND_DIR = ROOT_DIR / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+
+class TestJarvisIntegridade(unittest.TestCase):
+    def test_01_py_compile_todos_modulos_backend(self) -> None:
+        arquivos = list(BACKEND_DIR.glob("*.py")) + list((BACKEND_DIR / "tools_modulos").glob("*.py"))
+        self.assertGreaterEqual(len(arquivos), 15)
+        for arq in arquivos:
+            with self.subTest(arquivo=arq.name):
+                py_compile.compile(str(arq), doraise=True)
+
+    def test_02_sem_senhas_pessoais_hardcoded_no_codigo(self) -> None:
+        arquivos = list(BACKEND_DIR.glob("*.py")) + list((BACKEND_DIR / "tools_modulos").glob("*.py"))
+        padrao = re.compile(r"""["'](?:2138|879)["']""")
+        for arq in arquivos:
+            conteudo = arq.read_text(encoding="utf-8", errors="replace")
+            self.assertIsNone(
+                padrao.search(conteudo),
+                f"Senha pessoal hardcoded encontrada em {arq.name}",
+            )
+
+    def test_03_modelos_config_e_usuario_perfil(self) -> None:
+        import modelos_config
+        import usuario_perfil
+
+        self.assertTrue(modelos_config.MODELO_LIVE_PADRAO)
+        self.assertTrue(modelos_config.MODELOS_RAPIDO)
+        self.assertTrue(modelos_config.MODELOS_PROFUNDO)
+        self.assertTrue(modelos_config.MODELO_EMBEDDING)
+
+        senhas = usuario_perfil.obter_senhas_pdf_padrao()
+        self.assertIsInstance(senhas, list)
+        self.assertIn("", senhas)
+        self.assertIsInstance(usuario_perfil.obter_nome_usuario(), str)
+
+    def test_04_especialistas_kb_extracao_rag_e_custom_agents(self) -> None:
+        import jarvis_especialistas_kb as kb
+
+        orig_root = kb.KB_ROOT_DIR
+        orig_json = kb.KB_JSON_PATH
+        orig_custom = kb.CUSTOM_AGENTS_PATH
+        orig_files = kb.KB_FILES_DIR
+        orig_texts = kb.KB_TEXTS_DIR
+        orig_chroma = kb.CHROMA_DIR
+
+        try:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+                tmp = Path(td)
+                kb.KB_ROOT_DIR = tmp / "kb"
+                kb.KB_JSON_PATH = kb.KB_ROOT_DIR / "kb.json"
+                kb.CUSTOM_AGENTS_PATH = kb.KB_ROOT_DIR / "custom_agents.json"
+                kb.KB_FILES_DIR = kb.KB_ROOT_DIR / "arquivos"
+                kb.KB_TEXTS_DIR = kb.KB_ROOT_DIR / "textos"
+                kb.CHROMA_DIR = tmp / "chroma_empty"
+
+                # TXT
+                p_txt = tmp / "guia.txt"
+                p_txt.write_text("Regra clinica protocolo anestesia odontologica", encoding="utf-8")
+                s1, t1 = kb.extrair_conteudo_arquivo(str(p_txt), "text/plain", "Guia")
+                self.assertEqual(s1, "ok")
+                self.assertIn("protocolo anestesia", t1)
+
+                # DOCX
+                p_docx = tmp / "manual.docx"
+                with zipfile.ZipFile(p_docx, "w") as z:
+                    z.writestr(
+                        "word/document.xml",
+                        "<w:document xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'>"
+                        "<w:body><w:p><w:r><w:t>Contrato social validado</w:t></w:r></w:p></w:body></w:document>",
+                    )
+                s2, t2 = kb.extrair_conteudo_arquivo(str(p_docx), "", "Manual")
+                self.assertEqual(s2, "ok")
+                self.assertIn("Contrato social validado", t2)
+
+                # XLSX
+                p_xlsx = tmp / "planilha.xlsx"
+                with zipfile.ZipFile(p_xlsx, "w") as z:
+                    z.writestr(
+                        "xl/sharedStrings.xml",
+                        "<sst xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'>"
+                        "<si><t>Ativo</t></si><si><t>WDO</t></si></sst>",
+                    )
+                    z.writestr(
+                        "xl/workbook.xml",
+                        "<workbook xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'>"
+                        "<sheets><sheet name='Mercado'/></sheets></workbook>",
+                    )
+                    z.writestr(
+                        "xl/worksheets/sheet1.xml",
+                        "<worksheet xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'>"
+                        "<sheetData><row r='1'><c r='A1' t='s'><v>0</v></c>"
+                        "<c r='B1' t='s'><v>1</v></c></row></sheetData></worksheet>",
+                    )
+                s3, t3 = kb.extrair_conteudo_arquivo(str(p_xlsx), "", "Planilha")
+                self.assertEqual(s3, "ok")
+                self.assertIn("Ativo | WDO", t3)
+
+                # PPTX
+                p_pptx = tmp / "aula.pptx"
+                with zipfile.ZipFile(p_pptx, "w") as z:
+                    z.writestr(
+                        "ppt/slides/slide1.xml",
+                        "<p:sld xmlns:p='http://schemas.openxmlformats.org/presentationml/2006/main' "
+                        "xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main'>"
+                        "<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Slide Operacional WDO</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>",
+                    )
+                s4, t4 = kb.extrair_conteudo_arquivo(str(p_pptx), "", "Aula")
+                self.assertEqual(s4, "ok")
+                self.assertIn("Slide Operacional WDO", t4)
+
+                # Chunking + Custom Agents + RAG lexical fallback + Contexto
+                chunks = kb._dividir_em_chunks("A " * 800, chunk_size=300, overlap=50)
+                self.assertGreater(len(chunks), 2)
+
+                kb.salvar_agentes_customizados(
+                    [
+                        {
+                            "id": "contador_fiscal",
+                            "nome": "Contador Fiscal",
+                            "descricao": "IR e Carne-Leao",
+                            "instrucoes": "Sempre conferir recibos com CPF.",
+                            "voz": "Orus",
+                            "cor": "emerald",
+                            "modo_padrao": "profundo",
+                        }
+                    ]
+                )
+                customs = kb.carregar_agentes_customizados()
+                self.assertEqual(len(customs), 1)
+                self.assertEqual(customs[0]["id"], "contador_fiscal")
+
+                kb.salvar_kb(
+                    {
+                        "agents": {
+                            "clinica": {
+                                "cards": [
+                                    {
+                                        "id": "c1",
+                                        "titulo": "Anestesia",
+                                        "instrucoes": "Sempre checar alergias antes do procedimento.",
+                                        "ativo": True,
+                                        "arquivos": [
+                                            {
+                                                "id": "a1",
+                                                "nome": "guia.txt",
+                                                "caminho": str(p_txt),
+                                                "extracao_status": "ok",
+                                                "texto_extraido": t1,
+                                            }
+                                        ],
+                                    }
+                                ],
+                                "sites": [
+                                    {
+                                        "id": "s1",
+                                        "nome": "OdontoPro",
+                                        "url": "https://app.exemplo.com",
+                                        "instrucoes": "Consultar agenda",
+                                        "usuario": "dr",
+                                        "tem_senha_cofre": True,
+                                        "ativo": True,
+                                    }
+                                ],
+                            }
+                        }
+                    }
+                )
+                ctx = kb.obter_contexto_conhecimento_especialista("clinica", consulta="protocolo anestesia")
+                self.assertIn("Anestesia", ctx)
+                self.assertIn("AUTO-LOGIN ATIVO", ctx)
+                self.assertIn("TRECHOS MAIS RELEVANTES DOS ARQUIVOS (RAG)", ctx)
+        finally:
+            kb.KB_ROOT_DIR = orig_root
+            kb.KB_JSON_PATH = orig_json
+            kb.CUSTOM_AGENTS_PATH = orig_custom
+            kb.KB_FILES_DIR = orig_files
+            kb.KB_TEXTS_DIR = orig_texts
+            kb.CHROMA_DIR = orig_chroma
+
+    def test_05_agents_team_aliases_voz_e_customizado(self) -> None:
+        import jarvis_agents_team as team
+        import jarvis_especialistas_kb as kb
+
+        orig_custom = kb.CUSTOM_AGENTS_PATH
+        try:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+                kb.CUSTOM_AGENTS_PATH = Path(td) / "custom_agents.json"
+                kb.CUSTOM_AGENTS_PATH.write_text(
+                    '[{"id": "contador_teste", "nome": "Contador Teste", "voz": "Fenrir", "cor": "cyan", "modo_padrao": "profundo", "descricao": "Fiscal", "instrucoes": "Analise IR"}]',
+                    encoding="utf-8",
+                )
+                self.assertEqual(team.normalizar_id_agente("advogado"), "advogado")
+                self.assertEqual(team.normalizar_id_agente("contador teste"), "contador_teste")
+                self.assertEqual(team.obter_voz_especialista("clinica", "Puck"), "Aoede")
+                # Garante que nunca repete a voz atual do JARVIS
+                self.assertNotEqual(team.obter_voz_especialista("advogado", "Orus"), "Orus")
+                prompt_voz = team.construir_instrucao_voz_especialista("contador_teste", "BASE")
+                self.assertIn("CONTADOR TESTE", prompt_voz)
+        finally:
+            kb.CUSTOM_AGENTS_PATH = orig_custom
+
+    def test_06_assistant_preserva_todas_as_tools_com_mixins(self) -> None:
+        from livekit.agents.llm.tool_context import is_function_tool
+
+        os.environ.setdefault("GOOGLE_API_KEY", "test-key-offline")
+        import agent as agent_mod
+
+        Assistant = agent_mod.Assistant
+        tool_names = []
+        for attr_name in dir(Assistant):
+            try:
+                member = getattr(Assistant, attr_name)
+            except Exception:
+                continue
+            if is_function_tool(member):
+                tool_names.append(attr_name)
+
+        self.assertGreaterEqual(len(tool_names), 190, f"Esperado >= 190 tools, encontrado {len(tool_names)}")
+        for esperada in (
+            "clinica_cadastrar_paciente",
+            "clinica_relatorio_ir",
+            "navegar_e_consultar_site",
+            "abrir_navegador_jarvis",
+            "salvar_credencial_site_cofre",
+            "conectar_tiktok_live",
+            "obter_status_tiktok_live",
+            "trocar_agente_ativo",
+            "delegar_para_especialista",
+            "controlar_painel_hud",
+        ):
+            self.assertIn(esperada, tool_names, f"Tool ausente após modularização: {esperada}")
+
+
+if __name__ == "__main__":
+    unittest.main()

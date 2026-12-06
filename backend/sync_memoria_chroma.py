@@ -8,6 +8,7 @@ import sys
 import chromadb
 from dotenv import load_dotenv
 from google import genai
+from modelos_config import MODELO_EMBEDDING
 
 
 class MemoriaGemini:
@@ -19,7 +20,7 @@ class MemoriaGemini:
 
     def __call__(self, input):
         resposta = self.cliente.models.embed_content(
-            model="gemini-embedding-001",
+            model=MODELO_EMBEDDING,
             contents=input,
         )
         if not resposta.embeddings or any(e.values is None for e in resposta.embeddings):

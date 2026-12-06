@@ -6,25 +6,27 @@
 #                   quando quiser, temperature=0.30)
 # ==============================================================================
 
+from modelos_config import MODELO_LIVE_CLASSICO, MODELO_LIVE_PADRAO
+
 PERFIS_VOZ_JARVIS = {
     "descolado": {
         "id": "descolado",
         "rotulo": "Descolada (Rápida)",
-        "model": "gemini-3.8-live",
+        "model": MODELO_LIVE_PADRAO,
         "voice": "Puck",
         "temperature": 0.65,
     },
     "executivo": {
         "id": "executivo",
         "rotulo": "Executiva (Séria)",
-        "model": "gemini-3.8-live",
+        "model": MODELO_LIVE_PADRAO,
         "voice": "Charon",
         "temperature": 0.30,
     },
     "classico": {
         "id": "classico",
         "rotulo": "Clássica (1º Jarvis)",
-        "model": "gemini-2.5-flash-native-audio-preview-12-2025",
+        "model": MODELO_LIVE_CLASSICO,
         "voice": "Charon",
         "temperature": 0.60,
     },
@@ -90,7 +92,7 @@ _INSTRUCAO_BASE_TEMPLATE = """
 - `hub_visao_mouse_teclado`: Analisar tela/janela ativa, clicar em elementos/imagens, procurar e digitar em campos na tela, pressionar teclas/atalhos e rolar página.
 - `hub_memoria`: Salvar, buscar ou listar memórias de longo e curto prazo.
 - `hub_lembretes_e_automacoes`: Lembretes do painel e automações agendadas (criar, listar, executar agora, excluir).
-- `hub_tiktok_live`: Conectar/desconectar na live (`@falecomrafaelmuniz` por padrão), ler perguntas do chat e ver métricas.
+- `hub_tiktok_live`: Conectar/desconectar na live configurada no perfil do usuário (ou pelo @ informado), ler perguntas do chat e ver métricas.
 - `hub_codigo_e_antigravity`: **EXCLUSIVAMENTE** para programar/inspecionar o código-fonte do próprio JARVIS, rodar o Motor Antigravity, instalar pacote Python ou fazer `git push` das alterações do JARVIS. **NUNCA** use este hub para abrir ou pesquisar projetos no site GitHub — para isso use `navegar_e_consultar_site(url="https://github.com", objetivo=...)`!
 """
 

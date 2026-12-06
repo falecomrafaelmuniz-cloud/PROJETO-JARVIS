@@ -67,7 +67,7 @@ function startBackgroundServices() {
 
   // 2. Python Agent (silencioso)
   try {
-    pythonProcess = spawn(pythonExe, [agentPy, 'dev'], {
+    pythonProcess = spawn(pythonExe, [agentPy, 'start'], {
       cwd: projectRoot,
       windowsHide: true,
       stdio: 'ignore',

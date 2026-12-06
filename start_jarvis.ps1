@@ -243,7 +243,7 @@ try {
 
     Write-Host "[1/3] Ligando o Cérebro do Jarvis em Python (Modo Silencioso)..." -ForegroundColor Yellow
     Start-Process -FilePath $pythonExe `
-        -ArgumentList 'backend\agent.py dev' `
+        -ArgumentList 'backend\agent.py start' `
         -WorkingDirectory $agentDirectory `
         -WindowStyle Hidden | Out-Null
 

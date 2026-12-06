@@ -14,8 +14,10 @@ import {
   Pin,
   Plus,
   Power,
+  Search,
   SendHorizontal,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -33,6 +35,14 @@ import {
   useInputControls,
   usePublishPermissions,
 } from '@/hooks/agents-ui/use-agent-control-bar';
+import {
+  type CustomAgentRecord,
+  getSpecialistById,
+  MAESTRO_OPTION,
+  mergeSpecialistsWithCustom,
+  type SpecialistCatalogItem,
+  type SpecialistModelMode,
+} from '@/lib/specialists-catalog';
 import { cn } from '@/lib/shadcn/utils';
 
 const TOGGLE_VARIANT_1 = [
@@ -111,124 +121,18 @@ interface SpecialistReplyBubble {
   ok: boolean;
 }
 
-type SpecialistModelMode = 'auto' | 'rapido' | 'profundo';
-
-interface SpecialistOption {
+interface SavedHistoryItem {
   id: string;
-  label: string;
-  shortLabel: string;
-  voiceName: string;
-  description: string;
-  dotClass: string;
-  badgeClass: string;
-  bubbleClass: string;
-}
-
-const SPECIALIST_AGENTS: SpecialistOption[] = [
-  {
-    id: 'geral',
-    label: 'JARVIS Maestro (Geral)',
-    shortLabel: 'Maestro',
-    voiceName: 'Padrão',
-    description: 'Coordenador geral (delega automaticamente quando necessário)',
-    dotClass: 'bg-cyan-400',
-    badgeClass: 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200',
-    bubbleClass: 'border-white/10 bg-white/5 text-white/90',
-  },
-  {
-    id: 'clinica',
-    label: 'Clínica Odonto',
-    shortLabel: 'Clínica',
-    voiceName: 'Aoede',
-    description: 'Prontuários, orçamentos, exames no +, agenda clínica e IR',
-    dotClass: 'bg-emerald-400',
-    badgeClass: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200',
-    bubbleClass: 'border-emerald-400/35 bg-emerald-950/45 text-emerald-50',
-  },
-  {
-    id: 'saude',
-    label: 'Saúde (Médico / Dentista / Psico)',
-    shortLabel: 'Saúde',
-    voiceName: 'Kore',
-    description: 'Exames, bulas, protocolos clínicos e orientação multidisciplinar',
-    dotClass: 'bg-teal-400',
-    badgeClass: 'border-teal-400/40 bg-teal-500/15 text-teal-200',
-    bubbleClass: 'border-teal-400/35 bg-teal-950/45 text-teal-50',
-  },
-  {
-    id: 'advogado',
-    label: 'Advogado',
-    shortLabel: 'Advogado',
-    voiceName: 'Orus',
-    description: 'Contratos, TCLE, Cível, Trabalhista, Consumidor e notificações',
-    dotClass: 'bg-amber-400',
-    badgeClass: 'border-amber-400/40 bg-amber-500/15 text-amber-200',
-    bubbleClass: 'border-amber-400/35 bg-amber-950/45 text-amber-50',
-  },
-  {
-    id: 'trader',
-    label: 'Trader CME & B3',
-    shortLabel: 'Trader',
-    voiceName: 'Fenrir',
-    description: 'Mini Dólar, Índice, gráficos no +, macro e gerenciamento de risco',
-    dotClass: 'bg-orange-400',
-    badgeClass: 'border-orange-400/40 bg-orange-500/15 text-orange-200',
-    bubbleClass: 'border-orange-400/35 bg-orange-950/45 text-orange-50',
-  },
-  {
-    id: 'investimentos',
-    label: 'Investimentos',
-    shortLabel: 'Investimentos',
-    voiceName: 'Algieba',
-    description: 'Carteira, Renda Fixa, Ações, FIIs, dólar e planejamento financeiro',
-    dotClass: 'bg-cyan-400',
-    badgeClass: 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200',
-    bubbleClass: 'border-cyan-400/35 bg-cyan-950/45 text-cyan-50',
-  },
-  {
-    id: 'comunicacao',
-    label: 'Comunicação (Wpp & Gmail)',
-    shortLabel: 'Comunicação',
-    voiceName: 'Zephyr',
-    description: 'Triagem de mensagens/e-mails e redação de respostas prontas',
-    dotClass: 'bg-sky-400',
-    badgeClass: 'border-sky-400/40 bg-sky-500/15 text-sky-200',
-    bubbleClass: 'border-sky-400/35 bg-sky-950/45 text-sky-50',
-  },
-  {
-    id: 'pesquisa',
-    label: 'Pesquisa & Docs',
-    shortLabel: 'Pesquisa',
-    voiceName: 'Sadaltager',
-    description: 'Chrome do JARVIS, pesquisas profundas, PDFs e Google Drive',
-    dotClass: 'bg-indigo-400',
-    badgeClass: 'border-indigo-400/40 bg-indigo-500/15 text-indigo-200',
-    bubbleClass: 'border-indigo-400/35 bg-indigo-950/45 text-indigo-50',
-  },
-  {
-    id: 'marketing',
-    label: 'Marketing & Conteúdo',
-    shortLabel: 'Marketing',
-    voiceName: 'Leda',
-    description: 'TikTok Live, roteiros virais, copywriting e vendas do JARVIS',
-    dotClass: 'bg-pink-400',
-    badgeClass: 'border-pink-400/40 bg-pink-500/15 text-pink-200',
-    bubbleClass: 'border-pink-400/35 bg-pink-950/45 text-pink-50',
-  },
-  {
-    id: 'dev',
-    label: 'Dev / Antigravity',
-    shortLabel: 'Dev',
-    voiceName: 'Rasalgethi',
-    description: 'Código-fonte do JARVIS, diagnóstico de bugs e tarefas técnicas',
-    dotClass: 'bg-violet-400',
-    badgeClass: 'border-violet-400/40 bg-violet-500/15 text-violet-200',
-    bubbleClass: 'border-violet-400/35 bg-violet-950/45 text-violet-50',
-  },
-];
-
-function getSpecialistOption(agentId: string): SpecialistOption {
-  return SPECIALIST_AGENTS.find((a) => a.id === agentId) ?? SPECIALIST_AGENTS[0];
+  role: 'user' | 'assistant' | 'specialist';
+  text: string;
+  timestamp: number;
+  agentId?: string;
+  agentName?: string;
+  cor?: string;
+  modoEfetivo?: string;
+  modeloUsado?: string;
+  cadeia?: string[];
+  attachments?: Array<{ id: string; name: string; isImage: boolean }>;
 }
 
 const IMAGE_FILE_REGEX = /\.(png|jpe?g|webp|gif|bmp)$/i;
@@ -617,9 +521,61 @@ export function AgentControlBar({
   const [specialistBusy, setSpecialistBusy] = useState<string | null>(null);
   const [localAttachmentBubbles, setLocalAttachmentBubbles] = useState<LocalChatBubble[]>([]);
   const [specialistBubbles, setSpecialistBubbles] = useState<SpecialistReplyBubble[]>([]);
+  const [customAgents, setCustomAgents] = useState<CustomAgentRecord[]>([]);
+  const [savedHistoryItems, setSavedHistoryItems] = useState<SavedHistoryItem[]>([]);
+  const [chatSearchOpen, setChatSearchOpen] = useState(false);
+  const [chatSearchQuery, setChatSearchQuery] = useState('');
   const createdPreviewUrlsRef = useRef<string[]>([]);
+  const persistedIdsRef = useRef<Set<string>>(new Set());
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const orderedMessagesRef = useRef<ReceivedMessage[]>([]);
+
+  const specialistOptions: SpecialistCatalogItem[] = mergeSpecialistsWithCustom(customAgents, true);
+
+  const persistHistoryEntry = (entry: SavedHistoryItem) => {
+    if (!entry.id || persistedIdsRef.current.has(entry.id)) return;
+    persistedIdsRef.current.add(entry.id);
+    fetch('/api/chat-history', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(entry),
+    }).catch(() => {});
+  };
+
+  useEffect(() => {
+    const loadSpecialistsCatalog = async () => {
+      try {
+        const res = await fetch('/api/specialists', { cache: 'no-store' });
+        const data = await res.json();
+        if (res.ok && data?.ok && Array.isArray(data.customAgents)) {
+          setCustomAgents(data.customAgents as CustomAgentRecord[]);
+        }
+      } catch {}
+    };
+    const loadSavedHistory = async () => {
+      try {
+        const res = await fetch('/api/chat-history', { cache: 'no-store' });
+        const data = await res.json();
+        if (res.ok && data?.ok && Array.isArray(data.items)) {
+          const items = data.items as SavedHistoryItem[];
+          for (const it of items) {
+            if (it?.id) persistedIdsRef.current.add(it.id);
+          }
+          setSavedHistoryItems(items);
+        }
+      } catch {}
+    };
+    void loadSpecialistsCatalog();
+    void loadSavedHistory();
+
+    const handleSpecUpdated = () => {
+      void loadSpecialistsCatalog();
+    };
+    window.addEventListener('jarvis:specialists-updated', handleSpecUpdated);
+    return () => {
+      window.removeEventListener('jarvis:specialists-updated', handleSpecUpdated);
+    };
+  }, []);
 
   // Mantém a ordem real de conversa: evita que a transcrição finalizada do usuário
   // receba um novo streamInfo.id no fim do turno e pule para baixo da resposta do Jarvis.
@@ -659,10 +615,27 @@ export function AgentControlBar({
   })();
 
   useEffect(() => {
+    for (const msg of orderedMessages) {
+      const txt = String(msg.message || '').trim();
+      if (!msg.id || !txt || persistedIdsRef.current.has(msg.id)) continue;
+      const isUser = msg.from?.isLocal === true;
+      // Só persiste mensagens quando já há conteúdo estável (ou após o próximo item chegar)
+      if (orderedMessages.length > 1 || isUser) {
+        persistHistoryEntry({
+          id: msg.id,
+          role: isUser ? 'user' : 'assistant',
+          text: txt,
+          timestamp: msg.timestamp,
+        });
+      }
+    }
+  }, [orderedMessages]);
+
+  useEffect(() => {
     if (chatScrollRef.current) {
       chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
     }
-  }, [orderedMessages, localAttachmentBubbles, specialistBubbles, specialistBusy, isChatOpen, isChatOpenUncontrolled]);
+  }, [orderedMessages, localAttachmentBubbles, specialistBubbles, savedHistoryItems, specialistBusy, isChatOpen, isChatOpenUncontrolled]);
 
   useEffect(() => {
     const handleSpecialistData = (
@@ -703,22 +676,32 @@ export function AgentControlBar({
           ok?: boolean;
         };
         if (data.type !== 'jarvis_specialist_reply' || !data.resposta) return;
-        const opt = getSpecialistOption(String(data.agente_id || 'geral'));
-        setSpecialistBubbles((prev) => [
-          ...prev,
-          {
-            id: String(data.id || `sp-${Date.now()}`),
-            timestamp: Date.now(),
-            agenteId: String(data.agente_id || opt.id),
-            agenteNome: String(data.agente_nome || opt.shortLabel),
-            cor: String(data.cor || 'cyan'),
-            modoEfetivo: String(data.modo_efetivo || 'rapido'),
-            modeloUsado: String(data.modelo_usado || ''),
-            cadeia: Array.isArray(data.cadeia) ? data.cadeia : [],
-            resposta: String(data.resposta),
-            ok: Boolean(data.ok ?? true),
-          },
-        ]);
+        const opt = getSpecialistById(String(data.agente_id || 'geral'), specialistOptions);
+        const replyItem: SpecialistReplyBubble = {
+          id: String(data.id || `sp-${Date.now()}`),
+          timestamp: Date.now(),
+          agenteId: String(data.agente_id || opt.id),
+          agenteNome: String(data.agente_nome || opt.shortLabel),
+          cor: String(data.cor || 'cyan'),
+          modoEfetivo: String(data.modo_efetivo || 'rapido'),
+          modeloUsado: String(data.modelo_usado || ''),
+          cadeia: Array.isArray(data.cadeia) ? data.cadeia : [],
+          resposta: String(data.resposta),
+          ok: Boolean(data.ok ?? true),
+        };
+        setSpecialistBubbles((prev) => [...prev, replyItem]);
+        persistHistoryEntry({
+          id: replyItem.id,
+          role: 'specialist',
+          text: replyItem.resposta,
+          timestamp: replyItem.timestamp,
+          agentId: replyItem.agenteId,
+          agentName: replyItem.agenteNome,
+          cor: replyItem.cor,
+          modoEfetivo: replyItem.modoEfetivo,
+          modeloUsado: replyItem.modeloUsado,
+          cadeia: replyItem.cadeia,
+        });
         setSpecialistBusy(null);
       } catch {
         // ignore invalid packet
@@ -736,7 +719,7 @@ export function AgentControlBar({
       const custom = ev as CustomEvent<{ agentId?: string; voiceName?: string }>;
       if (!custom.detail?.agentId) return;
       const nextId = String(custom.detail.agentId);
-      const nextOpt = getSpecialistOption(nextId);
+      const nextOpt = getSpecialistById(nextId, mergeSpecialistsWithCustom(customAgents, true));
       setSelectedAgent(nextId);
       setActiveVoiceLabel(
         nextId === 'geral' ? '' : String(custom.detail.voiceName || nextOpt.voiceName)
@@ -820,7 +803,7 @@ export function AgentControlBar({
       }
     }
 
-    const activeSpec = getSpecialistOption(selectedAgent);
+    const activeSpec = getSpecialistById(selectedAgent, specialistOptions);
     const bubble: LocalChatBubble = {
       id: `local-att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       timestamp: Date.now(),
@@ -834,6 +817,18 @@ export function AgentControlBar({
       })),
     };
     setLocalAttachmentBubbles((prev) => [...prev, bubble]);
+    persistHistoryEntry({
+      id: bubble.id,
+      role: 'user',
+      text: bubble.text,
+      timestamp: bubble.timestamp,
+      agentName: bubble.targetAgentName,
+      attachments: attachments.map((att) => ({
+        id: att.id,
+        name: att.name,
+        isImage: att.isImage,
+      })),
+    });
 
     if (selectedAgent !== 'geral') {
       setSpecialistBusy(activeSpec.shortLabel);
@@ -864,7 +859,21 @@ export function AgentControlBar({
     });
   };
 
+  const liveIds = new Set<string>([
+    ...orderedMessages.map((m) => m.id),
+    ...localAttachmentBubbles.map((b) => b.id),
+    ...specialistBubbles.map((s) => s.id),
+  ]);
+  const queryNorm = chatSearchQuery.trim().toLowerCase();
+
   const timelineItems = [
+    ...savedHistoryItems
+      .filter((item) => !liveIds.has(item.id))
+      .map((item) => ({
+        kind: 'history' as const,
+        timestamp: item.timestamp,
+        item,
+      })),
     ...orderedMessages.map((msg) => ({
       kind: 'livekit' as const,
       timestamp: msg.timestamp,
@@ -880,9 +889,38 @@ export function AgentControlBar({
       timestamp: reply.timestamp,
       reply,
     })),
-  ].sort((a, b) => a.timestamp - b.timestamp);
+  ]
+    .filter((entry) => {
+      if (!queryNorm) return true;
+      if (entry.kind === 'history') {
+        return (
+          entry.item.text.toLowerCase().includes(queryNorm) ||
+          (entry.item.agentName || '').toLowerCase().includes(queryNorm)
+        );
+      }
+      if (entry.kind === 'local_attachment') {
+        return entry.bubble.text.toLowerCase().includes(queryNorm);
+      }
+      if (entry.kind === 'specialist_reply') {
+        return (
+          entry.reply.resposta.toLowerCase().includes(queryNorm) ||
+          entry.reply.agenteNome.toLowerCase().includes(queryNorm)
+        );
+      }
+      return String(entry.msg.message || '').toLowerCase().includes(queryNorm);
+    })
+    .sort((a, b) => a.timestamp - b.timestamp);
 
-  const activeSpecialist = getSpecialistOption(selectedAgent);
+  const handleClearChatHistory = async () => {
+    try {
+      await fetch('/api/chat-history', { method: 'DELETE' });
+    } catch {}
+    setSavedHistoryItems([]);
+    setLocalAttachmentBubbles([]);
+    setSpecialistBubbles([]);
+  };
+
+  const activeSpecialist = getSpecialistById(selectedAgent, specialistOptions) ?? MAESTRO_OPTION;
 
   const visibleControls = {
     leave: controls?.leave ?? true,
@@ -951,7 +989,7 @@ export function AgentControlBar({
                 onPointerDown={(e) => e.stopPropagation()}
                 onChange={(e) => {
                   const nextAgent = e.target.value;
-                  const nextOpt = getSpecialistOption(nextAgent);
+                  const nextOpt = getSpecialistById(nextAgent, specialistOptions);
                   setSelectedAgent(nextAgent);
                   setActiveVoiceLabel(nextAgent === 'geral' ? '' : nextOpt.voiceName);
                   setSpecialistBusy(null);
@@ -978,7 +1016,7 @@ export function AgentControlBar({
                 aria-label="Selecionar Agente Especialista"
                 className="max-w-[205px] cursor-pointer truncate rounded-md bg-transparent text-xs font-medium text-cyan-100 focus:outline-none [&_option]:bg-zinc-950 [&_option]:text-white"
               >
-                {SPECIALIST_AGENTS.map((agentOpt) => (
+                {specialistOptions.map((agentOpt) => (
                   <option key={agentOpt.id} value={agentOpt.id}>
                     {agentOpt.label}
                   </option>
@@ -994,37 +1032,83 @@ export function AgentControlBar({
               )}
             </div>
 
-            <div
-              data-no-drag="true"
-              onPointerDown={(e) => e.stopPropagation()}
-              className="flex items-center gap-0.5 rounded-full border border-white/10 bg-black/50 p-0.5 text-[10px]"
-              title="Nível de raciocínio do especialista: Auto (padrão por área), Rápido (Flash) ou Profundo (Pro)"
-            >
-              {(
-                [
-                  { id: 'auto', label: 'Auto' },
-                  { id: 'rapido', label: 'Rápido' },
-                  { id: 'profundo', label: 'Profundo' },
-                ] as const
-              ).map((tier) => (
+            <div className="flex items-center gap-1.5">
+              <div
+                data-no-drag="true"
+                onPointerDown={(e) => e.stopPropagation()}
+                className="flex items-center gap-0.5 rounded-full border border-white/10 bg-black/50 p-0.5 text-[10px]"
+                title="Nível de raciocínio do especialista: Auto (padrão por área), Rápido (Flash) ou Profundo (Pro)"
+              >
+                {(
+                  [
+                    { id: 'auto', label: 'Auto' },
+                    { id: 'rapido', label: 'Rápido' },
+                    { id: 'profundo', label: 'Profundo' },
+                  ] as const
+                ).map((tier) => (
+                  <button
+                    key={tier.id}
+                    type="button"
+                    data-no-drag="true"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => setModelMode(tier.id)}
+                    className={cn(
+                      'cursor-pointer rounded-full px-2 py-0.5 font-medium transition-colors',
+                      modelMode === tier.id
+                        ? 'bg-cyan-500/30 text-cyan-100'
+                        : 'text-white/55 hover:text-white/90'
+                    )}
+                  >
+                    {tier.label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                data-no-drag="true"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => {
+                  setChatSearchOpen((v) => !v);
+                  if (chatSearchOpen) setChatSearchQuery('');
+                }}
+                title="Buscar no histórico do chat"
+                className={cn(
+                  'inline-flex size-6 items-center justify-center rounded-full border transition cursor-pointer',
+                  chatSearchOpen
+                    ? 'border-cyan-400/50 bg-cyan-500/25 text-cyan-100'
+                    : 'border-white/10 bg-black/40 text-white/60 hover:text-white'
+                )}
+              >
+                <Search className="size-3" />
+              </button>
+
+              {timelineItems.length > 0 && (
                 <button
-                  key={tier.id}
                   type="button"
                   data-no-drag="true"
                   onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => setModelMode(tier.id)}
-                  className={cn(
-                    'cursor-pointer rounded-full px-2 py-0.5 font-medium transition-colors',
-                    modelMode === tier.id
-                      ? 'bg-cyan-500/30 text-cyan-100'
-                      : 'text-white/55 hover:text-white/90'
-                  )}
+                  onClick={() => void handleClearChatHistory()}
+                  title="Limpar histórico salvo do chat"
+                  className="inline-flex size-6 items-center justify-center rounded-full border border-white/10 bg-black/40 text-white/60 hover:border-rose-400/40 hover:bg-rose-500/20 hover:text-rose-200 transition cursor-pointer"
                 >
-                  {tier.label}
+                  <Trash2 className="size-3" />
                 </button>
-              ))}
+              )}
             </div>
           </div>
+
+          {chatSearchOpen && (
+            <div data-no-drag="true" onPointerDown={(e) => e.stopPropagation()} className="mb-2 px-1">
+              <input
+                type="text"
+                value={chatSearchQuery}
+                onChange={(e) => setChatSearchQuery(e.target.value)}
+                placeholder="Filtrar mensagens e respostas..."
+                className="w-full rounded-lg border border-cyan-500/30 bg-black/60 px-2.5 py-1 text-xs text-white placeholder:text-white/40 focus:border-cyan-400/60 focus:outline-none"
+              />
+            </div>
+          )}
 
           {(timelineItems.length > 0 || specialistBusy) && (
             <div
@@ -1033,6 +1117,65 @@ export function AgentControlBar({
               className="mb-2 flex max-h-48 w-full min-w-0 flex-col gap-1.5 overflow-y-auto px-1 pt-1 [scrollbar-width:thin]"
             >
               {timelineItems.map((entry) => {
+                if (entry.kind === 'history') {
+                  const { item } = entry;
+                  if (item.role === 'specialist') {
+                    const opt = getSpecialistById(String(item.agentId || 'geral'), specialistOptions);
+                    return (
+                      <div
+                        key={`hist-${item.id}`}
+                        className={cn(
+                          'mr-auto flex max-w-[88%] flex-col gap-1.5 rounded-2xl border px-3 py-2 text-xs leading-relaxed break-words opacity-90',
+                          opt.bubbleClass
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            'inline-flex w-fit items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold',
+                            opt.badgeClass
+                          )}
+                        >
+                          <Sparkles className="size-2.5" />
+                          {item.agentName || opt.shortLabel}
+                        </span>
+                        <div className="whitespace-pre-wrap">{item.text}</div>
+                      </div>
+                    );
+                  }
+                  const isUserHist = item.role === 'user';
+                  return (
+                    <div
+                      key={`hist-${item.id}`}
+                      className={cn(
+                        'max-w-[82%] rounded-2xl px-2.5 py-1.5 text-xs leading-snug break-words opacity-90',
+                        isUserHist
+                          ? 'ml-auto border border-cyan-400/35 bg-cyan-500/20 text-cyan-50'
+                          : 'mr-auto border border-white/10 bg-white/5 text-white/90'
+                      )}
+                    >
+                      {item.agentName && isUserHist && (
+                        <div className="text-[10px] font-semibold text-cyan-200/80 mb-0.5">
+                          Para {item.agentName}
+                        </div>
+                      )}
+                      {item.attachments && item.attachments.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mb-1">
+                          {item.attachments.map((att) => (
+                            <span
+                              key={att.id}
+                              className="inline-flex items-center gap-1 rounded border border-cyan-300/30 bg-cyan-950/60 px-1.5 py-0.5 text-[10px]"
+                            >
+                              <Paperclip className="size-2.5" />
+                              {att.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {item.text}
+                    </div>
+                  );
+                }
+
                 if (entry.kind === 'local_attachment') {
                   const { bubble } = entry;
                   return (
@@ -1078,7 +1221,7 @@ export function AgentControlBar({
 
                 if (entry.kind === 'specialist_reply') {
                   const { reply } = entry;
-                  const opt = getSpecialistOption(reply.agenteId);
+                  const opt = getSpecialistById(reply.agenteId, specialistOptions);
                   return (
                     <div
                       key={reply.id}

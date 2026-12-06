@@ -4,6 +4,8 @@ import { spawn } from 'child_process';
 import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
+import { ensureLocalRequest } from '@/lib/local-api-guard';
+import type { CustomAgentRecord } from '@/lib/specialists-catalog';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -19,6 +21,7 @@ export interface SpecialistCardFile {
   tamanho: number;
   extracao_status: 'ok' | 'multimodal' | 'binario' | 'erro';
   texto_extraido: string;
+  texto_arquivo?: string;
 }
 
 export interface SpecialistLearningCard {
@@ -63,6 +66,54 @@ function getKbRootDir(): string {
 
 function getKbJsonPath(): string {
   return path.join(getKbRootDir(), 'kb.json');
+}
+
+function getCustomAgentsJsonPath(): string {
+  return path.join(getKbRootDir(), 'custom_agents.json');
+}
+
+const RESERVED_BUILTIN_IDS = new Set([
+  'geral',
+  'jarvis',
+  'maestro',
+  'auto',
+  'clinica',
+  'saude',
+  'advogado',
+  'trader',
+  'investimentos',
+  'comunicacao',
+  'pesquisa',
+  'marketing',
+  'dev',
+]);
+
+function readCustomAgents(): CustomAgentRecord[] {
+  const rootDir = getKbRootDir();
+  if (!fs.existsSync(rootDir)) fs.mkdirSync(rootDir, { recursive: true });
+  const customPath = getCustomAgentsJsonPath();
+  if (!fs.existsSync(customPath)) {
+    fs.writeFileSync(customPath, '[]', 'utf-8');
+    return [];
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(customPath, 'utf-8'));
+    return Array.isArray(raw) ? (raw as CustomAgentRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCustomAgents(list: CustomAgentRecord[]): void {
+  const rootDir = getKbRootDir();
+  if (!fs.existsSync(rootDir)) fs.mkdirSync(rootDir, { recursive: true });
+  fs.writeFileSync(getCustomAgentsJsonPath(), JSON.stringify(list, null, 2), 'utf-8');
+}
+
+async function triggerReindexRag(agentId: string): Promise<void> {
+  try {
+    await runKbPython(['reindex_rag', '--agent', sanitizeAgentId(agentId)]);
+  } catch {}
 }
 
 function getFilesDir(agentId: string): string {
@@ -239,15 +290,12 @@ async function saveAndExtractUploadedFiles(
     await fsp.writeFile(fullPath, buf);
 
     const mime = file.type || 'application/octet-stream';
-    const extRes = await runKbPython<{ ok?: boolean; status?: string; texto?: string }>([
-      'extract_file',
-      '--path',
-      fullPath,
-      '--mime',
-      mime,
-      '--title',
-      cardTitle || safeName,
-    ]);
+    const extRes = await runKbPython<{
+      ok?: boolean;
+      status?: string;
+      texto?: string;
+      texto_arquivo?: string;
+    }>(['extract_file', '--path', fullPath, '--mime', mime, '--title', cardTitle || safeName]);
 
     const statusRaw = String(extRes.parsed?.status || 'binario');
     const validStatus: SpecialistCardFile['extracao_status'] =
@@ -264,6 +312,7 @@ async function saveAndExtractUploadedFiles(
       tamanho: file.size,
       extracao_status: validStatus,
       texto_extraido: String(extRes.parsed?.texto || ''),
+      texto_arquivo: extRes.parsed?.texto_arquivo ? String(extRes.parsed.texto_arquivo) : undefined,
     });
   }
 
@@ -272,18 +321,23 @@ async function saveAndExtractUploadedFiles(
 
 function removePhysicalFiles(files: SpecialistCardFile[]): void {
   for (const arq of files) {
-    if (!arq?.caminho) continue;
-    try {
-      if (fs.existsSync(arq.caminho)) {
-        fs.unlinkSync(arq.caminho);
-      }
-    } catch {}
+    for (const p of [arq?.caminho, arq?.texto_arquivo]) {
+      if (!p) continue;
+      try {
+        if (fs.existsSync(p)) {
+          fs.unlinkSync(p);
+        }
+      } catch {}
+    }
   }
 }
 
-export async function GET() {
+export async function GET(req: Request) {
+  const denied = ensureLocalRequest(req);
+  if (denied) return denied;
   try {
     const kb = readKb();
+    const customAgents = readCustomAgents();
     const vaultDomains = readVaultIndexDomains();
 
     // Sincroniza flag tem_senha_cofre de acordo com o índice atual do Cofre
@@ -299,6 +353,7 @@ export async function GET() {
     return NextResponse.json({
       ok: true,
       agents: kb.agents,
+      customAgents,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Erro ao carregar conhecimento dos especialistas';
@@ -307,6 +362,8 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const denied = ensureLocalRequest(req);
+  if (denied) return denied;
   try {
     const contentType = req.headers.get('content-type') || '';
     const isMultipart = contentType.includes('multipart/form-data');
@@ -357,6 +414,7 @@ export async function POST(req: Request) {
       const bucket = ensureBucket(kb, agentId);
       bucket.cards.unshift(card);
       writeKb(kb);
+      await triggerReindexRag(agentId);
       return NextResponse.json({ ok: true, card });
     }
 
@@ -408,6 +466,7 @@ export async function POST(req: Request) {
 
       card.atualizado_em = nowIso;
       writeKb(kb);
+      await triggerReindexRag(agentId);
       return NextResponse.json({ ok: true, card });
     }
 
@@ -426,6 +485,7 @@ export async function POST(req: Request) {
       card.arquivos.push(...added);
       card.atualizado_em = nowIso;
       writeKb(kb);
+      await triggerReindexRag(agentId);
       return NextResponse.json({ ok: true, card });
     }
 
@@ -440,7 +500,93 @@ export async function POST(req: Request) {
       removePhysicalFiles(target.arquivos || []);
       bucket.cards = bucket.cards.filter((c) => c.id !== cardId);
       writeKb(kb);
+      await triggerReindexRag(agentId);
       return NextResponse.json({ ok: true });
+    }
+
+    if (action === 'save_custom_agent') {
+      const nome = String(payload.nome || '').trim();
+      if (!nome) {
+        return NextResponse.json({ ok: false, error: 'Informe um nome para o especialista.' }, { status: 400 });
+      }
+      const existingId = String(payload.agentId || '').trim().toLowerCase();
+      const customList = readCustomAgents();
+      let target = existingId ? customList.find((c) => c.id === existingId) : undefined;
+
+      if (!target) {
+        const baseSlug =
+          nome
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '_')
+            .replace(/^_+|_+$/g, '')
+            .slice(0, 24) || 'especialista';
+        let finalId = RESERVED_BUILTIN_IDS.has(baseSlug) ? `${baseSlug}_custom` : baseSlug;
+        while (RESERVED_BUILTIN_IDS.has(finalId) || customList.some((c) => c.id === finalId)) {
+          finalId = `${baseSlug}_${randomUUID().slice(0, 4)}`;
+        }
+        const modoRaw = String(payload.modo_padrao || 'auto').toLowerCase();
+        target = {
+          id: finalId,
+          nome,
+          descricao: String(payload.descricao || `Especialista personalizado em ${nome}.`).trim(),
+          instrucoes: String(payload.instrucoes || '').trim(),
+          voz: String(payload.voz || 'Orus').trim(),
+          cor: String(payload.cor || 'cyan').trim(),
+          modo_padrao: modoRaw === 'profundo' ? 'profundo' : modoRaw === 'rapido' ? 'rapido' : 'auto',
+          saudacao_voz: `${nome} na escuta, chefe. Como posso ajudar?`,
+          criado_em: nowIso,
+          atualizado_em: nowIso,
+        };
+        customList.push(target);
+      } else {
+        target.nome = nome;
+        target.descricao = String(payload.descricao || target.descricao).trim();
+        target.instrucoes = String(payload.instrucoes ?? target.instrucoes).trim();
+        target.voz = String(payload.voz || target.voz || 'Orus').trim();
+        target.cor = String(payload.cor || target.cor || 'cyan').trim();
+        const modoRaw = String(payload.modo_padrao || target.modo_padrao || 'auto').toLowerCase();
+        target.modo_padrao = modoRaw === 'profundo' ? 'profundo' : modoRaw === 'rapido' ? 'rapido' : 'auto';
+        target.atualizado_em = nowIso;
+      }
+
+      writeCustomAgents(customList);
+      return NextResponse.json({ ok: true, agent: target, customAgents: customList });
+    }
+
+    if (action === 'delete_custom_agent') {
+      const targetId = sanitizeAgentId(String(payload.agentId || ''));
+      if (RESERVED_BUILTIN_IDS.has(targetId)) {
+        return NextResponse.json(
+          { ok: false, error: 'Especialistas nativos do JARVIS não podem ser excluídos.' },
+          { status: 400 }
+        );
+      }
+      const customList = readCustomAgents();
+      const filtered = customList.filter((c) => c.id !== targetId);
+      writeCustomAgents(filtered);
+      const bucket = kb.agents[targetId];
+      if (bucket?.cards) {
+        for (const c of bucket.cards) removePhysicalFiles(c.arquivos || []);
+      }
+      delete kb.agents[targetId];
+      writeKb(kb);
+      await triggerReindexRag(targetId);
+      return NextResponse.json({ ok: true, customAgents: filtered });
+    }
+
+    if (action === 'sync_drive') {
+      const syncRes = await runKbPython<{ ok?: boolean; synced?: boolean; reason?: string; error?: string }>([
+        'sync_drive',
+      ]);
+      if (syncRes.code !== 0 && !syncRes.parsed?.ok) {
+        return NextResponse.json(
+          { ok: false, error: syncRes.stderr || 'Falha ao sincronizar com o Google Drive.' },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({ ok: true, sync: syncRes.parsed || { ok: true } });
     }
 
     if (action === 'save_site') {

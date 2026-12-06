@@ -35,22 +35,9 @@ try:
 except Exception:  # pragma: no cover - fallback defensivo
     jarvis_especialistas_kb = None  # type: ignore[assignment]
 
+from modelos_config import MODELOS_PROFUNDO, MODELOS_RAPIDO
+
 logger = logging.getLogger("jarvis_agents_team")
-
-# Modelos verificados disponíveis na GOOGLE_API_KEY do projeto
-MODELOS_RAPIDO: tuple[str, ...] = (
-    "gemini-3.8-flash",
-    "gemini-3.5-flash",
-    "gemini-2.5-flash",
-    "gemini-flash-latest",
-)
-
-MODELOS_PROFUNDO: tuple[str, ...] = (
-    "gemini-3.1-pro-preview",
-    "gemini-2.5-pro",
-    "gemini-pro-latest",
-    "gemini-3.8-flash",
-)
 
 # Ferramentas de disparo externo bloqueadas para especialistas (exigem confirmação no Maestro)
 FERRAMENTAS_ENVIO_BLOQUEADAS: set[str] = {
@@ -86,7 +73,7 @@ AGENTES_ESPECIALISTAS: dict[str, dict[str, Any]] = {
             "orçamentos, exames/radiografias no +, agenda clínica, fechamento financeiro e IR."
         ),
         "instrucoes": (
-            "Você é o Agente Especialista da Clínica Odontológica (OdontoPro) do Dr. Rafael.\n"
+            "Você é o Agente Especialista da Clínica Odontológica (OdontoPro) do usuário.\n"
             "- Atua com rigor clínico-administrativo: prontuários, planos de tratamento, orçamentos, "
             "procedimentos, retornos, inadimplência, fechamento financeiro e IR/Carnê-Leão odontológico.\n"
             "- Ao analisar exames, PDFs ou imagens enviadas, destaque achados relevantes, hipóteses e próximos passos para a consulta.\n"
@@ -435,19 +422,62 @@ def _strip_accents(txt: str) -> str:
     return "".join(ch for ch in nfkd if not unicodedata.combining(ch))
 
 
+def obter_todos_especialistas() -> dict[str, dict[str, Any]]:
+    """Retorna os 9 especialistas padrão mesclados aos especialistas customizados criados no HUD."""
+    todos: dict[str, dict[str, Any]] = {k: dict(v) for k, v in AGENTES_ESPECIALISTAS.items()}
+    if jarvis_especialistas_kb is None:
+        return todos
+    try:
+        customizados = jarvis_especialistas_kb.carregar_agentes_customizados()
+        for item in customizados:
+            cid = _strip_accents(str(item.get("id") or "").strip().lower())
+            cid = re.sub(r"[^a-z0-9_-]", "", cid)
+            if not cid or cid in {"geral", "jarvis", "maestro", "auto"} or cid in todos:
+                continue
+            nome = str(item.get("nome") or cid).strip()
+            raw_aliases = item.get("aliases")
+            if isinstance(raw_aliases, (list, tuple)):
+                aliases = tuple(str(a).strip() for a in raw_aliases if str(a).strip())
+            else:
+                aliases = (cid, nome.lower())
+            raw_tools = item.get("tools")
+            tools = (
+                list(raw_tools)
+                if isinstance(raw_tools, list) and raw_tools
+                else list(jarvis_especialistas_kb.DEFAULT_CUSTOM_AGENT_TOOLS)
+            )
+            todos[cid] = {
+                "id": cid,
+                "nome": nome,
+                "modo_padrao": "profundo" if str(item.get("modo_padrao") or "").lower() == "profundo" else "rapido",
+                "cor": str(item.get("cor") or "cyan").strip(),
+                "voz": str(item.get("voz") or "Orus").strip(),
+                "saudacao_voz": str(item.get("saudacao_voz") or f"{nome} na escuta, chefe. Como posso ajudar?").strip(),
+                "aliases": aliases,
+                "descricao": str(item.get("descricao") or f"Especialista personalizado em {nome}.").strip(),
+                "instrucoes": str(item.get("instrucoes") or f"Você é o Agente Especialista em {nome} do JARVIS.").strip(),
+                "tools": tools,
+                "custom": True,
+            }
+    except Exception as exc_c:
+        logger.warning("Falha ao carregar especialistas customizados: %s", exc_c)
+    return todos
+
+
 def normalizar_id_agente(valor: str) -> str:
     """Resolve um ID ou apelido de especialista para a chave canônica (ou '' se desconhecido)."""
     bruto = _strip_accents((valor or "").strip().lower())
     bruto = re.sub(r"\s+", " ", bruto)
     if not bruto or bruto in {"geral", "jarvis", "maestro", "auto"}:
         return ""
-    if bruto in AGENTES_ESPECIALISTAS:
+    todos = obter_todos_especialistas()
+    if bruto in todos:
         return bruto
-    for aid, cfg in AGENTES_ESPECIALISTAS.items():
+    for aid, cfg in todos.items():
         aliases = [_strip_accents(a.lower()) for a in cfg.get("aliases", ())]
         if bruto in aliases or bruto == _strip_accents(cfg["nome"].lower()):
             return aid
-    for aid, cfg in AGENTES_ESPECIALISTAS.items():
+    for aid, cfg in todos.items():
         aliases = [_strip_accents(a.lower()) for a in cfg.get("aliases", ())]
         if any(a in bruto or bruto in a for a in aliases):
             return aid
@@ -469,8 +499,9 @@ def _resolver_modo_modelo(modo_modelo: str, spec: dict[str, Any]) -> tuple[str, 
 
 def obter_voz_especialista(agente_id: str, voz_jarvis_padrao: str = "") -> str:
     """Retorna a voz Gemini distinta do especialista, garantindo que não repita a voz oficial do JARVIS."""
+    todos = obter_todos_especialistas()
     canon = normalizar_id_agente(agente_id) or "clinica"
-    spec = AGENTES_ESPECIALISTAS.get(canon, {})
+    spec = todos.get(canon, {})
     voz = str(spec.get("voz") or "Orus").strip()
     padrao_low = (voz_jarvis_padrao or "").strip().lower()
     if padrao_low and voz.lower() == padrao_low:
@@ -483,7 +514,10 @@ def construir_instrucao_voz_especialista(agente_id: str, instrucao_base: str) ->
     canon = normalizar_id_agente(agente_id)
     if not canon:
         return instrucao_base
-    spec = AGENTES_ESPECIALISTAS[canon]
+    todos = obter_todos_especialistas()
+    spec = todos.get(canon)
+    if not spec:
+        return instrucao_base
     conhecimento_voz = ""
     if jarvis_especialistas_kb is not None:
         try:
@@ -512,7 +546,7 @@ def construir_instrucao_voz_especialista(agente_id: str, instrucao_base: str) ->
 
 
 def listar_especialistas_resumo() -> list[dict[str, Any]]:
-    """Lista enxuta dos especialistas disponíveis (útil para UI/diagnóstico)."""
+    """Lista enxuta dos especialistas disponíveis (padrão + customizados)."""
     return [
         {
             "id": aid,
@@ -521,8 +555,9 @@ def listar_especialistas_resumo() -> list[dict[str, Any]]:
             "cor": cfg["cor"],
             "voz": cfg.get("voz", "Orus"),
             "descricao": cfg["descricao"],
+            "custom": bool(cfg.get("custom")),
         }
-        for aid, cfg in AGENTES_ESPECIALISTAS.items()
+        for aid, cfg in obter_todos_especialistas().items()
     ]
 
 
@@ -602,7 +637,7 @@ def _decidir_passo_especialista_sync(
 
     colegas_disponiveis = [
         f"- {aid} ({cfg['nome']}): {cfg['descricao']}"
-        for aid, cfg in AGENTES_ESPECIALISTAS.items()
+        for aid, cfg in obter_todos_especialistas().items()
         if aid != spec["id"] and aid not in cadeia_atual
     ]
 
@@ -643,6 +678,7 @@ def _decidir_passo_especialista_sync(
             conhecimento_especialista = jarvis_especialistas_kb.obter_contexto_conhecimento_especialista(
                 spec["id"],
                 max_chars=12000,
+                consulta=missao,
             )
         except Exception as exc_kb:
             logger.warning("Falha lendo conhecimento do especialista %s: %s", spec["id"], exc_kb)
@@ -720,9 +756,10 @@ async def executar_agente_especialista(
     max_passos: int = 5,
 ) -> dict[str, Any]:
     """Executa um Agente Especialista em loop multi-passo com acesso às ferramentas e comunicação entre agentes."""
+    todos = obter_todos_especialistas()
     canon_id = normalizar_id_agente(agente_id)
-    if not canon_id:
-        nomes_ok = ", ".join(f"{k} ({v['nome']})" for k, v in AGENTES_ESPECIALISTAS.items())
+    if not canon_id or canon_id not in todos:
+        nomes_ok = ", ".join(f"{k} ({v['nome']})" for k, v in todos.items())
         return {
             "ok": False,
             "agente_id": agente_id,
@@ -735,13 +772,14 @@ async def executar_agente_especialista(
             "resposta": f"Especialista '{agente_id}' não reconhecido. Disponíveis: {nomes_ok}.",
         }
 
+    spec = todos[canon_id]
     missao_limpa = (missao or "").strip()
     if not missao_limpa and not anexos_texto:
         return {
             "ok": False,
             "agente_id": canon_id,
-            "agente_nome": AGENTES_ESPECIALISTAS[canon_id]["nome"],
-            "cor": AGENTES_ESPECIALISTAS[canon_id]["cor"],
+            "agente_nome": spec["nome"],
+            "cor": spec["cor"],
             "modo_efetivo": "rapido",
             "modelo_usado": "",
             "cadeia": [],
@@ -752,7 +790,6 @@ async def executar_agente_especialista(
     if not missao_limpa and anexos_texto:
         missao_limpa = "Analise o(s) anexo(s) enviado(s) sob a ótica da sua especialidade e destaque os pontos principais."
 
-    spec = AGENTES_ESPECIALISTAS[canon_id]
     modo_efetivo, modelos = _resolver_modo_modelo(modo_modelo, spec)
     cadeia_atual = list(cadeia or []) + [canon_id]
     handoffs: list[str] = []

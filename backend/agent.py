@@ -65,23 +65,6 @@ from google.genai import types as genai_types
 from urllib.parse import quote as url_quote
 from jarvis_antigravity import obter_antigravity_engine, AntigravityEngine
 
-
-class _LazyTikTokManager:
-    """Importa jarvis_tiktok_live sob demanda (evita ~10s de atraso no boot do Jarvis)."""
-    _real = None
-
-    def _load(self):
-        if self._real is None:
-            from jarvis_tiktok_live import tiktok_manager as _tm
-            self._real = _tm
-        return self._real
-
-    def __getattr__(self, name):
-        return getattr(self._load(), name)
-
-
-tiktok_manager = _LazyTikTokManager()
-
 from livekit import agents, rtc
 from livekit.agents import (
     AgentSession,
@@ -238,7 +221,23 @@ import jarvis_web_agent
 import jarvis_hub_router
 import jarvis_agents_team
 import jarvis_power_tools as power_tools
-import clinica_odonto
+from modelos_config import (
+    MODELO_EMBEDDING,
+    MODELO_LIVE_CLASSICO,
+    MODELO_LIVE_PADRAO,
+    MODELO_PESQUISA,
+    MODELO_PESQUISA_FALLBACK,
+    MODELO_TELEFONE_TELEGRAM,
+    MODELOS_MULTIMODAL,
+    MODELOS_TEXTO_RAPIDO,
+    MODELOS_VISAO,
+)
+import usuario_perfil
+from tools_modulos import (
+    ClinicaOdontoToolsMixin,
+    TikTokToolsMixin,
+    WebCofreToolsMixin,
+)
 from prompts import (
     AGENT_INSTRUCTION,
     PERFIS_VOZ_JARVIS,
@@ -272,11 +271,11 @@ def _normalizar_nome_voz(voz: str | None, estilo: str = "descolado") -> str:
 
 def _normalizar_modelo_voz(modelo: str | None, estilo_raw: str | None = None) -> str:
     m = (modelo or "").strip()
-    if m == "gemini-2.5-flash-native-audio-preview-12-2025":
+    if m == MODELO_LIVE_CLASSICO:
         return m
     if (estilo_raw or "").strip().lower() == "classico":
-        return "gemini-2.5-flash-native-audio-preview-12-2025"
-    return "gemini-3.8-live"
+        return MODELO_LIVE_CLASSICO
+    return MODELO_LIVE_PADRAO
 
 
 def _carregar_config_voz() -> dict[str, str]:
@@ -292,7 +291,7 @@ def _carregar_config_voz() -> dict[str, str]:
             return {"voice": voz, "style": estilo, "model": modelo}
     except Exception:
         pass
-    return {"voice": "Puck", "style": "descolado", "model": "gemini-3.8-live"}
+    return {"voice": "Puck", "style": "descolado", "model": MODELO_LIVE_PADRAO}
 
 
 def _salvar_config_voz(
@@ -377,11 +376,6 @@ cliente_pesquisa = genai.Client(
         retry_options=genai_types.HttpRetryOptions(attempts=1),
     ),
 )
-MODELO_PESQUISA = os.environ.get("GEMINI_RESEARCH_MODEL", "gemini-3.5-flash-lite")
-MODELO_PESQUISA_FALLBACK = os.environ.get(
-    "GEMINI_RESEARCH_FALLBACK_MODEL", "gemini-flash-lite-latest"
-)
-
 class MemoriaGemini:
     def __init__(self, chave):
         self.cliente = genai.Client(api_key=chave)
@@ -392,7 +386,7 @@ class MemoriaGemini:
     def __call__(self, input):
         # Modelo de embeddings atualizado
         resposta = self.cliente.models.embed_content(
-            model="gemini-embedding-001",
+            model=MODELO_EMBEDDING,
             contents=input,
         )
         if not resposta.embeddings or any(embedding.values is None for embedding in resposta.embeddings):
@@ -508,7 +502,7 @@ class MemoriaCurtoPrazo:
         return "\n".join(linhas)
 
 
-class Assistant(Agent):
+class Assistant(ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, Agent):
     def __init__(self, location_state: dict[str, float | str], room: rtc.Room) -> None:
         self.location_state = location_state
         self._memoria_curta = MemoriaCurtoPrazo()
@@ -570,6 +564,7 @@ class Assistant(Agent):
         self._ultimos_anexos_chat: list[dict] = []
         self._agente_ativo: str = "geral"
         self._troca_voz_lock = asyncio.Lock()
+        self._trocando_agente_voz: bool = False
         self._power_config: dict = power_tools.carregar_power_config()
         self._ultima_ativacao_wake: float = 0.0
         live_model = os.environ.get("GEMINI_LIVE_MODEL") or self._modelo_voz
@@ -630,7 +625,8 @@ class Assistant(Agent):
         if not self.board_room or not self.board_room.local_participant:
             return
         aid = getattr(self, "_agente_ativo", "geral") or "geral"
-        spec = jarvis_agents_team.AGENTES_ESPECIALISTAS.get(aid)
+        todos = jarvis_agents_team.obter_todos_especialistas()
+        spec = todos.get(aid)
         nome_exib = spec["nome"] if spec else "JARVIS Maestro (Geral)"
         voz = voz_atual or (
             jarvis_agents_team.obter_voz_especialista(aid, self._nome_voz) if spec else self._nome_voz
@@ -650,15 +646,21 @@ class Assistant(Agent):
         except Exception as erro:
             logger_memoria.warning("evento=sync_agente_ativo_hud status=erro motivo=%s", erro)
 
-    async def ativar_agente_voz(self, agente_id: str, falar_confirmacao: bool = True) -> str:
-        """Alterna ao vivo a voz + persona do microfone entre JARVIS Maestro e um dos 9 Especialistas (sem alterar a voz padrão salva)."""
+    async def ativar_agente_voz(
+        self,
+        agente_id: str,
+        falar_confirmacao: bool = True,
+        forcar_recarga: bool = False,
+    ) -> str:
+        """Alterna ao vivo a voz + persona do microfone entre JARVIS Maestro e um dos Especialistas (sem alterar a voz padrão salva)."""
         bruto = (agente_id or "").strip().lower()
+        todos = jarvis_agents_team.obter_todos_especialistas()
         if not bruto or bruto in {"geral", "jarvis", "maestro", "auto", "voltar", "padrao", "padrão", "normal"}:
             alvo = "geral"
         else:
             alvo = jarvis_agents_team.normalizar_id_agente(agente_id)
-            if not alvo:
-                nomes_ok = ", ".join(v["nome"] for v in jarvis_agents_team.AGENTES_ESPECIALISTAS.values())
+            if not alvo or alvo not in todos:
+                nomes_ok = ", ".join(v["nome"] for v in todos.values())
                 return f"Especialista '{agente_id}' não reconhecido. Opções: Geral (JARVIS), {nomes_ok}."
 
         novo_modelo = os.environ.get("GEMINI_LIVE_MODEL") or self._modelo_voz
@@ -675,23 +677,24 @@ class Assistant(Agent):
             nome_exib = "JARVIS Maestro (Geral)"
             saudacao = "De volta no comando, chefe! JARVIS Maestro na escuta."
         else:
-            spec = jarvis_agents_team.AGENTES_ESPECIALISTAS[alvo]
+            spec = todos[alvo]
             nova_voz = jarvis_agents_team.obter_voz_especialista(alvo, self._nome_voz)
             nova_instrucao = jarvis_agents_team.construir_instrucao_voz_especialista(alvo, instrucao_base)
             nova_temp = 0.45
             nome_exib = spec["nome"]
             saudacao = str(spec.get("saudacao_voz") or f"{nome_exib} na escuta, chefe.")
 
-        if alvo == self._agente_ativo:
+        if alvo == self._agente_ativo and not forcar_recarga:
             await self._publicar_agente_ativo_hud(voz_atual=nova_voz)
             return f"{nome_exib} já está ativo na escuta (voz {nova_voz})."
 
         self._agente_ativo = alvo
         self._instructions = nova_instrucao
         await self._publicar_agente_ativo_hud(voz_atual=nova_voz)
-        logger_memoria.info("evento=agente_voz_trocado agente=%s voz=%s", alvo, nova_voz)
+        logger_memoria.info("evento=agente_voz_trocado agente=%s voz=%s recarga=%s", alvo, nova_voz, forcar_recarga)
 
         async def _executar_hotswap_voz():
+            self._trocando_agente_voz = True
             try:
                 await asyncio.sleep(0.15)
                 async with self._troca_voz_lock:
@@ -740,6 +743,8 @@ class Assistant(Agent):
                             logger_memoria.warning("evento=saudacao_agente status=erro motivo=%s", erro_fala)
             except Exception as erro_task:
                 logger_memoria.warning("evento=task_hotswap_agente status=erro motivo=%s", erro_task)
+            finally:
+                self._trocando_agente_voz = False
 
         asyncio.create_task(_executar_hotswap_voz())
         return f"Conectado ao agente {nome_exib} com a voz {nova_voz}."
@@ -1119,264 +1124,6 @@ class Assistant(Agent):
     )
     async def sincronizar_agenda_whatsapp(self) -> str:
         return await asyncio.to_thread(power_tools.sincronizar_agenda_whatsapp)
-
-    @function_tool(
-        description=(
-            "Cadastra um paciente na Clínica Odontológica usando o CPF como ID principal (valida CPF e consulta nome oficial se configurado)."
-        )
-    )
-    async def clinica_cadastrar_paciente(
-        self,
-        cpf: str,
-        nome: str = "",
-        telefone: str = "",
-        data_nascimento: str = "",
-        convenio: str = "Particular",
-    ) -> str:
-        if not nome.strip():
-            chk = await asyncio.to_thread(clinica_odonto.consultar_cpf, cpf)
-            if not chk.get("valido"):
-                return chk.get("mensagem") or "CPF inválido."
-            if chk.get("ja_cadastrado"):
-                return chk.get("mensagem") or "Paciente já cadastrado."
-            if chk.get("nome"):
-                nome = chk["nome"]
-                data_nascimento = data_nascimento or chk.get("data_nascimento", "")
-            else:
-                return f"CPF {chk.get('cpf_formatado')} é válido, mas preciso que você informe o nome completo do paciente para concluir o cadastro."
-        res = await asyncio.to_thread(
-            clinica_odonto.cadastrar_paciente,
-            cpf,
-            nome,
-            telefone,
-            "",
-            data_nascimento,
-            "",
-            convenio,
-        )
-        if not res.get("ok"):
-            return res.get("erro") or "Erro ao cadastrar paciente."
-        pac = res["paciente"]
-        acao = "cadastrado" if res.get("novo") else "atualizado"
-        return f"Paciente #{pac['codigo']} ({pac['nome']}, CPF {pac['cpf_formatado']}) {acao} com sucesso."
-
-    @function_tool(
-        description="Busca paciente na Clínica Odontológica por Nome, CPF, Código # ou Telefone."
-    )
-    async def clinica_buscar_paciente(self, termo: str) -> str:
-        res = await asyncio.to_thread(clinica_odonto.buscar_pacientes, termo, "todos")
-        pacs = res.get("pacientes") or []
-        if not pacs:
-            return f"Nenhum paciente encontrado para '{termo}'."
-        linhas = [
-            f"#{p['codigo']} - {p['nome']} (CPF: {p['cpf_formatado']}, Tel: {p.get('telefone') or 'sem tel'})"
-            for p in pacs[:8]
-        ]
-        return "\n".join(linhas)
-
-    @function_tool(
-        description=(
-            "Registra uma evolução ou anotação na folha contínua do prontuário de um paciente da clínica, "
-            "identificando data/hora e quem escreveu (Dentista ou Secretária)."
-        )
-    )
-    async def clinica_registrar_prontuario(
-        self,
-        cpf_ou_nome: str,
-        texto: str,
-        autor_perfil: str = "Dentista",
-        autor_nome: str = "Dr. Rafael Muniz",
-        procedimento: str = "",
-    ) -> str:
-        res = await asyncio.to_thread(
-            clinica_odonto.adicionar_registro_prontuario,
-            cpf_ou_nome,
-            texto,
-            autor_nome,
-            autor_perfil,
-            "evolucao",
-            "",
-            procedimento,
-        )
-        if not res.get("ok"):
-            return res.get("erro") or "Erro ao registrar no prontuário."
-        pac = res["paciente"]
-        ent = res["entrada"]
-        return f"Registrado no prontuário de {pac['nome']} (#{pac['codigo']}) em {ent['data_hora_br']} por {ent['autor_perfil']} ({ent['autor_nome']})."
-
-    @function_tool(
-        description="Lê os últimos registros da folha contínua do prontuário de um paciente da clínica."
-    )
-    async def clinica_ler_prontuario(self, cpf_ou_nome: str) -> str:
-        res = await asyncio.to_thread(clinica_odonto.obter_paciente, cpf_ou_nome)
-        if not res.get("ok"):
-            return res.get("erro") or "Paciente não encontrado."
-        pac = res["paciente"]
-        ents = res.get("prontuario") or []
-        if not ents:
-            return f"Paciente {pac['nome']} (#{pac['codigo']}) ainda não possui registros no prontuário."
-        linhas = [
-            f"[{e['data_hora_br']}] {e['autor_perfil']} ({e['autor_nome']}): {e['texto']}"
-            for e in ents[:8]
-        ]
-        return f"Prontuário de {pac['nome']} (#{pac['codigo']}):\n" + "\n".join(linhas)
-
-    @function_tool(
-        description="Lista os procedimentos odontológicos do catálogo classificados por área/especialidade."
-    )
-    async def clinica_listar_procedimentos(self, area: str = "") -> str:
-        res = await asyncio.to_thread(clinica_odonto.listar_procedimentos, area)
-        procs = res.get("procedimentos") or []
-        if not procs:
-            return "Nenhum procedimento encontrado."
-        linhas = [f"[{p['area']}] {p['nome']} — R$ {p['valor_padrao']:.2f}" for p in procs[:15]]
-        return "\n".join(linhas)
-
-    @function_tool(
-        description=(
-            "Cria um orçamento odontológico para um paciente (por CPF ou nome) informando o procedimento, dente/região e valor opcional."
-        )
-    )
-    async def clinica_criar_orcamento(
-        self,
-        cpf_ou_nome: str,
-        procedimento: str,
-        dente_regiao: str = "Boca toda",
-        valor: float = 0.0,
-        desconto: float = 0.0,
-    ) -> str:
-        cat = await asyncio.to_thread(clinica_odonto.listar_procedimentos, "")
-        procs = cat.get("procedimentos") or []
-        q = clinica_odonto._norm(procedimento)
-        achado = next((p for p in procs if q in clinica_odonto._norm(p.get("nome", ""))), None)
-        area = achado["area"] if achado else "Outros"
-        nome_p = achado["nome"] if achado else procedimento
-        val = float(valor or (achado["valor_padrao"] if achado else 0.0))
-        res = await asyncio.to_thread(
-            clinica_odonto.criar_orcamento,
-            cpf_ou_nome,
-            [{"area": area, "procedimento": nome_p, "dente_regiao": dente_regiao, "valor": val}],
-            "Dr. Rafael Muniz",
-            desconto,
-        )
-        if not res.get("ok"):
-            return res.get("erro") or "Erro ao criar orçamento."
-        orc = res["orcamento"]
-        pac = res["paciente"]
-        return f"Orçamento #{orc['numero']} criado para {pac['nome']}: {nome_p} ({dente_regiao}) = R$ {orc['total']:.2f} (id={orc['id']})."
-
-    @function_tool(
-        description="Aprova um orçamento pelo ID (ex.: 'orc_1') para um paciente, marcando os dentes no odontograma."
-    )
-    async def clinica_aprovar_orcamento(self, cpf_ou_nome: str, orcamento_id: str) -> str:
-        res = await asyncio.to_thread(clinica_odonto.alterar_status_orcamento, cpf_ou_nome, orcamento_id, "APROVADO")
-        if not res.get("ok"):
-            return res.get("erro") or "Erro ao aprovar orçamento."
-        orc = res["orcamento"]
-        return f"Orçamento #{orc['numero']} (R$ {orc['total']:.2f}) aprovado e lançado no odontograma/prontuário!"
-
-    @function_tool(
-        description=(
-            "Agenda consulta odontológica para um paciente na agenda Google do dentista e envia o horário no WhatsApp. "
-            "`data_hora_inicio` no formato 'YYYY-MM-DD HH:MM'."
-        )
-    )
-    async def clinica_agendar_consulta(
-        self,
-        cpf_ou_nome: str,
-        data_hora_inicio: str,
-        dentista: str = "dr_rafael",
-        procedimento: str = "Consulta",
-        duracao_min: int = 60,
-    ) -> str:
-        res = await asyncio.to_thread(
-            clinica_odonto.agendar_consulta,
-            cpf_ou_nome,
-            data_hora_inicio,
-            dentista,
-            duracao_min,
-            procedimento,
-            "",
-            True,
-        )
-        if not res.get("ok"):
-            return res.get("erro") or "Erro ao agendar consulta."
-        ag = res["agendamento"]
-        return f"Consulta #{ag['numero']} agendada para {ag['paciente_nome']} em {ag['data_br']} às {ag['hora_inicio']} ({ag['profissional_nome']}). {res.get('google_status', '')} {res.get('whatsapp_status', '')}".strip()
-
-    @function_tool(
-        description=(
-            "Altera o status de uma consulta (AGENDADA, CONFIRMADA, AGUARDANDO, ATENDIDA, CANCELADA, FALTOU, REAGENDAR) "
-            "e muda automaticamente a cor do evento no Google Calendar."
-        )
-    )
-    async def clinica_status_consulta(self, agendamento_id: str, novo_status: str) -> str:
-        res = await asyncio.to_thread(clinica_odonto.alterar_status_consulta, agendamento_id, novo_status)
-        if not res.get("ok"):
-            return res.get("erro") or "Erro ao alterar status."
-        ag = res["agendamento"]
-        return f"Consulta #{ag['numero']} de {ag['paciente_nome']} alterada para {ag['status']}. {res.get('google_status', '')}".strip()
-
-    @function_tool(
-        description="Envia mensagens automáticas no WhatsApp confirmando todas as consultas agendadas para amanhã (1 dia antes)."
-    )
-    async def clinica_confirmar_amanha_whatsapp(self) -> str:
-        res = await asyncio.to_thread(clinica_odonto.disparar_confirmacoes_amanha)
-        env = res.get("enviados") or []
-        errs = res.get("erros") or []
-        return f"Confirmações de amanhã ({res.get('data_alvo')}): {len(env)} enviado(s) ({', '.join(env) or 'nenhum'}). Pendências: {len(errs)}."
-
-    @function_tool(
-        description=(
-            "Registra um recebimento/pagamento de paciente na Clínica Odontológica, calculando comissão de repasse e recibo para Imposto de Renda."
-        )
-    )
-    async def clinica_registrar_recebimento(
-        self,
-        cpf_ou_nome: str,
-        valor: float,
-        forma_pagamento: str = "PIX",
-        descricao: str = "Atendimento odontológico",
-        dentista: str = "dr_rafael",
-        comissao_pct: float = 40.0,
-    ) -> str:
-        res = await asyncio.to_thread(
-            clinica_odonto.registrar_recebimento,
-            cpf_ou_nome,
-            valor,
-            forma_pagamento,
-            dentista,
-            descricao,
-            comissao_pct,
-            True,
-            "PAGO",
-        )
-        if not res.get("ok"):
-            return res.get("erro") or "Erro ao registrar recebimento."
-        r = res["recebimento"]
-        return f"Recebimento #{r['numero']} de {r['paciente_nome']} registrado: R$ {r['valor']:.2f} ({r['forma_pagamento']}). Repasse {r['profissional_nome']}: R$ {r['valor_repasse']:.2f}."
-
-    @function_tool(
-        description="Consulta o fechamento financeiro mensal da clínica (recebido, repasse a pagar aos dentistas, despesas e saldo)."
-    )
-    async def clinica_fechamento_financeiro(self, mes_ano: str = "") -> str:
-        res = await asyncio.to_thread(clinica_odonto.obter_fechamento_financeiro, mes_ano, "")
-        return (
-            f"Fechamento ({res['mes_ano']}): Recebido R$ {res['total_recebido']:.2f} | "
-            f"Repasse líquido a pagar R$ {res['repasse_liquido_a_pagar']:.2f} | "
-            f"Repasses já pagos R$ {res['repasse_pago']:.2f} | Despesas R$ {res['despesas_dentistas']:.2f}."
-        )
-
-    @function_tool(
-        description="Consulta o relatório anual de Imposto de Renda (receita bruta, repasses pagos, base líquida e quantidade de recibos com CPF)."
-    )
-    async def clinica_relatorio_ir(self, ano: str = "") -> str:
-        res = await asyncio.to_thread(clinica_odonto.obter_relatorio_ir, ano)
-        return (
-            f"Relatório IR {res['ano']}: Receita bruta R$ {res['total_receita_anual']:.2f} | "
-            f"Repasses pagos R$ {res['total_repasses_pagos']:.2f} | "
-            f"Base líquida R$ {res['base_liquida_anual']:.2f} | Recibos com CPF: {len(res['recibos_ir'])}."
-        )
 
     @function_tool(
         description=(
@@ -2416,7 +2163,7 @@ class Assistant(Agent):
 
         client = genai.Client(api_key=api_key)
         resp_json = None
-        for m in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite"):
+        for m in MODELOS_TEXTO_RAPIDO[:2]:
             try:
                 resp = client.models.generate_content(model=m, contents=[img, prompt])
                 if resp and resp.text:
@@ -2558,7 +2305,7 @@ class Assistant(Agent):
         img_otimizada.convert("RGB").save(buf, format="JPEG", quality=85)
         part_img = genai_types.Part.from_bytes(data=buf.getvalue(), mime_type="image/jpeg")
 
-        modelos = ["gemini-flash-lite-latest", "gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-flash-latest"]
+        modelos = list(MODELOS_VISAO)
         ultimo_erro = None
         for m in modelos:
             try:
@@ -2588,7 +2335,7 @@ class Assistant(Agent):
 
         client = genai.Client(api_key=api_key)
         part_pdf = genai_types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf")
-        modelos = ["gemini-flash-lite-latest", "gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-flash-latest"]
+        modelos = list(MODELOS_VISAO)
         ultimo_erro = None
         for m in modelos:
             try:
@@ -2696,7 +2443,7 @@ class Assistant(Agent):
                 try:
                     reader = pypdf.PdfReader(caminho)
                     if reader.is_encrypted:
-                        senhas_tentativa = ["2138", "879", ""]
+                        senhas_tentativa = list(usuario_perfil.obter_senhas_pdf_padrao())
                         for t_auto in gerenciador_automacoes.listar_agendados():
                             s_auto = str(t_auto.get("senha_anexo") or "").strip()
                             if s_auto and s_auto not in senhas_tentativa:
@@ -3104,7 +2851,7 @@ class Assistant(Agent):
         return "\n".join(resumos), fontes, imagens
 
     def _gerar_estrutura_rapida(self, prompt_pesquisa: str, assunto: str) -> dict:
-        for modelo_candidato in (MODELO_PESQUISA_FALLBACK, "gemini-3.5-flash", MODELO_PESQUISA):
+        for modelo_candidato in (MODELO_PESQUISA_FALLBACK, MODELOS_MULTIMODAL[0], MODELO_PESQUISA):
             try:
                 resposta_fb = cliente_pesquisa.models.generate_content(
                     model=modelo_candidato,
@@ -7758,7 +7505,7 @@ class Assistant(Agent):
         try:
             resp = await asyncio.to_thread(
                 client.models.generate_content,
-                model="gemini-3.5-flash-lite",
+                model=MODELO_PESQUISA,
                 contents=contents_gemini,
             )
             resultado_texto = resp.text.strip() if resp and resp.text else ""
@@ -8028,7 +7775,7 @@ class Assistant(Agent):
                     f"Destaque o assunto principal, principais tópicos, datas, valores ou conclusões mais importantes.\n\n"
                     f"Conteúdo:\n{texto_doc[:35000]}"
                 )
-            for m in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-latest"):
+            for m in MODELOS_TEXTO_RAPIDO:
                 try:
                     resp = await asyncio.to_thread(client.models.generate_content, model=m, contents=prompt)
                     if resp and resp.text:
@@ -8083,7 +7830,7 @@ class Assistant(Agent):
                 f"Dados da Planilha ({len(linhas)} linhas):\n{tabela_texto[:30000]}"
             )
             client = genai.Client(api_key=os.environ.get("GOOGLE_API_KEY"))
-            for m in ("gemini-flash-latest", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"):
+            for m in (MODELO_PESQUISA_FALLBACK, *MODELOS_TEXTO_RAPIDO[:2]):
                 try:
                     resp = await asyncio.to_thread(client.models.generate_content, model=m, contents=prompt)
                     if resp and resp.text:
@@ -10524,7 +10271,7 @@ class Assistant(Agent):
             "Cria ou atualiza uma automação/rotina agendada no painel de Automações do Jarvis. "
             "Toda automação busca anexos no Gmail conforme o remetente ou termo informado e salva automaticamente "
             "na pasta escolhida do Google Drive (opcionalmente organizando em subpastas de Ano/Mês). "
-            "Se o PDF tiver senha para abrir (ex.: '2138'), informe em `senha_anexo` para que o Jarvis remova a senha automaticamente antes de salvar no Drive."
+            "Se o PDF tiver senha para abrir, informe em `senha_anexo` para que o Jarvis remova a senha automaticamente antes de salvar no Drive."
         )
     )
     async def criar_ou_configurar_automacao(
@@ -11384,88 +11131,6 @@ class Assistant(Agent):
         await self._publicar_favoritos_sync(lista, abrir_painel=True)
         return f"Favorito '{removido.get('nome')}' removido com sucesso."
 
-    # --- TIKTOK LIVE CO-HOST & STREAMING ASSISTANT ---
-
-    @function_tool(
-        description=(
-            "Conecta o Jarvis a uma transmissão ao vivo no TikTok pelo @usuario do streamer. "
-            "Se o usuário pedir 'conecta na minha live', utilize o usuário padrão 'falecomrafaelmuniz'. "
-            "Permite ao Jarvis acompanhar o chat em tempo real, filtrar dúvidas, acompanhar "
-            "likes e presentes para atuar como co-host da transmissão."
-        )
-    )
-    async def conectar_tiktok_live(self, usuario: str = "falecomrafaelmuniz") -> str:
-        """Conecta o Jarvis a uma transmissão ao vivo no TikTok."""
-        if not usuario or usuario.strip().lower() in ("meu", "minha", "minha live", "padrao", "padrão", "live"):
-            usuario = "falecomrafaelmuniz"
-        logger_memoria.info("evento=tiktok_live_conectar usuario=%s", usuario)
-        res = await asyncio.to_thread(tiktok_manager.conectar, usuario)
-        if res.get("sucesso"):
-            return f"Conectado com sucesso à Live do TikTok de @{res.get('usuario')}. Jarvis já está escutando o chat e pronto para interagir."
-        return f"Não foi possível conectar à Live do TikTok: {res.get('erro', 'motivo desconhecido')}."
-
-    @function_tool(
-        description="Desconecta o Jarvis da transmissão ao vivo atual do TikTok."
-    )
-    async def desconectar_tiktok_live(self) -> str:
-        """Desconecta da live do TikTok."""
-        logger_memoria.info("evento=tiktok_live_desconectar")
-        res = await asyncio.to_thread(tiktok_manager.desconectar)
-        return res.get("mensagem", "Desconectado do TikTok Live.")
-
-    @function_tool(
-        description=(
-            "Lê as perguntas ou comentários mais recentes dos espectadores na Live do TikTok conectada. "
-            "Use sempre que o usuário perguntar o que o chat está falando, pedir para ler perguntas da live "
-            "ou pedir ajuda para responder o público."
-        )
-    )
-    async def obter_chat_tiktok_live(self, apenas_perguntas: bool = True, limite: int = 5) -> str:
-        """Obtém as perguntas ou comentários mais recentes dos espectadores."""
-        logger_memoria.info("evento=tiktok_obter_chat apenas_perguntas=%s limite=%s", apenas_perguntas, limite)
-        res = await asyncio.to_thread(tiktok_manager.obter_perguntas_e_comentarios, limite, apenas_perguntas, True)
-        if not res.get("conectado"):
-            return res.get("aviso", "Jarvis não está conectado a nenhuma live do TikTok no momento.")
-
-        mensagens = res.get("mensagens", [])
-        if not mensagens:
-            return "Nenhuma nova pergunta ou mensagem foi enviada no chat da live recentemente."
-
-        tipo = "perguntas" if apenas_perguntas else "comentários"
-        linhas = [f"Últimas {tipo} dos espectadores no TikTok (@{res.get('usuario_live')}):"]
-        for m in mensagens:
-            tempo = f"({m.get('tempo_atras_segundos', 0)}s atrás)"
-            linhas.append(f"- @{m.get('usuario')}: '{m.get('texto')}' {tempo}")
-
-        linhas.append("\nResponda diretamente com simpatia citando o nome do espectador e trazendo a resposta para a live.")
-        return "\n".join(linhas)
-
-    @function_tool(
-        description=(
-            "Consulta as métricas em tempo real da Live do TikTok atual: tempo ativo, total de comentários, "
-            "curtidas acumuladas, presentes recebidos e perguntas pendentes."
-        )
-    )
-    async def obter_status_tiktok_live(self) -> str:
-        """Consulta as estatísticas atuais da live no TikTok."""
-        logger_memoria.info("evento=tiktok_status_live")
-        res = await asyncio.to_thread(tiktok_manager.obter_status_live)
-        if not res.get("conectado"):
-            return "Jarvis não está conectado a nenhuma live do TikTok no momento."
-
-        tempo_min = res.get("tempo_ativo_segundos", 0) // 60
-        presentes = res.get("ultimos_presentes", [])
-        presentes_str = "; ".join(presentes) if presentes else "Nenhum presente recente"
-
-        return (
-            f"Métricas da Live de @{res.get('usuario_live')}:\n"
-            f"- Tempo de monitoramento: {tempo_min} minuto(s)\n"
-            f"- Total de comentários: {res.get('total_comentarios')}\n"
-            f"- Total de curtidas: {res.get('total_likes')}\n"
-            f"- Presentes recebidos: {res.get('total_presentes')} ({presentes_str})\n"
-            f"- Perguntas pendentes: {res.get('perguntas_pendentes')}"
-        )
-
     async def _executar_acao_unica_rotina(self, acao: dict) -> str:
         tipo = str(acao.get("tipo") or "").lower().strip()
         valor = str(acao.get("valor") or "").strip()
@@ -11576,133 +11241,6 @@ class Assistant(Agent):
             url = f"https://web.whatsapp.com/send?phone={num}&text={msg_q}" if num else "https://web.whatsapp.com"
             return await self.abrir_site(url, nome_site="WhatsApp")
         return f"Ação '{acao}' não reconhecida."
-
-    @function_tool(
-        description=(
-            "Navega de forma autônoma em sites diretamente no Chrome dedicado do JARVIS (laranja), "
-            "podendo clicar em menus, rolar páginas, ler painéis, "
-            "contratos, chamados, faturas, pedidos ou qualquer informação na tela. "
-            "Por segurança, opera em MODO LEITURA por padrão (permitir_acoes_sensiveis=False) e pausa "
-            "automaticamente se aparecer tela de login/senha, 2FA, CAPTCHA ou ação sensível (pagar, "
-            "transferir, assinar, cancelar, excluir). Só passe permitir_acoes_sensiveis=True após "
-            "confirmação explícita do usuário."
-        )
-    )
-    async def navegar_e_consultar_site(
-        self,
-        objetivo: str,
-        url: str = "",
-        permitir_acoes_sensiveis: bool = False,
-        max_passos: int = 10,
-    ) -> str:
-        resultado = await jarvis_web_agent.executar_agente_web(
-            objetivo=objetivo,
-            url=url,
-            max_passos=max_passos,
-            permitir_acoes_sensiveis=permitir_acoes_sensiveis,
-        )
-        status = resultado.get("status", "erro")
-        resumo = (resultado.get("resumo") or "").strip()
-        url_final = (resultado.get("url_final") or "").strip()
-        if status == "aguardando_usuario":
-            return f"[AGUARDANDO USUÁRIO NO CHROME] {resumo}"
-        if not resultado.get("ok"):
-            return f"[ERRO AGENTE WEB] {resumo}"
-        sufixo = f"\n(Página consultada: {url_final})" if url_final else ""
-        return f"{resumo}{sufixo}"
-
-    @function_tool(
-        description=(
-            "Verifica se o Google Chrome do usuário está conectado ao Agente Web do JARVIS via "
-            "depuração remota (CDP) e lista as abas atualmente abertas."
-        )
-    )
-    async def verificar_chrome_agente_web(self) -> str:
-        info = await jarvis_web_agent.verificar_conexao_chrome_cdp()
-        if not info.get("conectado"):
-            return f"Chrome não conectado ao Agente Web: {info.get('erro', 'erro desconhecido')}"
-        abas = info.get("abas") or []
-        titulos = [f"- {a.get('titulo') or '(sem título)'} ({a.get('url')})" for a in abas[:8]]
-        return (
-            f"Chrome conectado ao Agente Web ({info.get('total_abas', 0)} abas abertas):\n"
-            + "\n".join(titulos)
-        )
-
-    @function_tool(
-        description=(
-            "Abre ou traz para frente EXCLUSIVAMENTE o navegador Chrome dedicado do JARVIS (LARANJA), "
-            "sem nunca mexer no Chrome pessoal azul do usuário. Abre apenas UMA aba na página inicial do Google "
-            "(ou diretamente no site específico se o parâmetro url for informado). "
-            "Use SEMPRE quando o usuário disser 'abre o seu navegador', 'abre um Chrome no seu navegador', "
-            "'abre o Chrome do Jarvis', 'abre o navegador laranja' ou 'abre [site] no seu navegador'. "
-            "Chame apenas UMA única vez por pedido."
-        )
-    )
-    async def abrir_navegador_jarvis(self, url: str = "") -> str:
-        res = await jarvis_web_agent.abrir_navegador_chrome_jarvis(url=url)
-        return res.get("mensagem", "Chrome dedicado do JARVIS (laranja) aberto.")
-
-    @function_tool(
-        description=(
-            "Fecha EXCLUSIVAMENTE o navegador Chrome dedicado do JARVIS sem nunca encerrar o Chrome pessoal "
-            "do usuário. Use quando o usuário pedir para fechar o navegador do Jarvis ou fechar o navegador "
-            "após uma consulta do Agente Web."
-        )
-    )
-    async def fechar_navegador_jarvis(self) -> str:
-        res = await jarvis_web_agent.fechar_navegador_chrome_jarvis()
-        return res.get("mensagem", "Chrome dedicado do JARVIS fechado.")
-
-    @function_tool(
-        description=(
-            "Salva com criptografia nativa no Gerenciador de Credenciais do Windows (keyring) o login e a senha "
-            "de um site para que o Agente Web CDP faça login automático sem nunca expor a senha ao modelo de IA "
-            "nem gravá-la em arquivos de texto ou Git. NUNCA repita a senha em voz alta nem no texto de resposta."
-        )
-    )
-    async def salvar_credencial_site_cofre(
-        self,
-        site_ou_dominio: str,
-        usuario: str,
-        senha: str,
-        apelido: str = "",
-    ) -> str:
-        res = await asyncio.to_thread(
-            jarvis_web_agent.salvar_credencial_cofre,
-            site_ou_dominio,
-            usuario,
-            senha,
-            apelido,
-        )
-        return res.get("mensagem", "Operação concluída no Cofre do Windows.")
-
-    @function_tool(
-        description=(
-            "Lista os sites e usuários cadastrados no Cofre Seguro do Windows do JARVIS "
-            "(por segurança, nunca exibe nem retorna senhas)."
-        )
-    )
-    async def listar_sites_cofre(self) -> str:
-        itens = await asyncio.to_thread(jarvis_web_agent.listar_credenciais_cofre)
-        if not itens:
-            return "Nenhum site cadastrado ainda no Cofre Seguro do Windows."
-        linhas = [
-            f"- {i.get('apelido', i.get('dominio'))} ({i.get('dominio')}) | Usuário: {i.get('usuario')}"
-            for i in itens
-        ]
-        return "Sites cadastrados no Cofre Seguro do Windows:\n" + "\n".join(linhas)
-
-    @function_tool(
-        description=(
-            "Remove uma credencial salva no Cofre Seguro do Windows (Gerenciador de Credenciais) pelo domínio ou apelido do site."
-        )
-    )
-    async def remover_credencial_site_cofre(self, site_ou_dominio: str) -> str:
-        res = await asyncio.to_thread(
-            jarvis_web_agent.remover_credencial_cofre,
-            site_ou_dominio,
-        )
-        return res.get("mensagem", "Credencial removida.")
 
     @function_tool(
         description=(
@@ -11923,9 +11461,14 @@ class Assistant(Agent):
         )
 
         resumo_curto = str(reply_payload["resposta"] or "")[:1200]
-        if self._active_agent_session:
+        sessao_ativa = getattr(self, "_active_agent_session", None)
+        if (
+            sessao_ativa is not None
+            and getattr(sessao_ativa, "_started", True)
+            and not getattr(self, "_trocando_agente_voz", False)
+        ):
             try:
-                await self._active_agent_session.generate_reply(
+                await sessao_ativa.generate_reply(
                     instructions=(
                         f"INFORMAÇÃO DO ESPECIALISTA NO CHAT: O usuário falou no chat diretamente com o agente "
                         f"'{reply_payload['agente_nome']}', que já respondeu por escrito na tela do chat:\n"
@@ -11937,7 +11480,8 @@ class Assistant(Agent):
                     tool_choice="none",
                 )
             except Exception as erro_voz:
-                logger_memoria.warning("evento=especialista_aviso_voz status=erro motivo=%s", erro_voz)
+                if "isn't running" not in str(erro_voz).lower():
+                    logger_memoria.warning("evento=especialista_aviso_voz status=erro motivo=%s", erro_voz)
 
     @function_tool(
         description=(
@@ -12269,14 +11813,18 @@ def _handle_room_data(
             elif isinstance(anexos, list) and anexos:
                 asyncio.create_task(agent.analisar_anexos_chat(anexos=anexos, mensagem=mensagem))
         return
-    if data_packet.topic == "jarvis.active_agent":
+    if data_packet.topic == "jarvis.kb_updated":
         try:
             payload = json.loads(data_packet.data)
         except Exception:
             return
-        if payload.get("type") == "jarvis_set_active_agent":
-            agente_id = str(payload.get("agente_id") or "geral").strip().lower()
-            asyncio.create_task(agent.ativar_agente_voz(agente_id, falar_confirmacao=True))
+        if payload.get("type") == "jarvis_kb_updated":
+            agente_id = str(payload.get("agente_id") or "").strip().lower()
+            ativo_atual = str(getattr(agent, "_agente_ativo", "geral") or "geral").strip().lower()
+            if ativo_atual != "geral" and (not agente_id or agente_id == ativo_atual):
+                asyncio.create_task(
+                    agent.ativar_agente_voz(ativo_atual, falar_confirmacao=False, forcar_recarga=True)
+                )
         return
 
 
@@ -12373,9 +11921,10 @@ async def _monitorar_automacoes_agendadas(session: AgentSession, assistant: Assi
     await asyncio.sleep(8)
     ultimo_sync_drive = 0.0
     while True:
-        # Sincroniza automações + grupos com o Google Drive PESSOAL do usuário (nunca via Git)
+        # Sincroniza automações + dados locais (especialistas, lembretes, atalhos, clínica) com o Google Drive PESSOAL
         try:
             import sync_automacoes_drive
+            import sync_dados_jarvis_drive
 
             agora_mono = time.monotonic()
             if (agora_mono - ultimo_sync_drive) >= 300.0 or sync_automacoes_drive.houve_alteracao_local():
@@ -12383,6 +11932,7 @@ async def _monitorar_automacoes_agendadas(session: AgentSession, assistant: Assi
                 res_sync = await asyncio.to_thread(sync_automacoes_drive.sincronizar_automacoes)
                 if res_sync.get("synced"):
                     await assistant._publicar_automacoes_sync(abrir_painel=False)
+                await asyncio.to_thread(sync_dados_jarvis_drive.sincronizar_dados_jarvis)
         except Exception as erro_sync:
             logger_memoria.warning("evento=sync_automacoes_drive status=erro motivo=%s", erro_sync)
 
@@ -13084,7 +12634,7 @@ async def entrypoint(ctx: agents.JobContext):
                 lambda: genai.Client(
                     api_key=os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")
                 ).models.generate_content(
-                    model="gemini-2.5-flash-lite",
+                    model=MODELO_TELEFONE_TELEGRAM,
                     contents=f"Responda de forma direta em Português do Brasil ao comando remoto enviado pelo usuário ao Jarvis: {texto_cmd}",
                 ).text
             )

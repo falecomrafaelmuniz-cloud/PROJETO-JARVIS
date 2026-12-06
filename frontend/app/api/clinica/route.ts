@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
+import { ensureLocalRequest } from '@/lib/local-api-guard';
 
 export const revalidate = 0;
 
@@ -56,6 +57,8 @@ function runClinicaCli(payload: Record<string, unknown>): Promise<Record<string,
 }
 
 export async function GET(req: NextRequest) {
+  const denied = ensureLocalRequest(req);
+  if (denied) return denied;
   const { searchParams } = new URL(req.url);
   const action = searchParams.get('action') || 'resumo';
   const payload: Record<string, unknown> = { action };
@@ -74,6 +77,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const denied = ensureLocalRequest(req);
+  if (denied) return denied;
   try {
     const body = (await req.json()) as Record<string, unknown>;
     const data = await runClinicaCli(body);

@@ -1,0 +1,140 @@
+"""Ferramentas de Navegação Autônoma (Chrome JARVIS) e Cofre do Windows extraídas de agent.py."""
+
+from __future__ import annotations
+
+import asyncio
+
+from livekit.agents import function_tool
+
+import jarvis_web_agent
+
+
+class WebCofreToolsMixin:
+    """Mixin com controle do Chrome dedicado do JARVIS e Cofre criptografado do Windows."""
+
+    @function_tool(
+        description=(
+            "Navega de forma autônoma em sites diretamente no Chrome dedicado do JARVIS (laranja), "
+            "podendo clicar em menus, rolar páginas, ler painéis, "
+            "contratos, chamados, faturas, pedidos ou qualquer informação na tela. "
+            "Por segurança, opera em MODO LEITURA por padrão (permitir_acoes_sensiveis=False) e pausa "
+            "automaticamente se aparecer tela de login/senha, 2FA, CAPTCHA ou ação sensível (pagar, "
+            "transferir, assinar, cancelar, excluir). Só passe permitir_acoes_sensiveis=True após "
+            "confirmação explícita do usuário."
+        )
+    )
+    async def navegar_e_consultar_site(
+        self,
+        objetivo: str,
+        url: str = "",
+        permitir_acoes_sensiveis: bool = False,
+        max_passos: int = 10,
+    ) -> str:
+        resultado = await jarvis_web_agent.executar_agente_web(
+            objetivo=objetivo,
+            url=url,
+            max_passos=max_passos,
+            permitir_acoes_sensiveis=permitir_acoes_sensiveis,
+        )
+        status = resultado.get("status", "erro")
+        resumo = (resultado.get("resumo") or "").strip()
+        url_final = (resultado.get("url_final") or "").strip()
+        if status == "aguardando_usuario":
+            return f"[AGUARDANDO USUÁRIO NO CHROME] {resumo}"
+        if not resultado.get("ok"):
+            return f"[ERRO AGENTE WEB] {resumo}"
+        sufixo = f"\n(Página consultada: {url_final})" if url_final else ""
+        return f"{resumo}{sufixo}"
+
+    @function_tool(
+        description=(
+            "Verifica se o Google Chrome do usuário está conectado ao Agente Web do JARVIS via "
+            "depuração remota (CDP) e lista as abas atualmente abertas."
+        )
+    )
+    async def verificar_chrome_agente_web(self) -> str:
+        info = await jarvis_web_agent.verificar_conexao_chrome_cdp()
+        if not info.get("conectado"):
+            return f"Chrome não conectado ao Agente Web: {info.get('erro', 'erro desconhecido')}"
+        abas = info.get("abas") or []
+        titulos = [f"- {a.get('titulo') or '(sem título)'} ({a.get('url')})" for a in abas[:8]]
+        return (
+            f"Chrome conectado ao Agente Web ({info.get('total_abas', 0)} abas abertas):\n"
+            + "\n".join(titulos)
+        )
+
+    @function_tool(
+        description=(
+            "Abre ou traz para frente EXCLUSIVAMENTE o navegador Chrome dedicado do JARVIS (LARANJA), "
+            "sem nunca mexer no Chrome pessoal azul do usuário. Abre apenas UMA aba na página inicial do Google "
+            "(ou diretamente no site específico se o parâmetro url for informado). "
+            "Use SEMPRE quando o usuário disser 'abre o seu navegador', 'abre um Chrome no seu navegador', "
+            "'abre o Chrome do Jarvis', 'abre o navegador laranja' ou 'abre [site] no seu navegador'. "
+            "Chame apenas UMA única vez por pedido."
+        )
+    )
+    async def abrir_navegador_jarvis(self, url: str = "") -> str:
+        res = await jarvis_web_agent.abrir_navegador_chrome_jarvis(url=url)
+        return res.get("mensagem", "Chrome dedicado do JARVIS (laranja) aberto.")
+
+    @function_tool(
+        description=(
+            "Fecha EXCLUSIVAMENTE o navegador Chrome dedicado do JARVIS sem nunca encerrar o Chrome pessoal "
+            "do usuário. Use quando o usuário pedir para fechar o navegador do Jarvis ou fechar o navegador "
+            "após uma consulta do Agente Web."
+        )
+    )
+    async def fechar_navegador_jarvis(self) -> str:
+        res = await jarvis_web_agent.fechar_navegador_chrome_jarvis()
+        return res.get("mensagem", "Chrome dedicado do JARVIS fechado.")
+
+    @function_tool(
+        description=(
+            "Salva com criptografia nativa no Gerenciador de Credenciais do Windows (keyring) o login e a senha "
+            "de um site para que o Agente Web CDP faça login automático sem nunca expor a senha ao modelo de IA "
+            "nem gravá-la em arquivos de texto ou Git. NUNCA repita a senha em voz alta nem no texto de resposta."
+        )
+    )
+    async def salvar_credencial_site_cofre(
+        self,
+        site_ou_dominio: str,
+        usuario: str,
+        senha: str,
+        apelido: str = "",
+    ) -> str:
+        res = await asyncio.to_thread(
+            jarvis_web_agent.salvar_credencial_cofre,
+            site_ou_dominio,
+            usuario,
+            senha,
+            apelido,
+        )
+        return res.get("mensagem", "Operação concluída no Cofre do Windows.")
+
+    @function_tool(
+        description=(
+            "Lista os sites e usuários cadastrados no Cofre Seguro do Windows do JARVIS "
+            "(por segurança, nunca exibe nem retorna senhas)."
+        )
+    )
+    async def listar_sites_cofre(self) -> str:
+        itens = await asyncio.to_thread(jarvis_web_agent.listar_credenciais_cofre)
+        if not itens:
+            return "Nenhum site cadastrado ainda no Cofre Seguro do Windows."
+        linhas = [
+            f"- {i.get('apelido', i.get('dominio'))} ({i.get('dominio')}) | Usuário: {i.get('usuario')}"
+            for i in itens
+        ]
+        return "Sites cadastrados no Cofre Seguro do Windows:\n" + "\n".join(linhas)
+
+    @function_tool(
+        description=(
+            "Remove uma credencial salva no Cofre Seguro do Windows (Gerenciador de Credenciais) pelo domínio ou apelido do site."
+        )
+    )
+    async def remover_credencial_site_cofre(self, site_ou_dominio: str) -> str:
+        res = await asyncio.to_thread(
+            jarvis_web_agent.remover_credencial_cofre,
+            site_ou_dominio,
+        )
+        return res.get("mensagem", "Credencial removida.")

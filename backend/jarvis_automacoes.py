@@ -26,6 +26,7 @@ from google_workspace import (
     GoogleWorkspaceError,
     google_workspace,
 )
+import usuario_perfil
 
 FUSO_BRASILIA = ZoneInfo("America/Sao_Paulo")
 ARQUIVO_BANCO_TAREFAS = os.path.join(
@@ -294,7 +295,7 @@ def _desbloquear_pdf_se_protegido(
     senha_configurada: str = "",
 ) -> tuple[bytes, bool]:
     """Verifica se o PDF possui senha; se tiver, destrava com a senha da automação
-    (ou senhas padrão de CPF como '2138' / '879') e retorna o PDF já desbloqueado (sem senha)."""
+    (ou senhas padrão definidas no perfil local do usuário) e retorna o PDF desbloqueado."""
     if pypdf is None or not dados_bytes.startswith(b"%PDF"):
         return dados_bytes, False
 
@@ -310,8 +311,8 @@ def _desbloquear_pdf_se_protegido(
                 if p and p not in candidatas:
                     candidatas.append(p)
 
-        # Fallbacks inteligentes (4 primeiros dígitos ou 3 últimos dígitos do CPF informados pelo usuário)
-        for padrao in ("2138", "879", ""):
+        # Fallbacks definidos exclusivamente no perfil local (usuario_perfil.json / .env)
+        for padrao in usuario_perfil.obter_senhas_pdf_padrao():
             if padrao not in candidatas:
                 candidatas.append(padrao)
 

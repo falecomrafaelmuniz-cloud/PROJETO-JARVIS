@@ -109,14 +109,15 @@ export function ClockWidget({ isOpen = true, onClose }: ClockWidgetProps = {}) {
     }
   }, []);
 
-  // Atualiza relógio com precisão a cada segundo
+  // Atualiza relógio com precisão a cada segundo apenas quando o widget está visível
   useEffect(() => {
+    if (!isOpen) return;
     setCurrentDate(new Date());
     const interval = window.setInterval(() => {
       setCurrentDate(new Date());
     }, 1000);
     return () => window.clearInterval(interval);
-  }, []);
+  }, [isOpen]);
 
   const toggleCompact = () => {
     setIsCompact((prev) => {

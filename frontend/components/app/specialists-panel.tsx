@@ -5,6 +5,7 @@ import { RoomEvent } from 'livekit-client';
 import {
   Brain,
   Check,
+  CloudUpload,
   Edit3,
   ExternalLink,
   Eye,
@@ -30,100 +31,13 @@ import { useRoomContext } from '@livekit/components-react';
 import { PanelHeaderControls, usePanelMinimized } from '@/components/app/panel-header-controls';
 import { useDraggableFloating } from '@/hooks/use-draggable-floating';
 import { cn } from '@/lib/shadcn/utils';
-
-interface SpecialistMeta {
-  id: string;
-  nome: string;
-  shortLabel: string;
-  voz: string;
-  descricao: string;
-  dotClass: string;
-  badgeClass: string;
-}
-
-const SPECIALISTS_LIST: SpecialistMeta[] = [
-  {
-    id: 'clinica',
-    nome: 'Clínica Odonto',
-    shortLabel: 'Clínica',
-    voz: 'Aoede',
-    descricao: 'Prontuários, orçamentos, exames, protocolos clínicos, agenda e IR.',
-    dotClass: 'bg-emerald-400',
-    badgeClass: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200',
-  },
-  {
-    id: 'saude',
-    nome: 'Saúde',
-    shortLabel: 'Saúde',
-    voz: 'Kore',
-    descricao: 'Exames laboratoriais, bulas, protocolos clínicos e visão multidisciplinar.',
-    dotClass: 'bg-teal-400',
-    badgeClass: 'border-teal-400/40 bg-teal-500/15 text-teal-200',
-  },
-  {
-    id: 'advogado',
-    nome: 'Advogado',
-    shortLabel: 'Advogado',
-    voz: 'Orus',
-    descricao: 'Contratos, TCLE, Cível, Trabalhista, Consumidor e notificações.',
-    dotClass: 'bg-amber-400',
-    badgeClass: 'border-amber-400/40 bg-amber-500/15 text-amber-200',
-  },
-  {
-    id: 'trader',
-    nome: 'Trader CME & B3',
-    shortLabel: 'Trader',
-    voz: 'Fenrir',
-    descricao: 'Mini Dólar, Índice, gráficos, setup operacional, macro e risco.',
-    dotClass: 'bg-orange-400',
-    badgeClass: 'border-orange-400/40 bg-orange-500/15 text-orange-200',
-  },
-  {
-    id: 'investimentos',
-    nome: 'Investimentos',
-    shortLabel: 'Investimentos',
-    voz: 'Algieba',
-    descricao: 'Carteira, Renda Fixa, Ações, FIIs, dólar e planejamento financeiro.',
-    dotClass: 'bg-cyan-400',
-    badgeClass: 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200',
-  },
-  {
-    id: 'comunicacao',
-    nome: 'Comunicação',
-    shortLabel: 'Comunicação',
-    voz: 'Zephyr',
-    descricao: 'WhatsApp e Gmail: triagem, prioridades e redação de respostas.',
-    dotClass: 'bg-sky-400',
-    badgeClass: 'border-sky-400/40 bg-sky-500/15 text-sky-200',
-  },
-  {
-    id: 'pesquisa',
-    nome: 'Pesquisa & Docs',
-    shortLabel: 'Pesquisa',
-    voz: 'Sadaltager',
-    descricao: 'Chrome do JARVIS, investigações na web, PDFs e Google Drive.',
-    dotClass: 'bg-indigo-400',
-    badgeClass: 'border-indigo-400/40 bg-indigo-500/15 text-indigo-200',
-  },
-  {
-    id: 'marketing',
-    nome: 'Marketing',
-    shortLabel: 'Marketing',
-    voz: 'Leda',
-    descricao: 'TikTok Live, roteiros virais, copywriting, funil e vendas.',
-    dotClass: 'bg-pink-400',
-    badgeClass: 'border-pink-400/40 bg-pink-500/15 text-pink-200',
-  },
-  {
-    id: 'dev',
-    nome: 'Dev / Antigravity',
-    shortLabel: 'Dev',
-    voz: 'Rasalgethi',
-    descricao: 'Código-fonte do JARVIS, arquitetura, diagnóstico e especificações.',
-    dotClass: 'bg-violet-400',
-    badgeClass: 'border-violet-400/40 bg-violet-500/15 text-violet-200',
-  },
-];
+import {
+  type CustomAgentRecord,
+  GEMINI_VOICES_LIST,
+  mergeSpecialistsWithCustom,
+  SPECIALIST_COLOR_CLASSES,
+  type SpecialistCatalogItem,
+} from '@/lib/specialists-catalog';
 
 interface CardFileItem {
   id: string;
@@ -188,9 +102,21 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
   const [activeVoiceAgent, setActiveVoiceAgent] = useState<string>('geral');
   const [tab, setTab] = useState<'cards' | 'sites'>('cards');
   const [buckets, setBuckets] = useState<Record<string, AgentBucket>>({});
+  const [customAgents, setCustomAgents] = useState<CustomAgentRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [syncingDrive, setSyncingDrive] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ text: string; isError?: boolean } | null>(null);
+
+  // Estado do formulário de Novo Especialista Customizado
+  const [agentFormOpen, setAgentFormOpen] = useState(false);
+  const [editingCustomId, setEditingCustomId] = useState<string | null>(null);
+  const [agentFormName, setAgentFormName] = useState('');
+  const [agentFormDesc, setAgentFormDesc] = useState('');
+  const [agentFormInstr, setAgentFormInstr] = useState('');
+  const [agentFormVoice, setAgentFormVoice] = useState('Orus');
+  const [agentFormColor, setAgentFormColor] = useState('cyan');
+  const [agentFormMode, setAgentFormMode] = useState<'auto' | 'rapido' | 'profundo'>('auto');
 
   // Estado do formulário de Card
   const [cardFormOpen, setCardFormOpen] = useState(false);
@@ -215,18 +141,42 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
   const [sitePassword, setSitePassword] = useState('');
   const [showSitePassword, setShowSitePassword] = useState(false);
 
+  const specialistsList: SpecialistCatalogItem[] = mergeSpecialistsWithCustom(customAgents, false);
+
   const flashStatus = useCallback((text: string, isError = false) => {
     setStatusMsg({ text, isError });
     setTimeout(() => setStatusMsg(null), 4500);
   }, []);
+
+  const notifyKbUpdated = useCallback(
+    (agentId: string) => {
+      window.dispatchEvent(new CustomEvent('jarvis:specialists-updated'));
+      if (room?.localParticipant) {
+        const payload = JSON.stringify({
+          type: 'jarvis_kb_updated',
+          agente_id: agentId,
+        });
+        room.localParticipant
+          .publishData(new TextEncoder().encode(payload), {
+            reliable: true,
+            topic: 'jarvis.kb_updated',
+          })
+          .catch(() => {});
+      }
+    },
+    [room]
+  );
 
   const fetchKnowledge = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetch('/api/specialists', { cache: 'no-store' });
       const data = await res.json();
-      if (res.ok && data?.ok && data.agents) {
-        setBuckets(data.agents as Record<string, AgentBucket>);
+      if (res.ok && data?.ok) {
+        if (data.agents) setBuckets(data.agents as Record<string, AgentBucket>);
+        if (Array.isArray(data.customAgents)) {
+          setCustomAgents(data.customAgents as CustomAgentRecord[]);
+        }
       }
     } catch {
       flashStatus('Falha ao carregar base dos especialistas.', true);
@@ -275,13 +225,13 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
 
   const switchVoiceAgent = useCallback(
     (targetAgentId: string) => {
-      const spec = SPECIALISTS_LIST.find((s) => s.id === targetAgentId);
+      const spec = specialistsList.find((s) => s.id === targetAgentId);
       setActiveVoiceAgent(targetAgentId);
       window.dispatchEvent(
         new CustomEvent('jarvis:active-agent-ui', {
           detail: {
             agentId: targetAgentId,
-            voiceName: targetAgentId === 'geral' ? '' : spec?.voz || '',
+            voiceName: targetAgentId === 'geral' ? '' : spec?.voiceName || '',
           },
         })
       );
@@ -300,15 +250,130 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
       flashStatus(
         targetAgentId === 'geral'
           ? 'Voz e chat retornados para o JARVIS Maestro.'
-          : `Voz e chat conectados ao especialista ${spec?.nome || targetAgentId} (${spec?.voz || ''}).`
+          : `Voz e chat conectados ao especialista ${spec?.label || targetAgentId} (${spec?.voiceName || ''}).`
       );
     },
-    [room, flashStatus]
+    [room, flashStatus, specialistsList]
   );
 
   const selectedSpec =
-    SPECIALISTS_LIST.find((s) => s.id === selectedAgentId) ?? SPECIALISTS_LIST[0];
+    specialistsList.find((s) => s.id === selectedAgentId) ?? specialistsList[0];
   const currentBucket: AgentBucket = buckets[selectedSpec.id] ?? { cards: [], sites: [] };
+
+  const openNewAgentForm = () => {
+    setEditingCustomId(null);
+    setAgentFormName('');
+    setAgentFormDesc('');
+    setAgentFormInstr('');
+    setAgentFormVoice('Orus');
+    setAgentFormColor('cyan');
+    setAgentFormMode('auto');
+    setAgentFormOpen(true);
+  };
+
+  const openEditCustomAgentForm = (spec: SpecialistCatalogItem) => {
+    if (!spec.custom) return;
+    setEditingCustomId(spec.id);
+    setAgentFormName(spec.label);
+    setAgentFormDesc(spec.description);
+    setAgentFormInstr(spec.instructions || '');
+    setAgentFormVoice(spec.voiceName || 'Orus');
+    setAgentFormColor(spec.cor || 'cyan');
+    setAgentFormMode(spec.modoPadrao || 'auto');
+    setAgentFormOpen(true);
+  };
+
+  const handleSaveCustomAgent = async () => {
+    if (!agentFormName.trim()) {
+      flashStatus('Informe o nome do novo especialista.', true);
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await fetch('/api/specialists', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'save_custom_agent',
+          agentId: editingCustomId || undefined,
+          nome: agentFormName.trim(),
+          descricao: agentFormDesc.trim(),
+          instrucoes: agentFormInstr.trim(),
+          voz: agentFormVoice,
+          cor: agentFormColor,
+          modo_padrao: agentFormMode,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ok) {
+        flashStatus(data?.error || 'Falha ao salvar especialista personalizado.', true);
+        return;
+      }
+      const savedId = String(data.agent?.id || selectedSpec.id);
+      setAgentFormOpen(false);
+      await fetchKnowledge();
+      setSelectedAgentId(savedId);
+      notifyKbUpdated(savedId);
+      flashStatus(
+        editingCustomId
+          ? `Especialista "${agentFormName.trim()}" atualizado!`
+          : `Novo especialista "${agentFormName.trim()}" criado e pronto para voz e chat!`
+      );
+    } catch {
+      flashStatus('Erro ao salvar especialista personalizado.', true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteCustomAgent = async (agentId: string, label: string) => {
+    setSaving(true);
+    try {
+      const res = await fetch('/api/specialists', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete_custom_agent', agentId }),
+      });
+      if (res.ok) {
+        if (selectedAgentId === agentId) setSelectedAgentId('clinica');
+        if (activeVoiceAgent === agentId) switchVoiceAgent('geral');
+        await fetchKnowledge();
+        notifyKbUpdated('geral');
+        flashStatus(`Especialista "${label}" removido.`);
+      }
+    } catch {
+      flashStatus('Erro ao excluir especialista personalizado.', true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSyncDrive = async () => {
+    setSyncingDrive(true);
+    try {
+      const res = await fetch('/api/specialists', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'sync_drive' }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ok) {
+        flashStatus(data?.error || 'Falha ao sincronizar com o Drive.', true);
+        return;
+      }
+      await fetchKnowledge();
+      notifyKbUpdated(selectedSpec.id);
+      flashStatus(
+        data.sync?.synced === false
+          ? 'Google Drive não conectado neste PC ainda.'
+          : 'Conhecimento, especialistas, lembretes e atalhos sincronizados com seu Google Drive!'
+      );
+    } catch {
+      flashStatus('Erro de rede ao sincronizar com o Drive.', true);
+    } finally {
+      setSyncingDrive(false);
+    }
+  };
 
   const resetCardForm = () => {
     setCardFormOpen(false);
@@ -377,10 +442,11 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
       }
       resetCardForm();
       await fetchKnowledge();
+      notifyKbUpdated(selectedSpec.id);
       flashStatus(
         editingCardId
-          ? 'Card atualizado e indexado para o especialista!'
-          : 'Novo aprendizado salvo! O especialista já pode usar este conteúdo.'
+          ? 'Card atualizado e indexado no RAG para o especialista!'
+          : 'Novo aprendizado salvo e indexado no RAG!'
       );
     } catch {
       flashStatus('Erro de rede ao salvar card.', true);
@@ -407,6 +473,7 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
         return;
       }
       await fetchKnowledge();
+      notifyKbUpdated(selectedSpec.id);
       flashStatus(`${files.length} arquivo(s) adicionado(s) e indexado(s) no card!`);
     } catch {
       flashStatus('Erro ao enviar arquivo para o card.', true);
@@ -430,6 +497,7 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
       });
       if (res.ok) {
         await fetchKnowledge();
+        notifyKbUpdated(selectedSpec.id);
       }
     } catch {}
   };
@@ -447,6 +515,7 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
       });
       if (res.ok) {
         await fetchKnowledge();
+        notifyKbUpdated(selectedSpec.id);
         flashStatus('Card removido.');
       }
     } catch {
@@ -517,6 +586,7 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
       }
       resetSiteForm();
       await fetchKnowledge();
+      notifyKbUpdated(selectedSpec.id);
       flashStatus(
         data.vaultMessage || 'Site cadastrado! O especialista já pode acessá-lo no Chrome do JARVIS.'
       );
@@ -541,6 +611,7 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
       });
       if (res.ok) {
         await fetchKnowledge();
+        notifyKbUpdated(selectedSpec.id);
         flashStatus('Site removido da lista do especialista.');
       }
     } catch {
@@ -589,7 +660,7 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
         reliable: true,
         topic: 'jarvis.chat_specialist',
       });
-      flashStatus(`Missão enviada para ${selectedSpec.nome} consultar ${site.nome} agora!`);
+      flashStatus(`Missão enviada para ${selectedSpec.label} consultar ${site.nome} agora!`);
     } catch {
       flashStatus('Falha ao enviar missão para o especialista.', true);
     }
@@ -651,7 +722,7 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
             >
               <Mic className="size-3 animate-pulse" />
               <span>
-                No ar: {SPECIALISTS_LIST.find((s) => s.id === activeVoiceAgent)?.shortLabel || activeVoiceAgent}
+                No ar: {specialistsList.find((s) => s.id === activeVoiceAgent)?.shortLabel || activeVoiceAgent}
               </span>
               <span className="ml-0.5 text-white/60">· Voltar p/ Jarvis</span>
             </button>
@@ -661,6 +732,17 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
               JARVIS Maestro ativo
             </span>
           )}
+
+          <button
+            type="button"
+            disabled={syncingDrive}
+            onClick={() => void handleSyncDrive()}
+            title="Sincronizar especialistas, cards, sites, lembretes e atalhos com o seu Google Drive privado"
+            className="inline-flex h-6 items-center gap-1 rounded-md border border-cyan-300/20 bg-cyan-400/10 px-2 text-[10px] font-medium text-cyan-200/90 hover:border-cyan-300/45 hover:bg-cyan-400/20 disabled:opacity-50 transition cursor-pointer"
+          >
+            <CloudUpload className={cn('size-3', syncingDrive && 'animate-pulse')} />
+            <span className="hidden sm:inline">Sync Drive</span>
+          </button>
 
           <button
             type="button"
@@ -682,19 +764,29 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
       {/* Corpo em 2 colunas */}
       {!minimized && (
         <div className="flex min-h-0 flex-1 flex-col md:flex-row overflow-hidden" data-no-drag="true">
-          {/* Coluna Esquerda: Lista dos 9 Especialistas */}
-          <div className="w-full md:w-[235px] shrink-0 border-b md:border-b-0 md:border-r border-cyan-500/15 bg-black/35 p-2.5 overflow-y-auto max-h-[190px] md:max-h-none space-y-1.5">
-            {SPECIALISTS_LIST.map((spec) => {
+          {/* Coluna Esquerda: Lista dos Especialistas (Nativos + Customizados) */}
+          <div className="w-full md:w-[235px] shrink-0 border-b md:border-b-0 md:border-r border-cyan-500/15 bg-black/35 p-2.5 overflow-y-auto max-h-[210px] md:max-h-none space-y-1.5">
+            <button
+              type="button"
+              onClick={openNewAgentForm}
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-cyan-400/45 bg-cyan-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/20 transition cursor-pointer mb-1.5"
+            >
+              <Plus className="size-3.5" />
+              Novo Especialista
+            </button>
+
+            {specialistsList.map((spec) => {
               const bucket = buckets[spec.id];
               const cardsCount = bucket?.cards?.length || 0;
               const sitesCount = bucket?.sites?.length || 0;
-              const isSelected = spec.id === selectedSpec.id;
+              const isSelected = spec.id === selectedSpec.id && !agentFormOpen;
               const isVoiceActive = activeVoiceAgent === spec.id;
 
               return (
                 <div
                   key={spec.id}
                   onClick={() => {
+                    setAgentFormOpen(false);
                     setSelectedAgentId(spec.id);
                     resetCardForm();
                     resetSiteForm();
@@ -709,7 +801,7 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
                   <div className="flex items-center justify-between gap-1.5">
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span className={cn('size-2 shrink-0 rounded-full', spec.dotClass)} />
-                      <span className="truncate text-xs font-semibold text-white">{spec.nome}</span>
+                      <span className="truncate text-xs font-semibold text-white">{spec.label}</span>
                     </div>
                     <button
                       type="button"
@@ -720,7 +812,7 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
                       title={
                         isVoiceActive
                           ? 'Clique para voltar ao JARVIS Maestro'
-                          : `Falar ao vivo com ${spec.nome} (voz ${spec.voz})`
+                          : `Falar ao vivo com ${spec.label} (voz ${spec.voiceName})`
                       }
                       className={cn(
                         'inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold transition cursor-pointer',
@@ -730,7 +822,7 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
                       )}
                     >
                       <Mic className="size-2.5" />
-                      {isVoiceActive ? 'NO AR' : spec.voz}
+                      {isVoiceActive ? 'NO AR' : spec.voiceName}
                     </button>
                   </div>
 
@@ -738,9 +830,16 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
                     <span>
                       🧠 {cardsCount} {cardsCount === 1 ? 'card' : 'cards'}
                     </span>
-                    <span>
-                      🌐 {sitesCount} {sitesCount === 1 ? 'site' : 'sites'}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {spec.custom && (
+                        <span className="rounded bg-white/10 px-1 text-[8px] uppercase text-cyan-200">
+                          Custom
+                        </span>
+                      )}
+                      <span>
+                        🌐 {sitesCount} {sitesCount === 1 ? 'site' : 'sites'}
+                      </span>
+                    </div>
                   </div>
                 </div>
               );
@@ -749,22 +848,158 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
 
           {/* Coluna Direita: Estação do Especialista Selecionado */}
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3.5">
+            {agentFormOpen ? (
+              <div className="flex-1 overflow-y-auto pr-1 space-y-3">
+                <div className="rounded-xl border border-cyan-400/35 bg-zinc-950/90 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-cyan-200">
+                      {editingCustomId ? 'Editar Especialista Personalizado' : 'Criar Novo Especialista'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAgentFormOpen(false)}
+                      className="text-white/50 hover:text-white cursor-pointer"
+                    >
+                      <X className="size-4" />
+                    </button>
+                  </div>
+
+                  <input
+                    type="text"
+                    value={agentFormName}
+                    onChange={(e) => setAgentFormName(e.target.value)}
+                    placeholder="Nome (ex: Contador Fiscal, Professor de Inglês, Personal Trainer)"
+                    className="w-full rounded-lg border border-white/15 bg-black/60 px-2.5 py-1.5 text-xs text-white placeholder:text-white/40 focus:border-cyan-400/60 focus:outline-none"
+                  />
+
+                  <input
+                    type="text"
+                    value={agentFormDesc}
+                    onChange={(e) => setAgentFormDesc(e.target.value)}
+                    placeholder="Resumo da especialidade (ex: Imposto de Renda, contabilidade médica e Carnê-Leão)"
+                    className="w-full rounded-lg border border-white/15 bg-black/60 px-2.5 py-1.5 text-xs text-white placeholder:text-white/40 focus:border-cyan-400/60 focus:outline-none"
+                  />
+
+                  <textarea
+                    rows={4}
+                    value={agentFormInstr}
+                    onChange={(e) => setAgentFormInstr(e.target.value)}
+                    placeholder="Personalidade, regras de atuação e foco técnico deste especialista..."
+                    className="w-full rounded-lg border border-white/15 bg-black/60 px-2.5 py-2 text-xs text-white placeholder:text-white/40 focus:border-cyan-400/60 focus:outline-none resize-y"
+                  />
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label className="mb-1 block text-[10px] text-white/60">Voz Gemini</label>
+                      <select
+                        value={agentFormVoice}
+                        onChange={(e) => setAgentFormVoice(e.target.value)}
+                        className="w-full rounded-lg border border-white/15 bg-black/70 px-2 py-1.5 text-xs text-white focus:border-cyan-400/60 focus:outline-none [&_option]:bg-zinc-950"
+                      >
+                        {GEMINI_VOICES_LIST.map((v) => (
+                          <option key={v} value={v}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[10px] text-white/60">Cor</label>
+                      <select
+                        value={agentFormColor}
+                        onChange={(e) => setAgentFormColor(e.target.value)}
+                        className="w-full rounded-lg border border-white/15 bg-black/70 px-2 py-1.5 text-xs text-white focus:border-cyan-400/60 focus:outline-none [&_option]:bg-zinc-950"
+                      >
+                        {Object.entries(SPECIALIST_COLOR_CLASSES).map(([k, info]) => (
+                          <option key={k} value={k}>
+                            {info.colorName}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[10px] text-white/60">Modo padrão</label>
+                      <select
+                        value={agentFormMode}
+                        onChange={(e) =>
+                          setAgentFormMode(e.target.value as 'auto' | 'rapido' | 'profundo')
+                        }
+                        className="w-full rounded-lg border border-white/15 bg-black/70 px-2 py-1.5 text-xs text-white focus:border-cyan-400/60 focus:outline-none [&_option]:bg-zinc-950"
+                      >
+                        <option value="auto">Auto</option>
+                        <option value="rapido">Rápido (Flash)</option>
+                        <option value="profundo">Profundo (Pro)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setAgentFormOpen(false)}
+                      className="rounded-lg border border-white/15 px-3 py-1.5 text-[11px] text-white/70 hover:text-white cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void handleSaveCustomAgent()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/50 bg-cyan-500/25 px-3 py-1.5 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/35 disabled:opacity-50 cursor-pointer"
+                    >
+                      {saving ? (
+                        <>
+                          <Loader2 className="size-3.5 animate-spin" />
+                          Salvando...
+                        </>
+                      ) : (
+                        <>
+                          <Check className="size-3.5" />
+                          Salvar Especialista
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <>
             {/* Cabeçalho do especialista selecionado */}
             <div className="flex flex-wrap items-start justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 mb-3">
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className={cn('size-2.5 rounded-full', selectedSpec.dotClass)} />
-                  <h4 className="text-sm font-bold text-white">{selectedSpec.nome}</h4>
+                  <h4 className="text-sm font-bold text-white">{selectedSpec.label}</h4>
                   <span
                     className={cn(
                       'rounded-full border px-2 py-0.5 text-[10px] font-medium',
                       selectedSpec.badgeClass
                     )}
                   >
-                    Voz: {selectedSpec.voz}
+                    Voz: {selectedSpec.voiceName}
                   </span>
+                  {selectedSpec.custom && (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openEditCustomAgentForm(selectedSpec)}
+                        title="Editar especialista personalizado"
+                        className="inline-flex h-5 w-5 items-center justify-center rounded border border-white/15 bg-white/5 text-white/70 hover:text-white cursor-pointer"
+                      >
+                        <Edit3 className="size-2.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteCustomAgent(selectedSpec.id, selectedSpec.label)}
+                        title="Excluir especialista personalizado"
+                        className="inline-flex h-5 w-5 items-center justify-center rounded border border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                      >
+                        <Trash2 className="size-2.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <p className="mt-1 text-[11px] text-white/65">{selectedSpec.descricao}</p>
+                <p className="mt-1 text-[11px] text-white/65">{selectedSpec.description}</p>
               </div>
 
               <button
@@ -886,8 +1121,8 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-semibold text-cyan-200">
                           {editingCardId
-                            ? `Editando card em ${selectedSpec.nome}`
-                            : `Novo card de aprendizado para ${selectedSpec.nome}`}
+                            ? `Editando card em ${selectedSpec.label}`
+                            : `Novo card de aprendizado para ${selectedSpec.label}`}
                         </span>
                         <button
                           type="button"
@@ -1066,7 +1301,7 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
                     <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-white/15 bg-white/[0.02] px-4 py-8 text-center">
                       <Brain className="size-8 text-cyan-400/50 mb-2" />
                       <p className="text-xs font-medium text-white/80">
-                        Nenhum card de aprendizado ainda para {selectedSpec.nome}.
+                        Nenhum card de aprendizado ainda para {selectedSpec.label}.
                       </p>
                       <p className="mt-1 max-w-md text-[11px] text-white/50">
                         Clique em <strong>+ Novo Card</strong> para escrever instruções personalizadas e subir qualquer arquivo (PDFs, planilhas, documentos, prints, áudios) para torná-lo especialista na sua rotina.
@@ -1194,8 +1429,8 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-semibold text-cyan-200">
                           {editingSiteId
-                            ? `Editar site de ${selectedSpec.nome}`
-                            : `Adicionar site para ${selectedSpec.nome} consultar`}
+                            ? `Editar site de ${selectedSpec.label}`
+                            : `Adicionar site para ${selectedSpec.label} consultar`}
                         </span>
                         <button
                           type="button"
@@ -1304,7 +1539,7 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
                     <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-white/15 bg-white/[0.02] px-4 py-8 text-center">
                       <Globe className="size-8 text-cyan-400/50 mb-2" />
                       <p className="text-xs font-medium text-white/80">
-                        Nenhum site cadastrado ainda para {selectedSpec.nome}.
+                        Nenhum site cadastrado ainda para {selectedSpec.label}.
                       </p>
                       <p className="mt-1 max-w-md text-[11px] text-white/50">
                         Adicione portais, dashboards ou sistemas com usuário e senha salvos com segurança no Cofre do Windows para este especialista consultar direto no Chrome dedicado do JARVIS.
@@ -1388,6 +1623,8 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
                 </>
               )}
             </div>
+              </>
+            )}
           </div>
         </div>
       )}

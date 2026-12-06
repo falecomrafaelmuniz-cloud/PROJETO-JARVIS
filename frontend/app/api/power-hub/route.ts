@@ -3,6 +3,7 @@ import { execFile } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { promisify } from 'util';
+import { ensureLocalRequest } from '@/lib/local-api-guard';
 
 const execFileAsync = promisify(execFile);
 
@@ -108,7 +109,9 @@ function readRotinas(): RoutineItem[] {
   return DEFAULT_ROTINAS;
 }
 
-export async function GET() {
+export async function GET(req: Request) {
+  const denied = ensureLocalRequest(req);
+  if (denied) return denied;
   const config = readPowerConfig();
   const rotinas = readRotinas();
   return NextResponse.json({
@@ -124,6 +127,8 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const denied = ensureLocalRequest(request);
+  if (denied) return denied;
   try {
     const body = await request.json();
     const action = String(body?.action || 'save_config');

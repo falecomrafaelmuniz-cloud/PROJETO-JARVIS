@@ -51,12 +51,7 @@ _PW_MODE: str = ""
 _LAST_JARVIS_OPEN_KEY: str = ""
 _LAST_JARVIS_OPEN_AT: float = 0.0
 
-_MODELOS_WEB_AGENT_PADRAO = (
-    "gemini-3.5-flash-lite",
-    "gemini-2.5-flash",
-    "gemini-flash-latest",
-    "gemini-3.8-flash",
-)
+from modelos_config import MODELOS_WEB_AGENT as _MODELOS_WEB_AGENT_PADRAO
 
 _PADRAO_ACAO_SENSIVEL = re.compile(
     r"\b("

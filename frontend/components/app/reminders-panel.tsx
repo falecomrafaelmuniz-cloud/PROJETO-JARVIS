@@ -83,15 +83,10 @@ export function RemindersPanel({ isOpen, onClose, onOpenRequest }: RemindersPane
   }, []);
 
   useEffect(() => {
+    if (!isOpen) return;
     fetchReminders();
     const timer = window.setInterval(fetchReminders, 60_000);
     return () => window.clearInterval(timer);
-  }, [fetchReminders]);
-
-  useEffect(() => {
-    if (isOpen) {
-      fetchReminders();
-    }
   }, [isOpen, fetchReminders]);
 
   useEffect(() => {

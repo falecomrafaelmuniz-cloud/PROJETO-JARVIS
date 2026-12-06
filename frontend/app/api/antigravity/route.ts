@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { execFile } from 'child_process';
 import util from 'util';
+import { ensureLocalRequest } from '@/lib/local-api-guard';
 
 const execFileAsync = util.promisify(execFile);
 
@@ -35,10 +36,6 @@ function getRootDir(): string {
   const parent = path.resolve(process.cwd(), '..');
   if (fs.existsSync(path.join(parent, 'backend', 'jarvis_antigravity.py'))) {
     return parent;
-  }
-  const fallback = 'c:\\Users\\Usuario\\Downloads\\jvs_auth_92kx-main\\jvs_auth_92kx-main\\Jarvis- Aula 01';
-  if (fs.existsSync(path.join(fallback, 'backend', 'jarvis_antigravity.py'))) {
-    return fallback;
   }
   return parent;
 }
@@ -124,6 +121,8 @@ function buildFileTree(currentDir: string, baseDir: string, depth = 0, maxDepth 
 
 // GET: Retorna tarefas, árvore de arquivos ou conteúdo de um arquivo
 export async function GET(req: Request) {
+  const denied = ensureLocalRequest(req);
+  if (denied) return denied;
   try {
     const { searchParams } = new URL(req.url);
     const action = searchParams.get('action') || 'tasks';
@@ -169,6 +168,8 @@ export async function GET(req: Request) {
 
 // POST: Cria uma nova solicitação ou atualiza status
 export async function POST(req: Request) {
+  const denied = ensureLocalRequest(req);
+  if (denied) return denied;
   try {
     const body = await req.json();
     const action = body.action || 'create';

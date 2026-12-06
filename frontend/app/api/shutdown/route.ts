@@ -1,9 +1,12 @@
 import { NextResponse } from 'next/server';
 import { spawn } from 'child_process';
+import { ensureLocalRequest } from '@/lib/local-api-guard';
 
 export const revalidate = 0;
 
-export async function POST() {
+export async function POST(req: Request) {
+  const denied = ensureLocalRequest(req);
+  if (denied) return denied;
   try {
     const psCommand = [
       'Start-Sleep -Milliseconds 450;',

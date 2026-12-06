@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
+import { ensureLocalRequest } from '@/lib/local-api-guard';
 
 export const revalidate = 0;
 
@@ -45,6 +46,8 @@ async function ensureBridge(): Promise<boolean> {
 }
 
 export async function GET(req: NextRequest) {
+  const denied = ensureLocalRequest(req);
+  if (denied) return denied;
   const { searchParams } = new URL(req.url);
   const action = searchParams.get('action') || 'status';
   const up = await ensureBridge();
@@ -99,6 +102,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const denied = ensureLocalRequest(req);
+  if (denied) return denied;
   const up = await ensureBridge();
   if (!up) {
     return NextResponse.json({ ok: false, error: 'BRIDGE_UNAVAILABLE' }, { status: 503 });
