@@ -310,7 +310,7 @@ function WaMediaPreview({ msg, instance = 'pessoal' }: { msg: WaMessage; instanc
 
 export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
   const room = useRoomContext();
-  const [minimized, toggleMinimized] = usePanelMinimized('jarvis-panel-min-whatsapp-v1', false);
+  const [minimized, toggleMinimized, setMinimized] = usePanelMinimized('jarvis-panel-min-whatsapp-v1', false);
   const { style: dragStyle, isDragging, isResizingEdge, dragHandlers } =
     useDraggableFloating('jarvis-pos-whatsapp-v1');
 
@@ -502,6 +502,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
         const w = window as unknown as { __jarvisPendingWaPrecadastro?: unknown };
         if (w.__jarvisPendingWaPrecadastro) w.__jarvisPendingWaPrecadastro = null;
       }
+      setMinimized(false);
       setPrecadastroPickMode({ active: true, baseUrl: detail.baseUrl || '' });
       setLeftTab('chats');
     };
@@ -518,7 +519,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
     return () => {
       window.removeEventListener('jarvis:whatsapp-pick-precadastro', handlePickEvent);
     };
-  }, [isOpen]);
+  }, [isOpen, setMinimized]);
 
   const handleSelectChat = async (jid: string, name: string, phone?: string) => {
     setSelectedTarget({ jid, name, phone });
@@ -773,7 +774,8 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
       {...dragHandlers}
       title="Arraste pela barra superior para mover · Puxe qualquer borda ou canto para aumentar ou diminuir"
       className={cn(
-        'pointer-events-auto fixed top-14 left-1/2 z-40 w-[94vw] max-w-[820px] -translate-x-1/2 rounded-2xl border border-emerald-500/35 bg-zinc-950/92 text-zinc-100 shadow-[0_20px_60px_rgba(0,0,0,0.85)] backdrop-blur-xl transition-shadow',
+        'pointer-events-auto fixed top-14 left-1/2 w-[94vw] max-w-[820px] -translate-x-1/2 rounded-2xl border border-emerald-500/35 bg-zinc-950/92 text-zinc-100 shadow-[0_20px_60px_rgba(0,0,0,0.85)] backdrop-blur-xl transition-shadow',
+        precadastroPickMode?.active ? 'z-[60]' : 'z-40',
         (isDragging || isResizingEdge) && 'ring-2 ring-emerald-400/75 border-emerald-400/75'
       )}
     >

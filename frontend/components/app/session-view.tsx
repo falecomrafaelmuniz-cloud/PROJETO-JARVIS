@@ -1483,13 +1483,13 @@ export const SessionView = ({
         isOpen={!isOrbMode && hudPanels.powerhub}
         onClose={handleClosePowerHub}
       />
-      <WhatsAppPanel
-        isOpen={!isOrbMode && hudPanels.whatsapp}
-        onClose={() => toggleHudPanel('whatsapp')}
-      />
       <ClinicaOdontoPanel
         isOpen={!isOrbMode && hudPanels.clinica}
         onClose={() => toggleHudPanel('clinica')}
+      />
+      <WhatsAppPanel
+        isOpen={!isOrbMode && hudPanels.whatsapp}
+        onClose={() => toggleHudPanel('whatsapp')}
       />
       <SpecialistsPanel
         isOpen={!isOrbMode && hudPanels.specialists}
