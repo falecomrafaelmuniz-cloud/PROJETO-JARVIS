@@ -235,33 +235,9 @@ export const QuantumParticleOrb: React.FC<QuantumParticleOrbProps> = ({
 
       const orbCompact = isOrbModeRef.current;
 
-      // --- 0. Esfera translúcida de contraste interno + anel holográfico no Modo Orb ---
-      if (orbCompact) {
-        const bgRadius = 165 * condenseFactor;
-        const bgGrad = ctx.createRadialGradient(center, center, 0, center, center, bgRadius);
-        bgGrad.addColorStop(0, 'rgba(6, 9, 16, 0.78)');
-        bgGrad.addColorStop(0.58, 'rgba(10, 14, 24, 0.58)');
-        bgGrad.addColorStop(0.82, `rgba(${cr}, ${cg}, ${cb}, 0.28)`);
-        bgGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-        ctx.fillStyle = bgGrad;
-        ctx.beginPath();
-        ctx.arc(center, center, bgRadius, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(center, center, 152 * condenseFactor, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, 0.52)`;
-        ctx.lineWidth = 2.0;
-        ctx.shadowColor = `rgb(${cr}, ${cg}, ${cb})`;
-        ctx.shadowBlur = 18;
-        ctx.stroke();
-        ctx.restore();
-      }
-
       // --- 1. Núcleo Solar / Quântico Incandescente (Glow Cósmico) ---
       const corePulse = (18 + smoothJarvis * 40 + (isThinking ? 24 : 0)) * condenseFactor;
-      const coreRadius = orbCompact ? corePulse * 4.0 : corePulse * 3.4;
+      const coreRadius = orbCompact ? corePulse * 2.8 : corePulse * 3.4;
       const coreGrad = ctx.createRadialGradient(
         center,
         center,
@@ -477,7 +453,7 @@ export const QuantumParticleOrb: React.FC<QuantumParticleOrbProps> = ({
   const { r: cr, g: cg, b: cb } = parseHexColor(color);
 
   const canvasFilter = isOrbMode
-    ? `drop-shadow(0 0 14px rgba(${cr}, ${cg}, ${cb}, 0.9)) drop-shadow(0 0 32px rgba(${cr}, ${cg}, ${cb}, 0.6)) brightness(1.22) contrast(1.12)`
+    ? 'brightness(1.28) contrast(1.15)'
     : `drop-shadow(0 0 36px rgba(${cr}, ${cg}, ${cb}, 0.42))`;
 
   return (

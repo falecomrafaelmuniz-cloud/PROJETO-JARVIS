@@ -130,6 +130,12 @@ section.hud-full-mode {
 section.hud-orb-mode {
   background: transparent !important;
   background-color: transparent !important;
+  overflow: hidden !important;
+}
+
+html:has(section.hud-orb-mode),
+body:has(section.hud-orb-mode) {
+  overflow: hidden !important;
 }
 
 @layer base {

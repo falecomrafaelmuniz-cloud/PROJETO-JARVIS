@@ -1224,7 +1224,7 @@ export const SessionView = ({
         "relative flex h-svh w-svw flex-col",
         isWinDragging ? "cursor-grabbing select-none" : "",
         isOrbMode
-          ? "hud-orb-mode bg-transparent select-none pointer-events-none"
+          ? "hud-orb-mode overflow-hidden bg-transparent select-none pointer-events-none"
           : "hud-full-mode bg-[#030712] pointer-events-auto overflow-hidden bg-[radial-gradient(ellipse_80%_80%_at_50%_-20%,rgba(14,165,233,0.15),rgba(255,255,255,0))] bg-[linear-gradient(to_right,#0ea5e90a_1px,transparent_1px),linear-gradient(to_bottom,#0ea5e90a_1px,transparent_1px)] bg-[size:40px_40px]"
       )}
       {...props}
@@ -1328,7 +1328,7 @@ export const SessionView = ({
       />
 
       <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-        <div className={cn("absolute inset-0 flex items-center justify-center", !isOrbMode && "overflow-hidden")}>
+        <div className="absolute inset-0 flex items-center justify-center overflow-hidden">
           <AnimatePresence mode="wait">
             <motion.div
               key={session.isConnected ? `vanta-${agentPersona}` : 'vanta-disconnected'}
@@ -1382,7 +1382,7 @@ export const SessionView = ({
                 <div
                   className={cn(
                     "pointer-events-none flex flex-col items-center justify-center transition-transform duration-500",
-                    isOrbMode && "scale-[0.52]"
+                    isOrbMode && "scale-[0.46]"
                   )}
                 >
                   {orbStyle === 'quantum' ? (
@@ -1397,7 +1397,7 @@ export const SessionView = ({
                       style={
                         isOrbMode
                           ? {
-                              filter: `brightness(1.25) contrast(1.15) drop-shadow(0 0 24px ${themeHex})`,
+                              filter: 'brightness(1.25) contrast(1.15)',
                             }
                           : undefined
                       }
