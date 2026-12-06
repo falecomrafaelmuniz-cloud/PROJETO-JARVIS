@@ -1119,8 +1119,8 @@ export function AgentControlBar({
           />
         </motion.div>
 
-        <div className="flex gap-1">
-          <div className="flex grow items-center gap-1">
+        <div className="flex flex-wrap items-center justify-between gap-1">
+          <div className="flex grow flex-wrap items-center gap-1">
             {/* Botão Discreto de Trava (Pin) */}
             <button
               onClick={() => setIsLocked(!isLocked)}
@@ -1219,62 +1219,64 @@ export function AgentControlBar({
             {extraControls}
           </div>
 
-          {/* Controles da Janela Desktop (Minimizar e Maximizar/Restaurar) */}
-          {typeof window !== 'undefined' &&
-            Boolean(
-              (window as unknown as { jarvisDesktop?: { minimizeWindow?: () => void } }).jarvisDesktop
-                ?.minimizeWindow
-            ) && (
-              <div className="flex items-center gap-1" data-no-drag="true">
-                <button
-                  type="button"
-                  title="Minimizar janela do Jarvis"
-                  aria-label="Minimizar janela do Jarvis"
-                  onClick={() => {
-                    (
-                      window as unknown as { jarvisDesktop?: { minimizeWindow?: () => void } }
-                    ).jarvisDesktop?.minimizeWindow?.();
-                  }}
-                  className="inline-flex size-9 items-center justify-center rounded-full border border-cyan-500/25 bg-cyan-500/10 text-cyan-200/85 hover:border-cyan-400/50 hover:bg-cyan-500/20 hover:text-cyan-100 transition cursor-pointer"
-                >
-                  <Minus className="size-4" />
-                </button>
-                <WindowMaximizeButton />
-              </div>
-            )}
+          <div className="flex shrink-0 items-center gap-1">
+            {/* Controles da Janela Desktop (Minimizar e Maximizar/Restaurar) */}
+            {typeof window !== 'undefined' &&
+              Boolean(
+                (window as unknown as { jarvisDesktop?: { minimizeWindow?: () => void } }).jarvisDesktop
+                  ?.minimizeWindow
+              ) && (
+                <div className="flex items-center gap-1" data-no-drag="true">
+                  <button
+                    type="button"
+                    title="Minimizar janela do Jarvis"
+                    aria-label="Minimizar janela do Jarvis"
+                    onClick={() => {
+                      (
+                        window as unknown as { jarvisDesktop?: { minimizeWindow?: () => void } }
+                      ).jarvisDesktop?.minimizeWindow?.();
+                    }}
+                    className="inline-flex size-9 items-center justify-center rounded-full border border-cyan-500/25 bg-cyan-500/10 text-cyan-200/85 hover:border-cyan-400/50 hover:bg-cyan-500/20 hover:text-cyan-100 transition cursor-pointer"
+                  >
+                    <Minus className="size-4" />
+                  </button>
+                  <WindowMaximizeButton />
+                </div>
+              )}
 
-          {/* Disconnect & Full System Shutdown */}
-          {visibleControls.leave && (
-            <AgentDisconnectButton
-              variant="outline"
-              size="icon"
-              title="Desligar e fechar o Jarvis"
-              aria-label="Desligar e fechar o Jarvis"
-              icon={<Power className="size-4" />}
-              disabled={!isConnected}
-              onClick={async (e) => {
-                e?.stopPropagation?.();
-                (window as unknown as { __jarvisShutDown?: boolean }).__jarvisShutDown = true;
-                try {
-                  await fetch('/api/shutdown', { method: 'POST' });
-                } catch {}
-                try {
-                  onDisconnect?.();
-                } catch {}
-                if (
-                  typeof window !== 'undefined' &&
-                  (window as unknown as { jarvisDesktop?: { closeWindow: () => void } }).jarvisDesktop?.closeWindow
-                ) {
-                  (window as unknown as { jarvisDesktop: { closeWindow: () => void } }).jarvisDesktop.closeWindow();
-                } else {
-                  window.close();
-                }
-              }}
-              className="size-9 rounded-full border-red-500/30 bg-red-500/15 text-red-400 hover:border-red-500/60 hover:bg-red-500/30 hover:text-red-200 focus:bg-red-500/30 shadow-none"
-            >
-              {null}
-            </AgentDisconnectButton>
-          )}
+            {/* Disconnect & Full System Shutdown */}
+            {visibleControls.leave && (
+              <AgentDisconnectButton
+                variant="outline"
+                size="icon"
+                title="Desligar e fechar o Jarvis"
+                aria-label="Desligar e fechar o Jarvis"
+                icon={<Power className="size-4" />}
+                disabled={!isConnected}
+                onClick={async (e) => {
+                  e?.stopPropagation?.();
+                  (window as unknown as { __jarvisShutDown?: boolean }).__jarvisShutDown = true;
+                  try {
+                    await fetch('/api/shutdown', { method: 'POST' });
+                  } catch {}
+                  try {
+                    onDisconnect?.();
+                  } catch {}
+                  if (
+                    typeof window !== 'undefined' &&
+                    (window as unknown as { jarvisDesktop?: { closeWindow: () => void } }).jarvisDesktop?.closeWindow
+                  ) {
+                    (window as unknown as { jarvisDesktop: { closeWindow: () => void } }).jarvisDesktop.closeWindow();
+                  } else {
+                    window.close();
+                  }
+                }}
+                className="size-9 rounded-full border-red-500/30 bg-red-500/15 text-red-400 hover:border-red-500/60 hover:bg-red-500/30 hover:text-red-200 focus:bg-red-500/30 shadow-none"
+              >
+                {null}
+              </AgentDisconnectButton>
+            )}
+          </div>
         </div>
       </div>
     </motion.div>

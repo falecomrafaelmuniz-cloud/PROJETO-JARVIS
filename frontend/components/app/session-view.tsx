@@ -1402,7 +1402,7 @@ export const SessionView = ({
       {!isOrbMode && (
         <MotionBottom
           {...BOTTOM_VIEW_MOTION_PROPS}
-          className="relative z-10 mx-auto mb-4 w-full max-w-3xl px-3 pb-3 md:pb-12"
+          className="relative z-10 mx-auto mb-4 w-full max-w-4xl px-3 pb-3 md:pb-12"
         >
           {appConfig.isPreConnectBufferEnabled && (
             <AnimatePresence>
@@ -1431,7 +1431,7 @@ export const SessionView = ({
             }}
             title="Arraste pelo centro para mover · Arraste pela borda para aumentar ou diminuir"
             className={cn(
-              'relative mx-auto w-full max-w-2xl touch-none rounded-[31px] bg-transparent transition-shadow select-none',
+              'relative mx-auto w-fit max-w-full touch-none rounded-[31px] bg-transparent transition-shadow select-none',
               isControlBarDragging || isControlBarResizingEdge ? 'ring-1 ring-cyan-300/60' : '',
               isControlBarDragging ? 'cursor-grabbing' : 'cursor-grab'
             )}
