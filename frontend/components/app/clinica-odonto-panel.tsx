@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BadgeDollarSign,
   Calendar,
@@ -1099,7 +1100,10 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
         <div className="mt-2 flex flex-wrap items-center gap-1.5" data-no-drag="true">
           <button
             type="button"
-            onClick={() => setRightMode(rightMode === 'financeiro' ? 'ficha' : 'financeiro')}
+            onClick={() => {
+              if (minimized) toggleMinimized();
+              setRightMode(rightMode === 'financeiro' ? 'ficha' : 'financeiro');
+            }}
             className={cn(
               'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer',
               rightMode === 'financeiro'
@@ -1112,7 +1116,10 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
           </button>
           <button
             type="button"
-            onClick={() => setRightMode(rightMode === 'agenda' ? 'ficha' : 'agenda')}
+            onClick={() => {
+              if (minimized) toggleMinimized();
+              setRightMode(rightMode === 'agenda' ? 'ficha' : 'agenda');
+            }}
             className={cn(
               'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer',
               rightMode === 'agenda'
@@ -1125,7 +1132,10 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
           </button>
           <button
             type="button"
-            onClick={() => setRightMode(rightMode === 'catalogo' ? 'ficha' : 'catalogo')}
+            onClick={() => {
+              if (minimized) toggleMinimized();
+              setRightMode(rightMode === 'catalogo' ? 'ficha' : 'catalogo');
+            }}
             className={cn(
               'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer',
               rightMode === 'catalogo'
@@ -2476,9 +2486,17 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
       )}
 
       {/* Modal Cadastrar Paciente (2 opções: WhatsApp ou Clínica) */}
-      {preModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" data-no-drag="true">
-          <div className="w-full max-w-lg rounded-2xl border border-cyan-500/35 bg-zinc-950 p-4 text-zinc-100 shadow-2xl">
+      {typeof document !== 'undefined' &&
+        preModalOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+            data-no-drag="true"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setPreModalOpen(false);
+            }}
+          >
+            <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-cyan-500/35 bg-zinc-950 p-4 text-zinc-100 shadow-2xl">
             <div className="mb-3 flex items-center justify-between border-b border-zinc-800 pb-2">
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-cyan-300">
                 <UserPlus className="size-4" />
@@ -2526,6 +2544,7 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
                 type="button"
                 onClick={() => {
                   setPreModalOpen(false);
+                  if (minimized) toggleMinimized();
                   setRightMode('novo');
                   setSelectedPac(null);
                 }}
@@ -2626,14 +2645,23 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
                 </div>
               </div>
             )}
-          </div>
-        </div>
-      )}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Lightbox para RX / Fotos / Tomografias */}
-      {lightboxArq && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4" data-no-drag="true">
-          <div className="relative max-h-[90vh] max-w-[90vw] rounded-2xl border border-zinc-700 bg-zinc-950 p-3">
+      {typeof document !== 'undefined' &&
+        lightboxArq &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
+            data-no-drag="true"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setLightboxArq(null);
+            }}
+          >
+            <div className="relative max-h-[90vh] max-w-[90vw] rounded-2xl border border-zinc-700 bg-zinc-950 p-3">
             <div className="mb-2 flex items-center justify-between gap-4 text-xs">
               <span className="font-semibold text-zinc-200">{lightboxArq.nome} ({lightboxArq.pasta})</span>
               <div className="flex items-center gap-2">
@@ -2660,9 +2688,10 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
               style={{ transform: `rotate(${lightboxRot}deg)` }}
               className="max-h-[75vh] max-w-[82vw] rounded-lg object-contain transition-transform"
             />
-          </div>
-        </div>
-      )}
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
