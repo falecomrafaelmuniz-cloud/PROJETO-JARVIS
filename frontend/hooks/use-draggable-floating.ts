@@ -132,6 +132,9 @@ export function useDraggableFloating(
   const [edgeHover, setEdgeHover] = useState<EdgeHover>('none');
 
   const activePointerRef = useRef<{ el: HTMLElement; pointerId: number } | null>(null);
+  const panelElRef = useRef<HTMLElement | null>(null);
+  const clampRafRef = useRef<number | null>(null);
+  const resizeObserverRef = useRef<ResizeObserver | null>(null);
 
   const interactionRef = useRef<{
     mode: 'move' | 'resize';
@@ -162,6 +165,125 @@ export function useDraggableFloating(
     },
     [storageKey]
   );
+
+  const clampToViewport = useCallback(() => {
+    const el = panelElRef.current;
+    if (!el || interactionRef.current) return;
+    if (el.classList.contains('hud-panel-maximized')) return;
+    if (typeof window === 'undefined') return;
+
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+
+    const pad = 8;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let dx = 0;
+    let dy = 0;
+
+    if (rect.width > vw - pad * 2) {
+      dx = pad - rect.left;
+    } else if (rect.left < pad) {
+      dx = pad - rect.left;
+    } else if (rect.right > vw - pad) {
+      dx = vw - pad - rect.right;
+    }
+
+    if (rect.height > vh - pad * 2) {
+      dy = pad - rect.top;
+    } else if (rect.top < pad) {
+      dy = pad - rect.top;
+    } else if (rect.bottom > vh - pad) {
+      dy = vh - pad - rect.bottom;
+    }
+
+    if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) {
+      setState((prev) => {
+        const next: TransformState = {
+          ...prev,
+          x: Math.round(prev.x + dx),
+          y: Math.round(prev.y + dy),
+        };
+        persist(next);
+        return next;
+      });
+    }
+  }, [persist]);
+
+  const scheduleClamp = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    if (clampRafRef.current !== null) {
+      window.cancelAnimationFrame(clampRafRef.current);
+    }
+    clampRafRef.current = window.requestAnimationFrame(() => {
+      clampRafRef.current = null;
+      clampToViewport();
+    });
+  }, [clampToViewport]);
+
+  const attachPanelElement = useCallback(
+    (node: HTMLElement | null) => {
+      if (panelElRef.current === node) return;
+      if (resizeObserverRef.current) {
+        resizeObserverRef.current.disconnect();
+        resizeObserverRef.current = null;
+      }
+      panelElRef.current = node;
+      if (node && typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(() => {
+          scheduleClamp();
+        });
+        ro.observe(node);
+        resizeObserverRef.current = ro;
+        scheduleClamp();
+      }
+    },
+    [scheduleClamp]
+  );
+
+  useEffect(() => {
+    if (!hydrated || typeof document === 'undefined') return;
+    const syncPanelEl = () => {
+      if (panelElRef.current && panelElRef.current.isConnected) return;
+      const found = document.querySelector<HTMLElement>(
+        `[data-drag-key="${CSS.escape(storageKey)}"]`
+      );
+      attachPanelElement(found);
+    };
+
+    syncPanelEl();
+    window.addEventListener('resize', scheduleClamp);
+    const mo =
+      typeof MutationObserver !== 'undefined'
+        ? new MutationObserver(() => {
+            if (panelElRef.current && !panelElRef.current.isConnected) {
+              attachPanelElement(null);
+            }
+            syncPanelEl();
+          })
+        : null;
+    if (mo && document.body) {
+      mo.observe(document.body, { childList: true, subtree: true });
+    }
+    return () => {
+      window.removeEventListener('resize', scheduleClamp);
+      mo?.disconnect();
+    };
+  }, [hydrated, storageKey, attachPanelElement, scheduleClamp]);
+
+  useEffect(() => {
+    return () => {
+      if (resizeObserverRef.current) {
+        resizeObserverRef.current.disconnect();
+        resizeObserverRef.current = null;
+      }
+      if (clampRafRef.current !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(clampRafRef.current);
+        clampRafRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -446,6 +568,7 @@ export function useDraggableFloating(
     wasDragged,
     resetTransform,
     dragHandlers: {
+      'data-drag-key': storageKey,
       onPointerDown,
       onPointerMove,
       onPointerLeave,

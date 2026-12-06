@@ -1063,7 +1063,7 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
       {...dragHandlers}
       title="Arraste pela barra superior para mover · Puxe qualquer borda ou canto para aumentar ou diminuir"
       className={cn(
-        'pointer-events-auto fixed top-10 left-1/2 z-40 w-[96vw] max-w-[1000px] -translate-x-1/2 rounded-2xl border border-cyan-500/35 bg-zinc-950/95 text-zinc-100 shadow-[0_24px_70px_rgba(0,0,0,0.9)] backdrop-blur-xl transition-shadow',
+        'pointer-events-auto fixed top-10 left-1/2 z-40 flex max-h-[calc(100vh-96px)] w-[96vw] max-w-[1000px] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-cyan-500/35 bg-zinc-950/95 text-zinc-100 shadow-[0_24px_70px_rgba(0,0,0,0.9)] backdrop-blur-xl transition-shadow',
         (isDragging || isResizingEdge) && 'ring-2 ring-cyan-400/75 border-cyan-400/75'
       )}
     >
@@ -1161,8 +1161,8 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
       </div>
 
       {!minimized && (
-        <div className="flex min-h-0 flex-1 flex-col p-3" data-no-drag="true">
-          <div className="grid min-h-[530px] flex-1 grid-cols-1 gap-3 md:grid-cols-[270px_1fr]">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3" data-no-drag="true">
+          <div className="grid min-h-[380px] h-[min(540px,calc(100vh-220px))] flex-1 grid-cols-1 gap-3 md:grid-cols-[270px_1fr]">
             {/* Coluna Esquerda: Pacientes */}
             <div className="flex min-h-0 flex-col rounded-xl border border-zinc-800/90 bg-zinc-900/55 p-2.5">
               <div className="relative mb-2">
