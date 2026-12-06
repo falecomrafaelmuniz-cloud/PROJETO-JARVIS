@@ -8,15 +8,18 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Copy,
   Download,
   FileSpreadsheet,
   FileText,
   Image as ImageIcon,
   Layers,
+  Link2,
   MessageCircle,
   Plus,
   RotateCw,
   Search,
+  Send,
   ShieldCheck,
   Stethoscope,
   Trash2,
@@ -297,6 +300,17 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
   const [lightboxArq, setLightboxArq] = useState<ArquivoClinico | null>(null);
   const [lightboxRot, setLightboxRot] = useState(0);
 
+  // Pré-Cadastro Online via Link / WhatsApp
+  const [preModalOpen, setPreModalOpen] = useState(false);
+  const [preNome, setPreNome] = useState('');
+  const [preTel, setPreTel] = useState('');
+  const [preData, setPreData] = useState('');
+  const [preBaseUrl, setPreBaseUrl] = useState('');
+  const [preInstanciaWa, setPreInstanciaWa] = useState<'pessoal' | 'clinica'>('pessoal');
+  const [preSending, setPreSending] = useState(false);
+  const [preUltimoLink, setPreUltimoLink] = useState('');
+  const [preLista, setPreLista] = useState<Array<{ token: string; nome_sugerido?: string; telefone?: string; status: string; url: string; codigo_paciente?: number | null }>>([]);
+
   // Financeiro, Repasses & IR (Fase 5)
   const [recebimentosPac, setRecebimentosPac] = useState<RecebimentoItem[]>([]);
   const [recValor, setRecValor] = useState('');
@@ -431,6 +445,60 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
       if (irR.ok) setRelatorioIR(await irR.json());
     } catch {}
   }, [buscaTermo, buscaCriterio, agFiltroProf]);
+
+  const carregarPrecadastros = useCallback(async () => {
+    try {
+      const r = await fetch('/api/clinica?action=listar_precadastros', { cache: 'no-store' });
+      if (r.ok) {
+        const d = await r.json();
+        setPreLista(Array.isArray(d.precadastros) ? d.precadastros : []);
+        if (d.public_url && !preBaseUrl) setPreBaseUrl(String(d.public_url));
+      }
+    } catch {}
+  }, [preBaseUrl]);
+
+  const handleGerarLinkPrecadastro = async (enviarWhatsapp: boolean) => {
+    if (enviarWhatsapp && !preTel.trim() && !preNome.trim()) {
+      flash('Informe o nome ou WhatsApp do paciente para enviar.');
+      return;
+    }
+    setPreSending(true);
+    try {
+      const res = await fetch('/api/clinica', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'criar_precadastro',
+          nome: preNome.trim(),
+          telefone: preTel.trim(),
+          data_consulta: preData.trim(),
+          base_url: preBaseUrl.trim(),
+          enviar_whatsapp: enviarWhatsapp,
+          instancia_whatsapp: preInstanciaWa,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        flash(data.erro || 'Erro ao gerar link de pré-cadastro.');
+        return;
+      }
+      const url = String(data.url || '');
+      setPreUltimoLink(url);
+      if (url && typeof navigator !== 'undefined' && navigator.clipboard) {
+        navigator.clipboard.writeText(url).catch(() => {});
+      }
+      if (enviarWhatsapp) {
+        flash(`Link gerado e enviado no WhatsApp (${data.whatsapp_resultado || 'ok'})`);
+      } else {
+        flash('Link de pré-cadastro gerado e copiado!');
+      }
+      await carregarPrecadastros();
+    } catch {
+      flash('Falha de comunicação ao gerar link.');
+    } finally {
+      setPreSending(false);
+    }
+  };
 
   const abrirPaciente = useCallback(async (cpf: string) => {
     try {
@@ -1059,6 +1127,17 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
           >
             <Layers className="size-3.5" />
             Procedimentos ({procedimentos.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPreModalOpen(true);
+              void carregarPrecadastros();
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
+          >
+            <Link2 className="size-3.5" />
+            Link Pré-Cadastro
           </button>
           <button
             type="button"
@@ -2398,6 +2477,181 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
               {feedback}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Modal de Link de Pré-Cadastro Online */}
+      {preModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" data-no-drag="true">
+          <div className="w-full max-w-lg rounded-2xl border border-emerald-500/35 bg-zinc-950 p-4 text-zinc-100 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between border-b border-zinc-800 pb-2">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-300">
+                <Link2 className="size-4" />
+                Link de Pré-Cadastro &amp; Anamnese Online
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreModalOpen(false)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 cursor-pointer"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-zinc-400">
+                  Nome do paciente (opcional)
+                </label>
+                <input
+                  value={preNome}
+                  onChange={(e) => setPreNome(e.target.value)}
+                  placeholder="Ex.: Rafael Muniz"
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-emerald-500/60 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-zinc-400">
+                  WhatsApp (com DDD)
+                </label>
+                <input
+                  value={preTel}
+                  onChange={(e) => setPreTel(e.target.value)}
+                  placeholder="Ex.: 11999999999"
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-emerald-500/60 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-zinc-400">
+                  Data/hora da consulta (opcional)
+                </label>
+                <input
+                  value={preData}
+                  onChange={(e) => setPreData(e.target.value)}
+                  placeholder="Ex.: Amanhã às 14h"
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-emerald-500/60 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-zinc-400">
+                  Enviar pelo WhatsApp
+                </label>
+                <select
+                  value={preInstanciaWa}
+                  onChange={(e) => setPreInstanciaWa(e.target.value === 'clinica' ? 'clinica' : 'pessoal')}
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-emerald-500/60 focus:outline-none"
+                >
+                  <option value="pessoal">Pessoal (porta 3011)</option>
+                  <option value="clinica">Clínica (porta 3012)</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-[11px] font-semibold text-zinc-400">
+                  URL pública/rede do link (opcional — vazio detecta IP local automático)
+                </label>
+                <input
+                  value={preBaseUrl}
+                  onChange={(e) => setPreBaseUrl(e.target.value)}
+                  placeholder="Ex.: https://sua-clinica.trycloudflare.com ou http://192.168.0.40:3000"
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-emerald-500/60 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={preSending}
+                onClick={() => void handleGerarLinkPrecadastro(false)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50 cursor-pointer"
+              >
+                <Copy className="size-3.5" />
+                Gerar e Copiar Link
+              </button>
+              <button
+                type="button"
+                disabled={preSending}
+                onClick={() => void handleGerarLinkPrecadastro(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+              >
+                <Send className="size-3.5" />
+                Gerar e Enviar no WhatsApp
+              </button>
+            </div>
+
+            {preUltimoLink && (
+              <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-2 text-[11px] text-emerald-200">
+                <span className="truncate">{preUltimoLink}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(preUltimoLink).catch(() => {});
+                    flash('Link copiado!');
+                  }}
+                  className="shrink-0 rounded bg-emerald-500/20 px-2 py-0.5 font-semibold hover:bg-emerald-500/35 cursor-pointer"
+                >
+                  Copiar
+                </button>
+              </div>
+            )}
+
+            {preLista.length > 0 && (
+              <div className="mt-3 border-t border-zinc-800 pt-2.5">
+                <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-zinc-400">
+                  <span>Últimos links gerados</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void carregarPrecadastros();
+                      void carregarDadosGlobais();
+                    }}
+                    className="text-cyan-300 hover:underline cursor-pointer"
+                  >
+                    Atualizar lista
+                  </button>
+                </div>
+                <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
+                  {preLista.slice(0, 8).map((it) => (
+                    <div
+                      key={it.token}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800/80 bg-zinc-900/70 px-2.5 py-1.5 text-[11px]"
+                    >
+                      <div className="min-w-0 truncate">
+                        <span className="font-semibold text-zinc-200">
+                          {it.nome_sugerido || it.telefone || it.token}
+                        </span>
+                        {it.codigo_paciente && (
+                          <span className="ml-1.5 text-emerald-300">(#{it.codigo_paciente})</span>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span
+                          className={cn(
+                            'rounded-full px-2 py-0.2 text-[10px] font-semibold',
+                            it.status === 'concluido'
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : 'bg-amber-500/20 text-amber-300'
+                          )}
+                        >
+                          {it.status === 'concluido' ? 'Preenchido' : 'Pendente'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(it.url).catch(() => {});
+                            flash('Link copiado!');
+                          }}
+                          className="rounded border border-zinc-700 px-1.5 py-0.5 text-[10px] text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+                        >
+                          Copiar
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

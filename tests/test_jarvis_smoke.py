@@ -570,6 +570,85 @@ class TestJarvisIntegridade(unittest.TestCase):
         self.assertEqual(pkt["jid"], "5511999999999@s.whatsapp.net")
         self.assertEqual(pkt["name"], "Rafael Muniz")
 
+    def test_12_clinica_precadastro_token_ciclo_completo(self) -> None:
+        from livekit.agents.llm.tool_context import is_function_tool
+
+        os.environ.setdefault("GOOGLE_API_KEY", "test-key-offline")
+        import agent as agent_mod
+        import clinica_odonto
+        import jarvis_hub_router as hub_router
+
+        self.assertTrue(is_function_tool(getattr(agent_mod.Assistant, "clinica_enviar_link_precadastro", None)))
+        self.assertIn("clinica_enviar_link_precadastro", hub_router.DOMINIOS_HUB["hub_clinica_odonto"]["tools"])
+
+        # Gera CPF válido para teste sem depender de número pessoal
+        base9 = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        s1 = sum(d * (10 - i) for i, d in enumerate(base9))
+        d1 = (s1 * 10) % 11
+        d1 = 0 if d1 == 10 else d1
+        base10 = base9 + [d1]
+        s2 = sum(d * (11 - i) for i, d in enumerate(base10))
+        d2 = (s2 * 10) % 11
+        d2 = 0 if d2 == 10 else d2
+        cpf_teste = "".join(str(x) for x in (base10 + [d2]))
+
+        orig_db = clinica_odonto._DB_PATH
+        try:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+                clinica_odonto._DB_PATH = str(Path(td) / "clinica_test_db.json")
+
+                criado = clinica_odonto.criar_link_precadastro(
+                    nome="Paciente Teste",
+                    telefone="",
+                    data_consulta="10/12 14:00",
+                    base_url="http://192.168.0.40:3000",
+                    enviar_whatsapp=False,
+                )
+                self.assertTrue(criado["ok"])
+                token = criado["precadastro"]["token"]
+                self.assertTrue(criado["url"].endswith(f"/clinica/cadastro/{token}"))
+
+                convite = clinica_odonto.obter_precadastro(token)
+                self.assertTrue(convite["ok"])
+                self.assertEqual(convite["status"], "pendente")
+                self.assertEqual(convite["nome_sugerido"], "Paciente Teste")
+
+                sub = clinica_odonto.submeter_precadastro(
+                    token,
+                    {
+                        "nome": "Paciente Teste Completo",
+                        "cpf": cpf_teste,
+                        "data_nascimento": "01/01/1990",
+                        "telefone": "",
+                        "email": "teste@exemplo.com",
+                        "convenio": "Particular",
+                        "cep": "01001-000",
+                        "logradouro": "Praça da Sé",
+                        "numero": "100",
+                        "bairro": "Sé",
+                        "cidade": "São Paulo",
+                        "uf": "SP",
+                        "queixa_principal": "Limpeza e avaliação",
+                        "alergias": "Nenhuma",
+                        "medicamentos": "Nenhum",
+                        "condicoes": "Nenhuma",
+                    },
+                )
+                self.assertTrue(sub["ok"])
+                self.assertEqual(sub["codigo_paciente"], 1)
+
+                ficha = clinica_odonto.obter_paciente(cpf_teste)
+                self.assertEqual(ficha["paciente"]["nome"], "Paciente Teste Completo")
+                self.assertIn("Praça da Sé, 100", ficha["paciente"]["endereco"])
+                self.assertEqual(ficha["paciente"]["anamnese"]["queixa_principal"], "Limpeza e avaliação")
+                self.assertEqual(len(ficha["prontuario"]), 1)
+
+                # Segundo uso do mesmo token deve bloquear duplicidade
+                reuso = clinica_odonto.submeter_precadastro(token, {"nome": "Outro", "cpf": cpf_teste})
+                self.assertFalse(reuso["ok"])
+        finally:
+            clinica_odonto._DB_PATH = orig_db
+
 
 if __name__ == "__main__":
     unittest.main()

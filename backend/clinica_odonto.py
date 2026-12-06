@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
+import socket
 import sys
 import unicodedata
 from datetime import datetime, timedelta
@@ -112,6 +114,8 @@ def _carregar_db() -> dict[str, Any]:
             "agendamentos": [],
             "recebimentos": [],
             "despesas_dentistas": [],
+            "precadastros": {},
+            "public_url": "",
             "procedimentos": list(_PROCEDIMENTOS_PADRAO),
             "profissionais": [
                 {"id": "dr_rafael", "nome": "Dr. Rafael Muniz", "perfil": "Dentista", "cro": "", "calendar_id": "primary"},
@@ -134,6 +138,8 @@ def _carregar_db() -> dict[str, Any]:
                 data.setdefault("agendamentos", [])
                 data.setdefault("recebimentos", [])
                 data.setdefault("despesas_dentistas", [])
+                data.setdefault("precadastros", {})
+                data.setdefault("public_url", "")
                 if not data.get("procedimentos"):
                     data["procedimentos"] = list(_PROCEDIMENTOS_PADRAO)
                 data.setdefault("profissionais", [])
@@ -144,11 +150,17 @@ def _carregar_db() -> dict[str, Any]:
         "next_codigo": 1,
         "next_orcamento": 1,
         "next_agendamento": 1,
+        "next_recebimento": 1,
         "pacientes": {},
         "prontuario": {},
         "orcamentos": {},
         "odontograma": {},
+        "arquivos": {},
         "agendamentos": [],
+        "recebimentos": [],
+        "despesas_dentistas": [],
+        "precadastros": {},
+        "public_url": "",
         "procedimentos": list(_PROCEDIMENTOS_PADRAO),
         "profissionais": [],
     }
@@ -1222,6 +1234,254 @@ def obter_relatorio_ir(ano: str = "") -> dict[str, Any]:
     }
 
 
+def _detectar_base_url_clinica(base_url_override: str = "", db: dict[str, Any] | None = None) -> str:
+    """Resolve a URL base para o formulário online da clínica (override > env > salva no DB > IP LAN)."""
+    for cand in (
+        base_url_override,
+        os.environ.get("JARVIS_CLINICA_PUBLIC_URL", ""),
+        str((db or {}).get("public_url") or ""),
+    ):
+        c = str(cand or "").strip().rstrip("/")
+        if c.startswith("http://") or c.startswith("https://"):
+            return c
+
+    ip_lan = "127.0.0.1"
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.settimeout(0.5)
+        sock.connect(("8.8.8.8", 80))
+        ip_cand = sock.getsockname()[0]
+        sock.close()
+        if ip_cand and not ip_cand.startswith("127."):
+            ip_lan = ip_cand
+    except Exception:
+        pass
+    return f"http://{ip_lan}:3000"
+
+
+def criar_link_precadastro(
+    nome: str = "",
+    telefone: str = "",
+    data_consulta: str = "",
+    base_url: str = "",
+    enviar_whatsapp: bool = False,
+    instancia_whatsapp: str = "pessoal",
+) -> dict[str, Any]:
+    """Cria um link exclusivo por token para o paciente preencher pré-cadastro + anamnese no celular."""
+    db = _carregar_db()
+    override_limpo = str(base_url or "").strip().rstrip("/")
+    if override_limpo.startswith("http://") or override_limpo.startswith("https://"):
+        db["public_url"] = override_limpo
+
+    base = _detectar_base_url_clinica(override_limpo, db)
+    token = secrets.token_urlsafe(9)
+    agora = datetime.now(_TZ_SP)
+    expira = agora + timedelta(days=7)
+    url = f"{base}/clinica/cadastro/{token}"
+
+    registro = {
+        "token": token,
+        "status": "pendente",
+        "nome_sugerido": " ".join(str(nome or "").strip().split()),
+        "telefone": str(telefone or "").strip(),
+        "data_consulta": str(data_consulta or "").strip(),
+        "url": url,
+        "base_url": base,
+        "criado_em": agora.isoformat(),
+        "expira_em": expira.isoformat(),
+        "concluido_em": "",
+        "cpf_vinculado": "",
+        "codigo_paciente": None,
+    }
+    db["precadastros"][token] = registro
+    _salvar_db(db)
+
+    wa_res = ""
+    if enviar_whatsapp and (registro["telefone"] or registro["nome_sugerido"]):
+        alvo_wa = registro["telefone"] or registro["nome_sugerido"]
+        saud = f"Olá, *{registro['nome_sugerido']}*!" if registro["nome_sugerido"] else "Olá!"
+        linha_data = (
+            f"\n📅 Referente ao seu atendimento em *{registro['data_consulta']}*."
+            if registro["data_consulta"]
+            else ""
+        )
+        msg_wa = (
+            f"{saud} 😊\n"
+            "Para agilizar seu atendimento na *Clínica Odontológica* e evitar preenchimento na recepção, "
+            "por favor preencha seu pré-cadastro e anamnese rapidinho por este link exclusivo (leva menos de 2 min):"
+            f"{linha_data}\n\n"
+            f"🔗 {url}\n\n"
+            "Assim que clicar em *Enviar Cadastro*, sua ficha já fica pronta no nosso sistema. Qualquer dúvida, responda por aqui mesmo! 🦷"
+        )
+        try:
+            pt = _get_power_tools()
+            wa_res = pt.enviar_whatsapp_automatico(alvo_wa, msg_wa, enviar_agora=True)
+        except Exception as err_wa:
+            wa_res = f"Aviso ao enviar no WhatsApp ({instancia_whatsapp}): {err_wa}"
+
+    return {
+        "ok": True,
+        "precadastro": registro,
+        "url": url,
+        "whatsapp_resultado": wa_res,
+    }
+
+
+def _token_expirado(registro: dict[str, Any]) -> bool:
+    exp_str = str(registro.get("expira_em") or "").strip()
+    if not exp_str:
+        return False
+    try:
+        dt = datetime.fromisoformat(exp_str)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=_TZ_SP)
+        return datetime.now(_TZ_SP) > dt
+    except Exception:
+        return False
+
+
+def obter_precadastro(token: str) -> dict[str, Any]:
+    """Consulta metadados públicos de um link de pré-cadastro sem expor dados sensíveis."""
+    tok = str(token or "").strip()
+    if not tok:
+        return {"ok": False, "erro": "Token de pré-cadastro não informado."}
+    db = _carregar_db()
+    reg = (db.get("precadastros") or {}).get(tok)
+    if not isinstance(reg, dict):
+        return {"ok": False, "erro": "Link de pré-cadastro inválido ou não encontrado."}
+    expirado = _token_expirado(reg)
+    status = "expirado" if (expirado and reg.get("status") != "concluido") else reg.get("status", "pendente")
+    return {
+        "ok": True,
+        "token": tok,
+        "status": status,
+        "nome_sugerido": reg.get("nome_sugerido", ""),
+        "telefone": reg.get("telefone", ""),
+        "data_consulta": reg.get("data_consulta", ""),
+        "clinica_nome": "Clínica Odontológica • OdontoPro",
+        "codigo_paciente": reg.get("codigo_paciente"),
+    }
+
+
+def submeter_precadastro(token: str, dados: dict[str, Any]) -> dict[str, Any]:
+    """Recebe os dados preenchidos pelo paciente no link, valida CPF, cria ficha + anamnese e marca concluído."""
+    tok = str(token or "").strip()
+    if not tok:
+        return {"ok": False, "erro": "Token inválido."}
+    db = _carregar_db()
+    reg = (db.get("precadastros") or {}).get(tok)
+    if not isinstance(reg, dict):
+        return {"ok": False, "erro": "Link de pré-cadastro inválido ou não encontrado."}
+    if reg.get("status") == "concluido":
+        return {"ok": False, "erro": "Este pré-cadastro já foi enviado e finalizado."}
+    if _token_expirado(reg):
+        return {"ok": False, "erro": "Este link de pré-cadastro expirou. Solicite um novo link à clínica."}
+
+    if not isinstance(dados, dict):
+        return {"ok": False, "erro": "Dados de formulário inválidos."}
+
+    endereco_direto = " ".join(str(dados.get("endereco") or "").strip().split())
+    if not endereco_direto:
+        logradouro = str(dados.get("logradouro") or "").strip()
+        numero = str(dados.get("numero") or "").strip()
+        complemento = str(dados.get("complemento") or "").strip()
+        bairro = str(dados.get("bairro") or "").strip()
+        cidade = str(dados.get("cidade") or "").strip()
+        uf = str(dados.get("uf") or "").strip().upper()
+        cep = str(dados.get("cep") or "").strip()
+        partes_rua = ", ".join(p for p in (logradouro, numero, complemento) if p)
+        partes_loc = " - ".join(p for p in (bairro, f"{cidade}/{uf}" if cidade and uf else (cidade or uf)) if p)
+        partes = [p for p in (partes_rua, partes_loc, f"CEP {cep}" if cep else "") if p]
+        endereco_direto = " | ".join(partes)
+
+    cad = cadastrar_paciente(
+        cpf=str(dados.get("cpf") or ""),
+        nome=str(dados.get("nome") or ""),
+        telefone=str(dados.get("telefone") or reg.get("telefone") or ""),
+        email=str(dados.get("email") or ""),
+        data_nascimento=str(dados.get("data_nascimento") or ""),
+        endereco=endereco_direto,
+        convenio=str(dados.get("convenio") or "Particular"),
+        observacoes="Pré-cadastro online via WhatsApp",
+    )
+    if not cad.get("ok"):
+        return cad
+
+    pac = cad["paciente"]
+    cpf_digs = pac["cpf"]
+
+    anamnese_payload = {
+        "queixa_principal": str(dados.get("queixa_principal") or ""),
+        "alergias": str(dados.get("alergias") or "Nenhuma informada"),
+        "medicamentos": str(dados.get("medicamentos") or "Nenhum informado"),
+        "condicoes": str(dados.get("condicoes") or "Nenhuma informada"),
+        "observacoes": str(dados.get("observacoes_saude") or dados.get("observacoes") or ""),
+    }
+    atualizar_anamnese(cpf_digs, anamnese_payload)
+
+    resumo_pront = (
+        f"Pré-cadastro e anamnese online preenchidos pelo paciente via link ({_agora_br()}). "
+        f"Queixa principal: {anamnese_payload['queixa_principal'] or 'Não informada'}. "
+        f"Alergias: {anamnese_payload['alergias']}. "
+        f"Medicamentos: {anamnese_payload['medicamentos']}. "
+        f"Condições: {anamnese_payload['condicoes']}."
+    )
+    adicionar_registro_prontuario(
+        cpf_ou_codigo=cpf_digs,
+        texto=resumo_pront,
+        autor_nome=pac["nome"],
+        autor_perfil="Paciente (Pré-Cadastro)",
+        tipo="anamnese",
+        marcador="Pré-Cadastro Online",
+        procedimento="Ficha Inicial + Anamnese",
+    )
+
+    db_atual = _carregar_db()
+    if tok in (db_atual.get("precadastros") or {}):
+        db_atual["precadastros"][tok]["status"] = "concluido"
+        db_atual["precadastros"][tok]["concluido_em"] = _agora_iso()
+        db_atual["precadastros"][tok]["cpf_vinculado"] = cpf_digs
+        db_atual["precadastros"][tok]["codigo_paciente"] = pac["codigo"]
+        _salvar_db(db_atual)
+
+    tel_confirm = pac.get("telefone") or reg.get("telefone") or ""
+    if tel_confirm:
+        try:
+            pt = _get_power_tools()
+            pt.enviar_whatsapp_automatico(
+                tel_confirm,
+                (
+                    f"Perfeito, *{pac['nome']}*! ✅\n"
+                    f"Seu pré-cadastro na *Clínica Odontológica* foi recebido com sucesso (Ficha *#{pac['codigo']}*).\n"
+                    "Já deixamos tudo pronto para o seu atendimento! 🦷"
+                ),
+                enviar_agora=True,
+            )
+        except Exception:
+            pass
+
+    return {
+        "ok": True,
+        "codigo_paciente": pac["codigo"],
+        "nome": pac["nome"],
+        "cpf_formatado": pac["cpf_formatado"],
+    }
+
+
+def listar_precadastros() -> dict[str, Any]:
+    db = _carregar_db()
+    itens = sorted(
+        list((db.get("precadastros") or {}).values()),
+        key=lambda x: str(x.get("criado_em") or ""),
+        reverse=True,
+    )
+    return {
+        "ok": True,
+        "public_url": db.get("public_url") or "",
+        "precadastros": itens[:30],
+    }
+
+
 def _cli() -> None:
     raw = sys.stdin.read().strip()
     req = json.loads(raw) if raw else {}
@@ -1350,6 +1610,21 @@ def _cli() -> None:
         out = quitar_repasses_dentista(req.get("profissional_id", ""), req.get("mes_ano", ""))
     elif action == "relatorio_ir":
         out = obter_relatorio_ir(req.get("ano", ""))
+    elif action == "criar_precadastro":
+        out = criar_link_precadastro(
+            nome=req.get("nome", ""),
+            telefone=req.get("telefone", ""),
+            data_consulta=req.get("data_consulta", ""),
+            base_url=req.get("base_url", ""),
+            enviar_whatsapp=bool(req.get("enviar_whatsapp", False)),
+            instancia_whatsapp=req.get("instancia_whatsapp", "pessoal"),
+        )
+    elif action == "obter_precadastro":
+        out = obter_precadastro(req.get("token", ""))
+    elif action == "submeter_precadastro":
+        out = submeter_precadastro(req.get("token", ""), req)
+    elif action == "listar_precadastros":
+        out = listar_precadastros()
     else:
         out = {"ok": False, "erro": f"Ação '{action}' desconhecida."}
     sys.stdout.write(json.dumps(out, ensure_ascii=False))

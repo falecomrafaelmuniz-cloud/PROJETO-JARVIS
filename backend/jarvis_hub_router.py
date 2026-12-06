@@ -254,6 +254,7 @@ DOMINIOS_HUB: dict[str, dict[str, Any]] = {
             "clinica_registrar_recebimento",
             "clinica_fechamento_financeiro",
             "clinica_relatorio_ir",
+            "clinica_enviar_link_precadastro",
         ],
     },
     "hub_controle_pc_e_janelas": {

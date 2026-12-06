@@ -271,6 +271,36 @@ class ClinicaOdontoToolsMixin:
         )
 
     @function_tool(
+        description=(
+            "Gera um link exclusivo de pré-cadastro e anamnese online da Clínica Odontológica e envia no WhatsApp "
+            "do paciente para ele preencher Nome, CPF, Endereço (com CEP) e saúde antes da consulta."
+        )
+    )
+    async def clinica_enviar_link_precadastro(
+        self,
+        nome: str = "",
+        telefone: str = "",
+        data_consulta: str = "",
+        base_url: str = "",
+        enviar_whatsapp: bool = True,
+    ) -> str:
+        res = await asyncio.to_thread(
+            clinica_odonto.criar_link_precadastro,
+            nome,
+            telefone,
+            data_consulta,
+            base_url,
+            enviar_whatsapp,
+        )
+        if not res.get("ok"):
+            return res.get("erro") or "Erro ao gerar link de pré-cadastro."
+        url = res.get("url") or ""
+        wa = res.get("whatsapp_resultado") or ""
+        if wa:
+            return f"Link de pré-cadastro criado ({url}). Resultado WhatsApp: {wa}"
+        return f"Link de pré-cadastro gerado com sucesso: {url}"
+
+    @function_tool(
         description="Consulta o relatório anual de Imposto de Renda (receita bruta, repasses pagos, base líquida e quantidade de recibos com CPF)."
     )
     async def clinica_relatorio_ir(self, ano: str = "") -> str:
