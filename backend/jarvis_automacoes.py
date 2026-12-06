@@ -493,6 +493,7 @@ def executar_rotina_automacao(tarefa: dict) -> dict:
                 }
 
             arquivos_salvos: list[str] = []
+            arquivos_duplicados_ignorados: list[str] = []
             emails_processados = 0
             ids_ja_processados = set(tarefa.get("ids_processados") or [])
             novos_ids_processados: list[str] = list(ids_ja_processados)
@@ -527,6 +528,7 @@ def executar_rotina_automacao(tarefa: dict) -> dict:
                 anexos = _extrair_anexos_recursivo(payload, tipo_arquivo=tipo_arquivo)
 
                 salvou_neste_email = False
+                ignorou_duplicata_neste_email = False
                 for nome_arquivo, mime_type, anexo_id, inline_b64 in anexos:
                     if anexo_id:
                         anexo = (
@@ -543,11 +545,17 @@ def executar_rotina_automacao(tarefa: dict) -> dict:
                     if not dados_b64:
                         continue
 
+                    # Bloqueio real contra duplicatas no Google Drive (inclusive entre PCs diferentes):
+                    # se o arquivo já existe na pasta de destino, NÃO cria cópia com sufixo — pula!
                     if _arquivo_ja_existe_na_pasta(
                         drive_service, nome_arquivo, id_pasta_destino
                     ):
-                        base_n, ext_n = os.path.splitext(nome_arquivo)
-                        nome_arquivo = f"{base_n}_{msg_id[:6]}{ext_n}"
+                        print(
+                            f"[JARVIS AUTOMAÇÃO] Pulando duplicata já existente no Drive: '{nome_arquivo}' em '{caminho_exibicao}'."
+                        )
+                        arquivos_duplicados_ignorados.append(nome_arquivo)
+                        ignorou_duplicata_neste_email = True
+                        continue
 
                     dados_bytes = base64.urlsafe_b64decode(dados_b64.encode("utf-8"))
                     foi_desbloqueado = False
@@ -611,6 +619,10 @@ def executar_rotina_automacao(tarefa: dict) -> dict:
                             id=msg_id,
                             body={"removeLabelIds": ["UNREAD"]},
                         ).execute()
+                elif ignorou_duplicata_neste_email:
+                    # Registra o msg_id como já tratado para não baixar novamente o mesmo anexo em execuções futuras
+                    if msg_id not in novos_ids_processados:
+                        novos_ids_processados.append(msg_id)
 
         if arquivos_salvos:
             lista_str = ", ".join(arquivos_salvos)
@@ -618,12 +630,20 @@ def executar_rotina_automacao(tarefa: dict) -> dict:
                 f"{len(arquivos_salvos)} arquivo(s) salvo(s) ({lista_str}) "
                 f"em '{caminho_exibicao}'."
             )
+            if arquivos_duplicados_ignorados:
+                msg_final += f" ({len(arquivos_duplicados_ignorados)} já existente(s) no Drive ignorado(s).)"
+        elif arquivos_duplicados_ignorados:
+            msg_final = (
+                f"Nenhum arquivo novo gravado: {len(arquivos_duplicados_ignorados)} anexo(s) "
+                f"já existia(m) em '{caminho_exibicao}' e foi(ram) ignorado(s) para evitar duplicação."
+            )
         else:
             msg_final = "Nenhum anexo novo recente para salvar."
 
         return {
             "ok": True,
             "arquivos_salvos": arquivos_salvos,
+            "arquivos_ignorados": arquivos_duplicados_ignorados,
             "pasta_destino": caminho_exibicao,
             "emails_processados": emails_processados,
             "ids_processados": novos_ids_processados[-100:],
@@ -874,6 +894,7 @@ class GerenciadorAgendamentosJARVIS:
 
         resultado = executar_rotina_automacao(tarefa_alvo)
         agora = datetime.now(FUSO_BRASILIA)
+        mes_atual = agora.strftime("%Y-%m")
         with self._lock:
             self.carregar_tarefas()
             for t in self.tarefas:
@@ -882,8 +903,7 @@ class GerenciadorAgendamentosJARVIS:
                     t["ultima_execucao_ts"] = time.time()
                     if isinstance(resultado.get("ids_processados"), list):
                         t["ids_processados"] = resultado["ids_processados"]
-                    if resultado.get("ok") and (resultado.get("arquivos_salvos") or []):
-                        t["concluido_mes"] = agora.strftime("%Y-%m")
+                    self._atualizar_status_mensal_item(t, resultado, mes_atual)
                     t["ultimo_resultado"] = (
                         f"[{agora.strftime('%d/%m %H:%M')}] {resultado.get('mensagem', '')}"
                     )
@@ -900,10 +920,45 @@ class GerenciadorAgendamentosJARVIS:
 
         return resultado
 
+    @staticmethod
+    def _contar_alvos_mensais(tarefa: dict) -> int:
+        """Conta quantas empresas/cláusulas 'OR' distintas a rotina mensal espera (ex.: 'ENEL OR Vivo OR Graiche' -> 3)."""
+        busca = str(tarefa.get("remetente_ou_busca") or "").strip()
+        if not busca:
+            return 1
+        partes_or = [p.strip() for p in re.split(r"\s+\bOR\b\s+", busca) if p.strip()]
+        return max(1, len(partes_or))
+
+    @classmethod
+    def _atualizar_status_mensal_item(cls, item: dict, res: dict, mes_atual: str) -> None:
+        """Atualiza os arquivos coletados no mês e marca 'concluido_mes' quando a meta mensal da rotina é atingida."""
+        if not res.get("ok"):
+            return
+        novos = list(res.get("arquivos_salvos") or [])
+        ignorados = list(res.get("arquivos_ignorados") or [])
+        if not novos and not ignorados:
+            return
+
+        if item.get("mes_contador") != mes_atual:
+            item["mes_contador"] = mes_atual
+            item["arquivos_mes_atual"] = []
+
+        atuais = list(item.get("arquivos_mes_atual") or [])
+        for arq in novos + ignorados:
+            nome_limpo = str(arq).replace(" (senha removida)", "").strip()
+            if nome_limpo and nome_limpo not in atuais:
+                atuais.append(nome_limpo)
+        item["arquivos_mes_atual"] = atuais[-30:]
+
+        meta_mensal = cls._contar_alvos_mensais(item)
+        if len(atuais) >= meta_mensal:
+            item["concluido_mes"] = mes_atual
+
     def verificar_e_executar_pendentes(self) -> list[dict]:
-        """Verifica se alguma rotina ativa atingiu o horário programado e a executa."""
+        """Verifica se alguma rotina ativa atingiu o horário programado e a executa (com bloqueio mensal real)."""
         agora = datetime.now(FUSO_BRASILIA)
         data_hoje = agora.strftime("%Y-%m-%d")
+        mes_atual = agora.strftime("%Y-%m")
         hora_atual = agora.strftime("%H:%M")
         ts_atual = time.time()
 
@@ -914,6 +969,15 @@ class GerenciadorAgendamentosJARVIS:
             tarefas_ativas = [dict(t) for t in self.tarefas if t.get("ativo", True)]
 
         for t in tarefas_ativas:
+            # Bloqueio mensal REAL: rotinas organizadas por ANO/MÊS já concluídas no mês atual (FEITA NO MÊS)
+            # não voltam a rodar automaticamente até o mês seguinte.
+            if (
+                t.get("tipo") != "consulta_site"
+                and t.get("organizar_por_ano_mes", False)
+                and t.get("concluido_mes") == mes_atual
+            ):
+                continue
+
             freq = t.get("frequencia", "diario")
             horario_alvo = t.get("horario", "08:00")
             ultima_data = t.get("ultima_execucao_data", "")
@@ -937,8 +1001,7 @@ class GerenciadorAgendamentosJARVIS:
                             item["ultima_execucao_ts"] = ts_atual
                             if isinstance(res.get("ids_processados"), list):
                                 item["ids_processados"] = res["ids_processados"]
-                            if res.get("ok") and (res.get("arquivos_salvos") or []):
-                                item["concluido_mes"] = agora.strftime("%Y-%m")
+                            self._atualizar_status_mensal_item(item, res, mes_atual)
                             item["ultimo_resultado"] = (
                                 f"[{agora.strftime('%d/%m %H:%M')}] {res.get('mensagem', '')}"
                             )

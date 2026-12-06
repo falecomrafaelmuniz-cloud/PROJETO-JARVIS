@@ -10358,9 +10358,11 @@ class Assistant(Agent):
         linhas: list[str] = []
         for t in tarefas:
             status = "ATIVO" if t.get("ativo", True) else "PAUSADO"
+            selo_mes = f" | FEITA NO MÊS ({t.get('concluido_mes')})" if t.get("concluido_mes") else ""
             linhas.append(
-                f"- [{status}] {t.get('nome')} | Horário: {t.get('horario')} ({t.get('frequencia')}) "
+                f"- [{status}{selo_mes}] {t.get('nome')} | Horário: {t.get('horario')} ({t.get('frequencia')}) "
                 f"| Busca Gmail: {t.get('remetente_ou_busca')} | Pasta Drive: {t.get('pasta_drive')} "
+                f"| Última execução: {t.get('ultima_execucao_data') or 'nunca'} "
                 f"| Último resultado: {t.get('ultimo_resultado', 'N/A')}"
             )
         return "Painel de Automações aberto na tela do Jarvis! Automações criadas:\n" + "\n".join(linhas)
@@ -12010,21 +12012,29 @@ async def _monitorar_automacoes_agendadas(session: AgentSession, assistant: Assi
             )
             if resultados:
                 await assistant._publicar_automacoes_sync(abrir_painel=False)
+            resumos_salvos: list[str] = []
             for res in resultados:
                 arquivos = res.get("arquivos_salvos") or []
                 if arquivos:
                     pasta_dest = res.get("pasta_destino") or "Google Drive"
                     nomes_arq = ", ".join(arquivos)
-                    try:
-                        await session.generate_reply(
-                            instructions=(
-                                f"AVISO DE AUTOMAÇÃO CONCLUÍDA: A automação '{res.get('tarefa')}' acabou de rodar, "
-                                f"encontrou {len(arquivos)} arquivo(s) novo(s) ({nomes_arq}) no Gmail e já salvou automaticamente "
-                                f"na pasta '{pasta_dest}' do Google Drive. Fale em Português do Brasil comemorando brevemente!"
-                            )
+                    resumos_salvos.append(
+                        f"- Rotina '{res.get('tarefa')}': salvou {len(arquivos)} arquivo(s) novo(s) ({nomes_arq}) em '{pasta_dest}'"
+                    )
+            if resumos_salvos:
+                bloco_fatos = "\n".join(resumos_salvos)
+                try:
+                    await session.generate_reply(
+                        instructions=(
+                            "AVISO FACTUAL DE AUTOMAÇÃO CONCLUÍDA (comunique em UMA única fala curta e clara em pt-BR):\n"
+                            f"{bloco_fatos}\n"
+                            "REGRA OBRIGATÓRIA: Informe exatamente quais rotinas salvaram arquivos novos e em qual pasta do Drive. "
+                            "Nunca invente informações e, se o usuário questionar depois, mantenha-se 100% fiel a este registro real "
+                            "(ou consulte `listar_automacoes_agendadas` antes de responder)."
                         )
-                    except Exception as erro_voz:
-                        logger_memoria.warning("evento=alerta_automacao_voz status=erro motivo=%s", erro_voz)
+                    )
+                except Exception as erro_voz:
+                    logger_memoria.warning("evento=alerta_automacao_voz status=erro motivo=%s", erro_voz)
         except Exception as erro:
             logger_memoria.warning("evento=monitorar_automacoes status=erro motivo=%s", erro)
 
