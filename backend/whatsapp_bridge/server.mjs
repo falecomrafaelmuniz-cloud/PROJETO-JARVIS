@@ -60,7 +60,11 @@ try {
   console.warn('SQLite indisponivel no WhatsApp Bridge:', err?.message || err);
 }
 
-const logger = pino({ level: 'silent' });
+const LOG_FILE = path.join(AUTH_DIR, 'bridge.log');
+let logger = pino({ level: 'silent' });
+try {
+  logger = pino({ level: 'warn' }, pino.destination({ dest: LOG_FILE, sync: true }));
+} catch {}
 
 const state = {
   sock: null,
@@ -2031,6 +2035,40 @@ const server = http.createServer(async (req, res) => {
     }
     const r = await syncPhonebookContacts(state.sock, true);
     return sendJson(res, 200, { ...r, totalContacts: state.contacts.size, lidMappings: state.lidToJid.size });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/reset-session') {
+    const body = await readJsonBody(req);
+    const to = String(body.to || '').trim();
+    const target = to
+      ? await resolveTargetJid(to)
+      : state.selfJid
+        ? { jid: state.selfJid, name: state.selfName || 'Você' }
+        : null;
+    if (!target?.jid) {
+      return sendJson(res, 404, { ok: false, error: 'CONTACT_NOT_FOUND' });
+    }
+    const jids = new Set(jidSetForTarget(target.jid));
+    if (state.selfJid && resolveCanonicalJid(target.jid) === state.selfJid) {
+      jids.add(state.selfJid);
+      if (state.selfLid) jids.add(state.selfLid);
+    }
+    const prefixes = Array.from(jids)
+      .map((j) => String(j || '').split('@')[0].split(':')[0].trim())
+      .filter(Boolean);
+    const removed = [];
+    try {
+      for (const fname of fs.readdirSync(AUTH_DIR)) {
+        if (!fname.startsWith('session-')) continue;
+        if (prefixes.some((p) => fname.startsWith(`session-${p}.`) || fname.startsWith(`session-${p}_`))) {
+          fs.rmSync(path.join(AUTH_DIR, fname), { force: true });
+          removed.push(fname);
+        }
+      }
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+    return sendJson(res, 200, { ok: true, jid: target.jid, prefixes, removed });
   }
 
   if (req.method === 'POST' && url.pathname === '/logout') {
