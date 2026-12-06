@@ -2,9 +2,22 @@
 
 import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Track } from 'livekit-client';
-import { Loader, Maximize2, MessageSquareTextIcon, Minimize2, Minus, Pin, Power, SendHorizontal } from 'lucide-react';
+import {
+  FileText,
+  Loader,
+  Maximize2,
+  MessageSquareTextIcon,
+  Minimize2,
+  Minus,
+  Paperclip,
+  Pin,
+  Plus,
+  Power,
+  SendHorizontal,
+  X,
+} from 'lucide-react';
 import { motion } from 'motion/react';
-import { type ReceivedMessage, useChat } from '@livekit/components-react';
+import { type ReceivedMessage, useChat, useRoomContext } from '@livekit/components-react';
 import { AgentDisconnectButton } from '@/components/agents-ui/agent-disconnect-button';
 import { AgentTrackControl } from '@/components/agents-ui/agent-track-control';
 import {
@@ -60,32 +73,105 @@ const MOTION_PROPS = {
   },
 };
 
+export interface ChatAttachmentItem {
+  id: string;
+  file: File;
+  name: string;
+  mimeType: string;
+  size: number;
+  previewUrl?: string;
+  isImage: boolean;
+}
+
+interface LocalChatBubble {
+  id: string;
+  timestamp: number;
+  text: string;
+  attachments: Array<{
+    id: string;
+    name: string;
+    isImage: boolean;
+    previewUrl?: string;
+  }>;
+}
+
+const IMAGE_FILE_REGEX = /\.(png|jpe?g|webp|gif|bmp)$/i;
+const MAX_CHAT_ATTACHMENTS = 5;
+
 interface AgentChatInputProps {
   chatOpen: boolean;
-  onSend?: (message: string) => void;
+  onSend?: (message: string, attachments: ChatAttachmentItem[]) => Promise<void> | void;
   className?: string;
 }
 
 function AgentChatInput({ chatOpen, onSend = async () => {}, className }: AgentChatInputProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [isSending, setIsSending] = useState(false);
   const [message, setMessage] = useState<string>('');
+  const [attachments, setAttachments] = useState<ChatAttachmentItem[]>([]);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const addFiles = (fileList: FileList | File[]) => {
+    const incoming = Array.from(fileList || []);
+    if (incoming.length === 0) return;
+
+    setUploadError(null);
+    setAttachments((prev) => {
+      const remaining = Math.max(0, MAX_CHAT_ATTACHMENTS - prev.length);
+      if (remaining === 0) {
+        setUploadError(`Máximo de ${MAX_CHAT_ATTACHMENTS} anexos por mensagem.`);
+        return prev;
+      }
+      const nextItems: ChatAttachmentItem[] = incoming.slice(0, remaining).map((file, idx) => {
+        const isImage = file.type.startsWith('image/') || IMAGE_FILE_REGEX.test(file.name);
+        return {
+          id: `att-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+          file,
+          name: file.name || `arquivo-${idx + 1}`,
+          mimeType: file.type || 'application/octet-stream',
+          size: file.size,
+          isImage,
+          previewUrl: isImage ? URL.createObjectURL(file) : undefined,
+        };
+      });
+      if (incoming.length > remaining) {
+        setUploadError(`Máximo de ${MAX_CHAT_ATTACHMENTS} anexos por mensagem.`);
+      }
+      return [...prev, ...nextItems];
+    });
+  };
+
+  const removeAttachment = (id: string) => {
+    setAttachments((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target?.previewUrl) {
+        URL.revokeObjectURL(target.previewUrl);
+      }
+      return prev.filter((item) => item.id !== id);
+    });
+  };
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (isSending || (message.trim().length === 0 && attachments.length === 0)) return;
 
     try {
       setIsSending(true);
-      await onSend(message);
+      setUploadError(null);
+      await onSend(message, attachments);
       setMessage('');
+      setAttachments([]);
     } catch (error) {
       console.error(error);
+      setUploadError(error instanceof Error ? error.message : 'Não foi possível enviar o anexo.');
     } finally {
       setIsSending(false);
     }
   };
 
-  const isDisabled = isSending || message.trim().length === 0;
+  const isDisabled = isSending || (message.trim().length === 0 && attachments.length === 0);
 
   useEffect(() => {
     if (!chatOpen) return;
@@ -96,35 +182,160 @@ function AgentChatInput({ chatOpen, onSend = async () => {}, className }: AgentC
   return (
     <form
       onSubmit={handleSubmit}
-      className={cn('mb-3 flex grow items-end gap-2 rounded-md pl-1 text-sm', className)}
+      onDragOver={(e) => {
+        if (!chatOpen) return;
+        e.preventDefault();
+        setIsDraggingOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        setIsDraggingOver(false);
+      }}
+      onDrop={(e) => {
+        if (!chatOpen) return;
+        e.preventDefault();
+        setIsDraggingOver(false);
+        if (e.dataTransfer?.files?.length) {
+          addFiles(e.dataTransfer.files);
+        }
+      }}
+      className={cn(
+        'mb-3 flex grow flex-col gap-2 rounded-md pl-1 text-sm transition-colors',
+        isDraggingOver && 'border border-dashed border-cyan-400/70 bg-cyan-500/10 p-1.5',
+        className
+      )}
     >
-      <textarea
-        autoFocus
-        ref={inputRef}
-        value={message}
-        disabled={!chatOpen}
-        placeholder="Digite uma ordem ou mensagem (Enter para enviar)..."
-        onChange={(e) => setMessage(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            if (!isDisabled) {
-              e.currentTarget.form?.requestSubmit();
+      {attachments.length > 0 && (
+        <div
+          data-no-drag="true"
+          onPointerDown={(e) => e.stopPropagation()}
+          className="flex flex-wrap gap-1.5 px-1 pt-1"
+        >
+          {attachments.map((att) => (
+            <div
+              key={att.id}
+              className="flex max-w-[170px] items-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-950/60 px-2 py-1 text-[11px] text-cyan-100"
+            >
+              {att.isImage && att.previewUrl ? (
+                <img
+                  src={att.previewUrl}
+                  alt={att.name}
+                  className="size-6 shrink-0 rounded object-cover"
+                />
+              ) : (
+                <FileText className="size-3.5 shrink-0 text-cyan-300" />
+              )}
+              <span className="truncate" title={att.name}>
+                {att.name}
+              </span>
+              <button
+                type="button"
+                data-no-drag="true"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => removeAttachment(att.id)}
+                title="Remover anexo"
+                className="ml-0.5 rounded-full p-0.5 text-cyan-300/80 transition hover:bg-white/10 hover:text-white"
+              >
+                <X className="size-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {uploadError && (
+        <div className="px-1 text-[11px] text-rose-300" role="alert">
+          {uploadError}
+        </div>
+      )}
+
+      <div className="flex items-end gap-2">
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          data-no-drag="true"
+          accept="image/*,.pdf,.doc,.docx,.txt,.md,.csv,.json,.xls,.xlsx,.py,.ts,.tsx,.js,.html,.xml,.log"
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files?.length) {
+              addFiles(e.target.files);
             }
+            e.target.value = '';
+          }}
+        />
+        <Button
+          size="icon"
+          type="button"
+          variant="secondary"
+          disabled={!chatOpen || isSending}
+          data-no-drag="true"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => fileInputRef.current?.click()}
+          title="Anexar imagem, PDF ou arquivo (ou cole print com Ctrl+V)"
+          aria-label="Anexar imagem ou arquivo"
+          className="size-8 shrink-0 self-end rounded-full border border-cyan-400/35 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/30 hover:text-white"
+        >
+          <Plus className="size-4" />
+        </Button>
+        <textarea
+          autoFocus
+          ref={inputRef}
+          value={message}
+          disabled={!chatOpen}
+          data-no-drag="true"
+          placeholder={
+            attachments.length > 0
+              ? 'Pergunte sobre o anexo ou pressione Enter...'
+              : 'Digite uma ordem ou mensagem (Ctrl+V cola print)...'
           }
-        }}
-        className="field-sizing-content max-h-16 min-h-8 flex-1 [scrollbar-width:thin] py-2 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
-      />
-      <Button
-        size="icon"
-        type="submit"
-        disabled={isDisabled}
-        variant={isDisabled ? 'secondary' : 'default'}
-        title={isSending ? 'Enviando...' : 'Enviar'}
-        className="self-end disabled:cursor-not-allowed"
-      >
-        {isSending ? <Loader className="animate-spin" /> : <SendHorizontal />}
-      </Button>
+          onChange={(e) => setMessage(e.target.value)}
+          onPaste={(e) => {
+            const items = Array.from(e.clipboardData?.items || []);
+            const pastedFiles: File[] = [];
+            for (const item of items) {
+              if (item.kind === 'file') {
+                const file = item.getAsFile();
+                if (file) {
+                  if (!file.name || file.name === 'image.png') {
+                    const ext = (file.type.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '');
+                    pastedFiles.push(
+                      new File([file], `print-${Date.now()}.${ext || 'png'}`, {
+                        type: file.type || 'image/png',
+                      })
+                    );
+                  } else {
+                    pastedFiles.push(file);
+                  }
+                }
+              }
+            }
+            if (pastedFiles.length > 0) {
+              e.preventDefault();
+              addFiles(pastedFiles);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              if (!isDisabled) {
+                e.currentTarget.form?.requestSubmit();
+              }
+            }
+          }}
+          className="field-sizing-content max-h-16 min-h-8 flex-1 [scrollbar-width:thin] py-2 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+        />
+        <Button
+          size="icon"
+          type="submit"
+          disabled={isDisabled}
+          variant={isDisabled ? 'secondary' : 'default'}
+          title={isSending ? 'Enviando...' : 'Enviar'}
+          className="self-end disabled:cursor-not-allowed"
+        >
+          {isSending ? <Loader className="animate-spin" /> : <SendHorizontal />}
+        </Button>
+      </div>
     </form>
   );
 }
@@ -255,8 +466,11 @@ export function AgentControlBar({
   ...props
 }: AgentControlBarProps & ComponentProps<'div'>) {
   const { send } = useChat();
+  const room = useRoomContext();
   const publishPermissions = usePublishPermissions();
   const [isChatOpenUncontrolled, setIsChatOpenUncontrolled] = useState(isChatOpen);
+  const [localAttachmentBubbles, setLocalAttachmentBubbles] = useState<LocalChatBubble[]>([]);
+  const createdPreviewUrlsRef = useRef<string[]>([]);
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const orderedMessagesRef = useRef<ReceivedMessage[]>([]);
 
@@ -301,7 +515,16 @@ export function AgentControlBar({
     if (chatScrollRef.current) {
       chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
     }
-  }, [orderedMessages, isChatOpen, isChatOpenUncontrolled]);
+  }, [orderedMessages, localAttachmentBubbles, isChatOpen, isChatOpenUncontrolled]);
+
+  useEffect(() => {
+    return () => {
+      for (const url of createdPreviewUrlsRef.current) {
+        URL.revokeObjectURL(url);
+      }
+      createdPreviewUrlsRef.current = [];
+    };
+  }, []);
   const {
     micTrackRef, // Sync'ed with hook
     cameraToggle,
@@ -329,9 +552,73 @@ export function AgentControlBar({
     };
   }, [isLocked]);
 
-  const handleSendMessage = async (message: string) => {
-    await send(message);
+  const handleSendMessage = async (message: string, attachments: ChatAttachmentItem[] = []) => {
+    if (attachments.length === 0) {
+      await send(message);
+      return;
+    }
+
+    const formData = new FormData();
+    for (const att of attachments) {
+      formData.append('files', att.file, att.name);
+    }
+
+    const response = await fetch('/api/chat-attachment', {
+      method: 'POST',
+      body: formData,
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(result?.error || 'Falha ao enviar os arquivos para o servidor.');
+    }
+
+    const uploadedFiles = Array.isArray(result?.files) ? result.files : [];
+    if (uploadedFiles.length === 0) {
+      throw new Error('Nenhum arquivo válido foi salvo.');
+    }
+
+    for (const att of attachments) {
+      if (att.previewUrl) {
+        createdPreviewUrlsRef.current.push(att.previewUrl);
+      }
+    }
+
+    const bubble: LocalChatBubble = {
+      id: `local-att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: Date.now(),
+      text: message.trim(),
+      attachments: attachments.map((att) => ({
+        id: att.id,
+        name: att.name,
+        isImage: att.isImage,
+        previewUrl: att.previewUrl,
+      })),
+    };
+    setLocalAttachmentBubbles((prev) => [...prev, bubble]);
+
+    const payload = JSON.stringify({
+      type: 'jarvis_chat_attachment',
+      mensagem: message.trim(),
+      anexos: uploadedFiles,
+    });
+    await room.localParticipant.publishData(new TextEncoder().encode(payload), {
+      reliable: true,
+      topic: 'jarvis.chat_attachment',
+    });
   };
+
+  const timelineItems = [
+    ...orderedMessages.map((msg) => ({
+      kind: 'livekit' as const,
+      timestamp: msg.timestamp,
+      msg,
+    })),
+    ...localAttachmentBubbles.map((bubble) => ({
+      kind: 'local_attachment' as const,
+      timestamp: bubble.timestamp,
+      bubble,
+    })),
+  ].sort((a, b) => a.timestamp - b.timestamp);
 
   const visibleControls = {
     leave: controls?.leave ?? true,
@@ -383,15 +670,52 @@ export function AgentControlBar({
           {...MOTION_PROPS}
           inert={!(isChatOpen || isChatOpenUncontrolled)}
           animate={isChatOpen || isChatOpenUncontrolled ? 'visible' : 'hidden'}
-          className="border-input/50 flex w-full max-w-[340px] flex-col overflow-hidden border-b"
+          className="border-input/50 flex w-full max-w-[380px] flex-col overflow-hidden border-b"
         >
-          {orderedMessages.length > 0 && (
+          {timelineItems.length > 0 && (
             <div
               ref={chatScrollRef}
               onPointerDown={(e) => e.stopPropagation()}
-              className="mb-2 flex max-h-36 w-full flex-col gap-1.5 overflow-y-auto px-1 pt-1 [scrollbar-width:thin]"
+              className="mb-2 flex max-h-40 w-full flex-col gap-1.5 overflow-y-auto px-1 pt-1 [scrollbar-width:thin]"
             >
-              {orderedMessages.map((msg) => {
+              {timelineItems.map((entry) => {
+                if (entry.kind === 'local_attachment') {
+                  const { bubble } = entry;
+                  return (
+                    <div
+                      key={bubble.id}
+                      className="ml-auto flex max-w-[88%] flex-col gap-1.5 rounded-2xl border border-cyan-400/40 bg-cyan-500/25 px-2.5 py-1.5 text-xs leading-snug break-words text-cyan-50"
+                    >
+                      <div className="flex flex-wrap gap-1.5">
+                        {bubble.attachments.map((att) =>
+                          att.isImage && att.previewUrl ? (
+                            <div key={att.id} className="flex flex-col gap-0.5">
+                              <img
+                                src={att.previewUrl}
+                                alt={att.name}
+                                className="max-h-24 max-w-[160px] rounded-lg border border-cyan-300/30 object-cover"
+                              />
+                              <span className="max-w-[160px] truncate text-[10px] text-cyan-200/80">
+                                {att.name}
+                              </span>
+                            </div>
+                          ) : (
+                            <span
+                              key={att.id}
+                              className="inline-flex max-w-[190px] items-center gap-1 rounded-md border border-cyan-300/35 bg-cyan-950/60 px-2 py-0.5 text-[11px] text-cyan-100"
+                            >
+                              <Paperclip className="size-3 shrink-0" />
+                              <span className="truncate">{att.name}</span>
+                            </span>
+                          )
+                        )}
+                      </div>
+                      {bubble.text && <span>{bubble.text}</span>}
+                    </div>
+                  );
+                }
+
+                const { msg } = entry;
                 const isUser = msg.from?.isLocal === true;
                 return (
                   <div

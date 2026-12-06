@@ -566,6 +566,7 @@ class Assistant(Agent):
         self._nome_voz: str = cfg_voz_inicial["voice"]
         self._modelo_voz: str = cfg_voz_inicial["model"]
         self._active_agent_session: AgentSession | None = None
+        self._ultimos_anexos_chat: list[dict] = []
         self._troca_voz_lock = asyncio.Lock()
         self._power_config: dict = power_tools.carregar_power_config()
         self._ultima_ativacao_wake: float = 0.0
@@ -2446,6 +2447,112 @@ class Assistant(Agent):
                 ultimo_erro = e
                 continue
         return f"Aviso: Não foi possível analisar visualmente a tela no momento ({ultimo_erro})."
+
+    def _analisar_pdf_multimodal_gemini(self, caminho: str, prompt: str) -> str:
+        api_key = os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")
+        if not api_key:
+            return "Aviso: Chave de API do Gemini não configurada no ambiente."
+        try:
+            tamanho = os.path.getsize(caminho)
+            if tamanho > 15 * 1024 * 1024:
+                return f"Aviso: PDF digitalizado muito grande ({tamanho // (1024 * 1024)} MB; limite multimodal 15 MB)."
+            with open(caminho, "rb") as f:
+                pdf_bytes = f.read()
+        except Exception as erro:
+            return f"Aviso: Não foi possível ler o PDF '{os.path.basename(caminho)}': {erro}"
+
+        client = genai.Client(api_key=api_key)
+        part_pdf = genai_types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf")
+        modelos = ["gemini-flash-lite-latest", "gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-flash-latest"]
+        ultimo_erro = None
+        for m in modelos:
+            try:
+                resp = client.models.generate_content(
+                    model=m,
+                    contents=[prompt, part_pdf],
+                )
+                if resp and resp.text:
+                    return resp.text.strip()
+            except Exception as e:
+                ultimo_erro = e
+                continue
+        return f"Aviso: Não foi possível analisar o PDF digitalizado ({ultimo_erro})."
+
+    def _processar_um_anexo_chat_sync(self, anexo: dict, mensagem: str = "") -> str:
+        caminho = str(anexo.get("caminho") or "").strip()
+        nome = str(anexo.get("nome") or (os.path.basename(caminho) if caminho else "anexo")).strip()
+        mime_type = str(anexo.get("mimeType") or "").strip().lower()
+        eh_imagem = bool(anexo.get("ehImagem"))
+        ext = os.path.splitext(caminho or nome)[1].lower()
+
+        if not caminho or not os.path.isfile(caminho):
+            return f"[Arquivo: {nome}]\nErro: arquivo temporário não encontrado no disco ({caminho})."
+
+        img_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+        if eh_imagem or mime_type.startswith("image/") or ext in img_exts:
+            prompt_img = (
+                f"Você é os olhos do JARVIS analisando a imagem '{nome}' enviada pelo usuário no chat.\n"
+                + (
+                    f"Pedido/pergunta do usuário: {mensagem}\n\n"
+                    if mensagem
+                    else "O usuário não escreveu texto adicional — faça uma análise completa, clara e objetiva do que aparece.\n\n"
+                )
+                + "Descreva detalhadamente em Português do Brasil: o que é a imagem, todos os textos, números, "
+                + "código/erros, valores ou gráficos relevantes visíveis, para que o JARVIS consiga responder com exatidão."
+            )
+            try:
+                with Image.open(caminho) as im:
+                    analise = self._chamar_gemini_visao(im, prompt_img)
+                return f"[Imagem: {nome}]\n{analise[:10000]}"
+            except Exception as erro:
+                return f"[Imagem: {nome}]\nErro ao abrir/analisar imagem: {erro}"
+
+        if ext in {".xlsx", ".xlsm"}:
+            try:
+                import openpyxl
+
+                wb = openpyxl.load_workbook(caminho, read_only=True, data_only=True)
+                try:
+                    blocos = []
+                    for sheet_name in wb.sheetnames[:3]:
+                        ws = wb[sheet_name]
+                        linhas = []
+                        for row_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
+                            if row_idx > 60:
+                                linhas.append("... (linhas adicionais omitidas)")
+                                break
+                            vals = [str(c) if c is not None else "" for c in row[:15]]
+                            if any(v.strip() for v in vals):
+                                linhas.append(" | ".join(vals))
+                        blocos.append(f"--- Aba: {sheet_name} ---\n" + "\n".join(linhas))
+                finally:
+                    wb.close()
+                conteudo_xlsx = "\n\n".join(blocos).strip() or "(planilha vazia)"
+                return f"[Planilha Excel: {nome}]\n{conteudo_xlsx[:10000]}"
+            except Exception as erro:
+                return f"[Planilha Excel: {nome}]\nNão foi possível ler a planilha: {erro}"
+
+        doc_info = self._extrair_texto_documento_ou_pdf(caminho)
+        if doc_info.get("erro"):
+            return f"[Arquivo: {nome}]\n{doc_info['erro']}"
+
+        if doc_info.get("tipo") == "pdf_digitalizado":
+            prompt_pdf = (
+                f"Você é o módulo de leitura do JARVIS analisando o PDF digitalizado '{nome}'.\n"
+                + (
+                    f"Pedido do usuário: {mensagem}\n\n"
+                    if mensagem
+                    else "Extraia os pontos principais, datas, valores, nomes e resumo objetivo do documento em Português do Brasil."
+                )
+            )
+            analise_pdf = self._analisar_pdf_multimodal_gemini(caminho, prompt_pdf)
+            return f"[PDF digitalizado: {nome} | {doc_info.get('paginas', '?')} pág(s)]\n{analise_pdf[:10000]}"
+
+        texto = str(doc_info.get("texto") or "").strip()
+        if not texto:
+            texto = "(arquivo sem texto legível)"
+        info_pag = f" | {doc_info['paginas']} pág(s)" if doc_info.get("paginas") else ""
+        return f"[Documento ({doc_info.get('tipo', 'arquivo')}): {nome}{info_pag}]\n{texto[:10000]}"
 
     def _extrair_texto_documento_ou_pdf(self, caminho_ou_id: str) -> dict:
         alvo = (caminho_ou_id or "").strip()
@@ -11641,6 +11748,46 @@ class Assistant(Agent):
                 )
             )
 
+    async def analisar_anexos_chat(self, anexos: list[dict], mensagem: str = "") -> None:
+        """Processa imagens, PDFs e arquivos enviados pelo botão '+' do chat e faz o JARVIS responder."""
+        if not isinstance(anexos, list) or not anexos:
+            return
+        anexos_validos = [a for a in anexos[:5] if isinstance(a, dict)]
+        if not anexos_validos:
+            return
+
+        self._ultimos_anexos_chat = anexos_validos
+        msg_limpa = (mensagem or "").strip()
+
+        blocos_analise: list[str] = []
+        nomes_arquivos: list[str] = []
+        for anx in anexos_validos:
+            nome = str(anx.get("nome") or os.path.basename(str(anx.get("caminho") or "anexo"))).strip()
+            nomes_arquivos.append(nome)
+            resultado = await asyncio.to_thread(self._processar_um_anexo_chat_sync, anx, msg_limpa)
+            blocos_analise.append(resultado)
+
+        logger_memoria.info("evento=anexo_chat_analisado qtd=%d arquivos=%s", len(anexos_validos), ", ".join(nomes_arquivos))
+
+        pedido_txt = (
+            f"Mensagem do usuário sobre o(s) anexo(s): {msg_limpa}"
+            if msg_limpa
+            else "O usuário enviou este(s) anexo(s) no chat sem texto adicional; analise e explique de forma clara e objetiva o conteúdo."
+        )
+        conteudo_combinado = "\n\n========================================\n\n".join(blocos_analise)
+        if len(conteudo_combinado) > 24000:
+            conteudo_combinado = conteudo_combinado[:24000] + "\n... (conteúdo truncado)"
+
+        prompt_sessao = (
+            f"[ANEXOS ENVIADOS NO CHAT DO JARVIS: {', '.join(nomes_arquivos)}]\n"
+            f"{pedido_txt}\n\n"
+            f"CONTEÚDO / ANÁLISE EXTRAÍDA:\n{conteudo_combinado}\n\n"
+            "INSTRUÇÕES: Responda diretamente em Português do Brasil com base estrita no conteúdo analisado acima "
+            "e guarde este contexto na conversa para responder às próximas perguntas do usuário sobre este(s) arquivo(s)."
+        )
+        if self._active_agent_session:
+            await self._active_agent_session.generate_reply(user_input=prompt_sessao)
+
     # --- FIM DAS FERRAMENTAS ---
 
 async def _destravar_thinking_watchdog(session: AgentSession, timeout: float = 6.0):
@@ -11906,6 +12053,17 @@ def _handle_room_data(
                 asyncio.create_task(agent.executar_proxima_solicitacao_antigravity())
         except Exception as e:
             logger_memoria.warning(f"Erro ao processar pacote jarvis.antigravity: {e}")
+        return
+    if data_packet.topic == "jarvis.chat_attachment":
+        try:
+            payload = json.loads(data_packet.data)
+        except Exception:
+            return
+        if payload.get("type") == "jarvis_chat_attachment":
+            anexos = payload.get("anexos") or []
+            mensagem = str(payload.get("mensagem") or "").strip()
+            if isinstance(anexos, list) and anexos:
+                asyncio.create_task(agent.analisar_anexos_chat(anexos=anexos, mensagem=mensagem))
         return
 
 
