@@ -11,6 +11,8 @@ import makeWASocket, {
   useMultiFileAuthState,
   jidNormalizedUser,
   downloadMediaMessage,
+  makeCacheableSignalKeyStore,
+  proto,
 } from '@whiskeysockets/baileys';
 
 const INSTANCE = (String(process.env.JARVIS_WA_INSTANCE || 'pessoal').toLowerCase().trim().replace(/[^a-z0-9_-]/g, '') || 'pessoal');
@@ -80,6 +82,47 @@ const state = {
   reconnecting: false,
 };
 const avatarInFlight = new Map();
+const _retryCounters = new Map();
+const msgRetryCounterCache = {
+  get(key) {
+    return _retryCounters.get(key);
+  },
+  set(key, val) {
+    _retryCounters.set(key, val);
+    if (_retryCounters.size > 2000) {
+      const oldest = _retryCounters.keys().next().value;
+      if (oldest !== undefined) _retryCounters.delete(oldest);
+    }
+  },
+  del(key) {
+    _retryCounters.delete(key);
+  },
+  flushAll() {
+    _retryCounters.clear();
+  },
+};
+
+function cacheRawSentMessage(sent) {
+  const id = sent?.key?.id;
+  if (!id || !sent?.message) return;
+  state.rawMessages.set(id, sent);
+  if (state.rawMessages.size > 3000) {
+    const oldestRaw = state.rawMessages.keys().next().value;
+    if (oldestRaw) state.rawMessages.delete(oldestRaw);
+  }
+}
+
+async function getMessageForRetry(key) {
+  const id = key?.id;
+  if (!id) return undefined;
+  const raw = state.rawMessages.get(id) || state.rawMediaMessages.get(id);
+  if (raw?.message) return raw.message;
+  const cached = state.messages.find((m) => m.id === id) || dbGetMessageById(id);
+  if (cached?.text) {
+    return proto.Message.fromObject({ conversation: cached.text });
+  }
+  return undefined;
+}
 
 function dbUpsertMessage(m) {
   if (!db || !m?.id || !m?.jid) return;
@@ -592,7 +635,7 @@ function recordMessages(msgs) {
       const id = msg.key?.id || `${ts}-${Math.random()}`;
       const mediaMeta = extractMediaMeta(msg);
       const quotedInfo = extractQuotedInfo(msg);
-      if (msg?.key) {
+      if (msg?.key && !state.rawMessages.get(id)?.message) {
         state.rawMessages.set(id, msg);
         if (state.rawMessages.size > 3000) {
           const oldestRaw = state.rawMessages.keys().next().value;
@@ -676,12 +719,17 @@ async function startSocket() {
 
     const sock = makeWASocket({
       version,
-      auth: authState,
+      auth: {
+        creds: authState.creds,
+        keys: makeCacheableSignalKeyStore(authState.keys, logger),
+      },
       logger,
       printQRInTerminal: false,
       browser: ['Jarvis', 'Desktop', '3.0.0'],
       syncFullHistory: true,
       markOnlineOnConnect: false,
+      msgRetryCounterCache,
+      getMessage: getMessageForRetry,
     });
     state.sock = sock;
 
@@ -1157,6 +1205,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
       const sent = await state.sock.sendMessage(target.jid, msgPayload, sendOpts);
+      cacheRawSentMessage(sent);
       const sentMsgObj = {
         key: { id: sent?.key?.id, remoteJid: target.jid, fromMe: true },
         message: {
@@ -1442,6 +1491,7 @@ const server = http.createServer(async (req, res) => {
         if (ref?.raw) sendOpts.quoted = ref.raw;
       }
       const sent = await state.sock.sendMessage(target.jid, payload, sendOpts);
+      cacheRawSentMessage(sent);
       recordMessages([{
         key: { id: sent?.key?.id, remoteJid: target.jid, fromMe: true },
         message: { conversation: caption || (ptt ? '[Áudio de voz]' : `[Arquivo: ${fileName}]`) },
@@ -1717,6 +1767,7 @@ const server = http.createServer(async (req, res) => {
         const text = ref.cached?.text || '[Mensagem encaminhada]';
         sent = await state.sock.sendMessage(target.jid, { text });
       }
+      cacheRawSentMessage(sent);
       return sendJson(res, 200, { ok: true, jid: target.jid, name: target.name, messageId: sent?.key?.id || '' });
     } catch (err) {
       return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
@@ -1737,6 +1788,7 @@ const server = http.createServer(async (req, res) => {
       const sent = await state.sock.sendMessage(target.jid, {
         poll: { name, values: options.slice(0, 12), selectableCount },
       });
+      cacheRawSentMessage(sent);
       recordMessages([{
         key: { id: sent?.key?.id, remoteJid: target.jid, fromMe: true },
         message: { conversation: `[Enquete] ${name}: ${options.join(' / ')}` },
@@ -1765,6 +1817,7 @@ const server = http.createServer(async (req, res) => {
       const sent = await state.sock.sendMessage(target.jid, {
         location: { degreesLatitude: latitude, degreesLongitude: longitude, name, address },
       });
+      cacheRawSentMessage(sent);
       return sendJson(res, 200, { ok: true, jid: target.jid, name: target.name, messageId: sent?.key?.id || '' });
     } catch (err) {
       return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
@@ -1794,6 +1847,7 @@ const server = http.createServer(async (req, res) => {
       const sent = await state.sock.sendMessage(target.jid, {
         contacts: { displayName: contactName, contacts: [{ vcard }] },
       });
+      cacheRawSentMessage(sent);
       return sendJson(res, 200, { ok: true, jid: target.jid, name: target.name, messageId: sent?.key?.id || '' });
     } catch (err) {
       return sendJson(res, 500, { ok: false, error: String(err?.message || err) });

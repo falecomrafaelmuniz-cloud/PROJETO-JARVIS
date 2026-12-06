@@ -24,6 +24,7 @@ import httpx
 
 _BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 _DB_PATH = os.path.join(_BACKEND_DIR, "clinica_odonto_db.json")
+_TUNNEL_URL_FILE = os.path.join(_BACKEND_DIR, "clinica_tunnel_url.txt")
 _ARQUIVOS_DIR = os.path.join(_BACKEND_DIR, "clinica_arquivos")
 _TZ_SP = ZoneInfo("America/Sao_Paulo")
 
@@ -1234,13 +1235,30 @@ def obter_relatorio_ir(ano: str = "") -> dict[str, Any]:
     }
 
 
+def _ler_tunnel_url_arquivo() -> str:
+    try:
+        if os.path.exists(_TUNNEL_URL_FILE):
+            with open(_TUNNEL_URL_FILE, "r", encoding="utf-8") as f:
+                url = f.read().strip().rstrip("/")
+            if url.startswith("https://"):
+                return url
+    except Exception:
+        pass
+    return ""
+
+
 def _detectar_base_url_clinica(base_url_override: str = "", db: dict[str, Any] | None = None) -> str:
-    """Resolve a URL base para o formulário online da clínica (override > env > salva no DB > IP LAN)."""
-    for cand in (
-        base_url_override,
+    """Resolve a URL base para o formulário online da clínica (https override > env > túnel > override > salva no DB > IP LAN)."""
+    ovr = str(base_url_override or "").strip().rstrip("/")
+    tunnel = _ler_tunnel_url_arquivo()
+    cands = [
+        ovr if ovr.startswith("https://") else "",
         os.environ.get("JARVIS_CLINICA_PUBLIC_URL", ""),
+        tunnel,
+        ovr,
         str((db or {}).get("public_url") or ""),
-    ):
+    ]
+    for cand in cands:
         c = str(cand or "").strip().rstrip("/")
         if c.startswith("http://") or c.startswith("https://"):
             return c
@@ -1279,10 +1297,17 @@ def criar_link_precadastro(
     expira = agora + timedelta(days=7)
     url = f"{base}/clinica/cadastro/{token}"
 
+    nome_limpo = re.sub(
+        r"\s*\(voc[êe]\)\s*$",
+        "",
+        " ".join(str(nome or "").strip().split()),
+        flags=re.IGNORECASE,
+    ).strip()
+
     registro = {
         "token": token,
         "status": "pendente",
-        "nome_sugerido": " ".join(str(nome or "").strip().split()),
+        "nome_sugerido": nome_limpo,
         "telefone": str(telefone or "").strip(),
         "data_consulta": str(data_consulta or "").strip(),
         "url": url,
@@ -1477,7 +1502,7 @@ def listar_precadastros() -> dict[str, Any]:
     )
     return {
         "ok": True,
-        "public_url": db.get("public_url") or "",
+        "public_url": _ler_tunnel_url_arquivo() or db.get("public_url") or "",
         "precadastros": itens[:30],
     }
 

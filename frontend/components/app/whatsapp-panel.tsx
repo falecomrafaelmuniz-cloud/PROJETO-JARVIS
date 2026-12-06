@@ -101,6 +101,35 @@ function getInitials(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
+function renderWaMessageText(text: string): React.ReactNode {
+  if (!text) return null;
+  const parts = text.split(/(https?:\/\/[^\s<>"')]+|\*[^*\n]+\*)/g);
+  return parts.map((part, idx) => {
+    if (!part) return null;
+    if (part.startsWith('http://') || part.startsWith('https://')) {
+      return (
+        <a
+          key={idx}
+          href={part}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline text-cyan-300 hover:text-cyan-200 break-all"
+        >
+          {part}
+        </a>
+      );
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length >= 3) {
+      return (
+        <strong key={idx} className="font-semibold text-white">
+          {part.slice(1, -1)}
+        </strong>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
 function WaAvatar({
   jid,
   name,
@@ -500,13 +529,14 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
       setPrecadastroPickMode(null);
       setSending(true);
       try {
+        const cleanName = name.replace(/\s*\(voc[êe]\)\s*$/i, '').trim() || name;
         const rawPhone = phone || (!jid.endsWith('@g.us') && !jid.endsWith('@lid') ? jid.split('@')[0] : '');
         const linkRes = await fetch('/api/clinica', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             action: 'criar_precadastro',
-            nome: name,
+            nome: cleanName,
             telefone: rawPhone,
             base_url: baseUrlPick,
             enviar_whatsapp: false,
@@ -518,7 +548,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
           return;
         }
         const msg =
-          `Olá, *${name}*! 😊\n` +
+          `Olá, *${cleanName}*! 😊\n` +
           'Para agilizar seu atendimento na *Clínica Odontológica* e evitar preenchimento na recepção, ' +
           'preencha seu pré-cadastro e anamnese rapidinho por este link exclusivo (leva menos de 2 min):\n\n' +
           `🔗 ${linkData.url}\n\n` +
@@ -1101,7 +1131,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
                             )}
                             {(!m.hasMedia || (m.text !== '[Imagem]' && m.text !== '[Vídeo]' && m.text !== '[Áudio]')) && (
                               <span className={cn('whitespace-pre-wrap break-words', m.deleted && 'italic text-zinc-400')}>
-                                {m.deleted ? 'Mensagem apagada' : m.text}
+                                {m.deleted ? 'Mensagem apagada' : renderWaMessageText(m.text)}
                               </span>
                             )}
                             {m.transcript && !m.deleted && (
