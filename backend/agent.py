@@ -732,7 +732,10 @@ class Assistant(Agent):
                                 f"Você acabou de assumir a voz ({nova_voz}) como {nome_exib}. "
                                 f"Fale imediatamente em Português do Brasil em 1 frase curta e natural exatamente: {saudacao}"
                             )
-                            await self._active_agent_session.generate_reply(instructions=msg_conf)
+                            await self._active_agent_session.generate_reply(
+                                instructions=msg_conf,
+                                tool_choice="none",
+                            )
                         except Exception as erro_fala:
                             logger_memoria.warning("evento=saudacao_agente status=erro motivo=%s", erro_fala)
             except Exception as erro_task:
@@ -821,7 +824,10 @@ class Assistant(Agent):
                                 f"Fale imediatamente em Português do Brasil em 1 frase curtíssima, leve e parceira: "
                                 f"Voz {nova_voz} na escuta, chefe!"
                             )
-                        await self._active_agent_session.generate_reply(user_input=msg_conf)
+                        await self._active_agent_session.generate_reply(
+                            instructions=msg_conf,
+                            tool_choice="none",
+                        )
                     except Exception as erro_fala:
                         logger_memoria.warning("evento=confirmacao_voz status=erro motivo=%s", erro_fala)
 
@@ -11922,7 +11928,8 @@ class Assistant(Agent):
                         "Diga APENAS 1 frase bem curta e natural em Português do Brasil avisando que o "
                         f"especialista {reply_payload['agente_nome']} já respondeu no chat (com o ponto principal em poucas palavras), "
                         "sem ler textos longos em voz alta, e guarde este contexto para próximas perguntas."
-                    )
+                    ),
+                    tool_choice="none",
                 )
             except Exception as erro_voz:
                 logger_memoria.warning("evento=especialista_aviso_voz status=erro motivo=%s", erro_voz)
@@ -12399,7 +12406,8 @@ async def _monitorar_automacoes_agendadas(session: AgentSession, assistant: Assi
                             "REGRA OBRIGATÓRIA: Informe exatamente quais rotinas salvaram arquivos novos e em qual pasta do Drive. "
                             "Nunca invente informações e, se o usuário questionar depois, mantenha-se 100% fiel a este registro real "
                             "(ou consulte `listar_automacoes_agendadas` antes de responder)."
-                        )
+                        ),
+                        tool_choice="none",
                     )
                 except Exception as erro_voz:
                     logger_memoria.warning("evento=alerta_automacao_voz status=erro motivo=%s", erro_voz)
