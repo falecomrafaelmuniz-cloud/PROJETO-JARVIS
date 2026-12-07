@@ -176,7 +176,7 @@ async function createWindow() {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.setAlwaysOnTop(false);
       mainWindow.setMinimumSize(320, 220);
-      if (!currentlyMaximized && current.width > 300) {
+      if (!currentlyMaximized && !savedMaxBounds && current.width > 300) {
         savedMaxBounds = { ...current };
       }
       isWindowPseudoMaximized = true;
@@ -472,6 +472,25 @@ async function createWindow() {
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
     return { action: 'deny' };
+  });
+
+  // Regra de entrada: iniciar sempre em Modo Clássico pegando toda a tela (maximizado)
+  try {
+    const wa = screen.getPrimaryDisplay().workArea;
+    savedMaxBounds = {
+      width: 1320,
+      height: 840,
+      x: Math.round(wa.x + Math.max(0, (wa.width - 1320) / 2)),
+      y: Math.round(wa.y + Math.max(0, (wa.height - 840) / 2)),
+    };
+  } catch {}
+  setWindowMaximized(true);
+
+  mainWindow.once('ready-to-show', () => {
+    setWindowMaximized(true);
+  });
+  mainWindow.webContents.once('did-finish-load', () => {
+    setWindowMaximized(true);
   });
 
   // Aguarda o servidor web estar pronto

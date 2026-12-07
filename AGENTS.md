@@ -12,3 +12,7 @@ Sempre que qualquer melhoria, correção ou nova funcionalidade for implementada
 3. **Commit e Push automáticos sem esperar pedido extra:**
    - Ao finalizar e validar a melhoria, execute `git add`, `git commit -m "<tipo>: <descrição clara>"` e `git push origin main` automaticamente.
    - Informe ao usuário o commit enviado e o número da nova versão (`v3.0.<contagem_de_commits>`).
+
+## Regra de Entrada do JARVIS (Modo Clássico Maximizado)
+- Sempre que o JARVIS iniciar (tanto no Electron em `frontend/desktop/main.cjs` quanto na interface web em `frontend/components/app/session-view.tsx`), a regra obrigatória de entrada é abrir em **Modo Clássico** (`isOrbMode = false`) com a janela **maximizada pegando toda a tela**.
+- O usuário pode alternar manualmente para o Modo Orb ou restaurar a janela durante o uso, mas ao abrir novamente o sistema sempre retorna em Modo Clássico maximizado.

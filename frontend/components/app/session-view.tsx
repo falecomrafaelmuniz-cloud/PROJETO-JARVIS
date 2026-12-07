@@ -427,14 +427,21 @@ export const SessionView = ({
   const [isOrbMode, setIsOrbMode] = useState(false);
 
   useEffect(() => {
+    // Regra de entrada: sempre iniciar em Modo Clássico maximizado pegando toda a tela
+    setIsOrbMode(false);
     try {
-      const saved = localStorage.getItem('jarvis-orb-mode-v1') ?? localStorage.getItem('jarvis-hud-compact-v1');
-      if (saved === 'true') {
-        setIsOrbMode(true);
-        if (typeof window !== 'undefined' && (window as unknown as { jarvisDesktop?: { setOrbMode: (b: boolean) => void } }).jarvisDesktop) {
-          (window as unknown as { jarvisDesktop: { setOrbMode: (b: boolean) => void } }).jarvisDesktop.setOrbMode(true);
+      localStorage.setItem('jarvis-orb-mode-v1', 'false');
+      localStorage.setItem('jarvis-hud-compact-v1', 'false');
+      const desktop = (
+        window as unknown as {
+          jarvisDesktop?: {
+            setOrbMode?: (b: boolean) => void;
+            setMaximizeWindow?: (b: boolean) => Promise<boolean>;
+          };
         }
-      }
+      ).jarvisDesktop;
+      desktop?.setOrbMode?.(false);
+      void desktop?.setMaximizeWindow?.(true);
     } catch {}
   }, []);
 
