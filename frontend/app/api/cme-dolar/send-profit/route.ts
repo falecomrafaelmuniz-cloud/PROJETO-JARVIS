@@ -45,6 +45,12 @@ public class ProfitEditorFinder {
   [StructLayout(LayoutKind.Sequential)]
   public struct RECT { public int Left, Top, Right, Bottom; }
 
+  [StructLayout(LayoutKind.Sequential)]
+  public struct POINT { public int X, Y; }
+
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT pt);
+
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc enumProc, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
@@ -261,16 +267,40 @@ public class ProfitEditorFinder {
     return string.Join(", ", list);
   }
 
-  public static bool IsForegroundProfit() {
-    IntPtr fg = GetForegroundWindow();
-    if (fg == IntPtr.Zero) return false;
+  public static bool IsProfitHwnd(IntPtr hWnd) {
+    if (hWnd == IntPtr.Zero) return false;
     uint pid = 0;
-    GetWindowThreadProcessId(fg, out pid);
+    GetWindowThreadProcessId(hWnd, out pid);
     if (pid == 0) return false;
     try {
-      string pname = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant();
-      return pname.Contains("profitchart");
+      string pname = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant();
+      return pname.Contains("profit");
     } catch { return false; }
+  }
+
+  public static bool IsForegroundProfit() {
+    return IsProfitHwnd(GetForegroundWindow());
+  }
+
+  public static string GetForegroundInfo() {
+    IntPtr fg = GetForegroundWindow();
+    if (fg == IntPtr.Zero) return "none";
+    uint pid = 0;
+    GetWindowThreadProcessId(fg, out pid);
+    string pname = "unknown";
+    try { if (pid != 0) pname = Process.GetProcessById((int)pid).ProcessName; } catch {}
+    string title = GetWinText(fg);
+    return pname + " | " + title;
+  }
+
+  public static void PinTopMost(IntPtr hWnd) {
+    if (hWnd == IntPtr.Zero) return;
+    SetWindowPos(hWnd, (IntPtr)(-1), 0, 0, 0, 0, 0x0043);
+  }
+
+  public static void UnpinTopMost(IntPtr hWnd) {
+    if (hWnd == IntPtr.Zero) return;
+    SetWindowPos(hWnd, (IntPtr)(-2), 0, 0, 0, 0, 0x0043);
   }
 
   public static bool ForceForeground(IntPtr hWnd) {
@@ -295,8 +325,7 @@ public class ProfitEditorFinder {
       }
       keybd_event(0x12, 0, 0, UIntPtr.Zero);
       keybd_event(0x12, 0, 2, UIntPtr.Zero);
-      SetWindowPos(hWnd, (IntPtr)(-1), 0, 0, 0, 0, 0x0043);
-      SetWindowPos(hWnd, (IntPtr)(-2), 0, 0, 0, 0, 0x0043);
+      PinTopMost(hWnd);
       BringWindowToTop(hWnd);
       SetForegroundWindow(hWnd);
     } finally {
@@ -350,19 +379,33 @@ public class ProfitEditorFinder {
     return Tuple.Create(mainHwnd, mainTitle);
   }
 
-  public static void ClickCenterLeft(IntPtr hWnd) {
-    RECT r;
-    if (GetWindowRect(hWnd, out r)) {
+  public static string SafeClickEditor(IntPtr targetHwnd, IntPtr topHwnd) {
+    SetProcessDPIAware();
+    IntPtr[] hwnds = new IntPtr[] { targetHwnd, targetHwnd, targetHwnd, targetHwnd, topHwnd };
+    double[] xs = new double[] { 0.30, 0.50, 0.40, 0.25, 0.35 };
+    double[] ys = new double[] { 0.45, 0.50, 0.35, 0.60, 0.50 };
+    for (int i = 0; i < hwnds.Length; i++) {
+      IntPtr hw = hwnds[i];
+      if (hw == IntPtr.Zero) continue;
+      RECT r;
+      if (!GetWindowRect(hw, out r)) continue;
       int w = r.Right - r.Left;
       int h = r.Bottom - r.Top;
-      int cx = r.Left + (int)(w * 0.28);
-      int cy = r.Top + (int)(h * 0.45);
-      SetCursorPos(cx, cy);
-      System.Threading.Thread.Sleep(60);
-      mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
-      System.Threading.Thread.Sleep(40);
-      mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+      if (w <= 10 || h <= 10) continue;
+      int cx = r.Left + (int)(w * xs[i]);
+      int cy = r.Top + (int)(h * ys[i]);
+      POINT pt = new POINT { X = cx, Y = cy };
+      IntPtr hit = WindowFromPoint(pt);
+      if (IsProfitHwnd(hit)) {
+        SetCursorPos(cx, cy);
+        System.Threading.Thread.Sleep(60);
+        mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(40);
+        mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+        return "OK@" + cx + "," + cy;
+      }
     }
+    return "MISS:" + GetForegroundInfo();
   }
 
   public static void SendCtrlKey(byte vk) {
@@ -376,6 +419,8 @@ public class ProfitEditorFinder {
   }
 }
 "@
+
+[ProfitEditorFinder]::SetProcessDPIAware() | Out-Null
 
 $res = [ProfitEditorFinder]::FindEditor()
 $topHwnd = $res.Item1
@@ -481,80 +526,101 @@ if ([ProfitEditorFinder]::IsIconic($topHwnd)) {
 if ($targetHwnd -ne $topHwnd -and [ProfitEditorFinder]::IsIconic($targetHwnd)) {
   [ProfitEditorFinder]::ShowWindow($targetHwnd, 9) | Out-Null
 }
-$fgOk = [ProfitEditorFinder]::ForceForeground($topHwnd)
-if (-not $fgOk -and -not [ProfitEditorFinder]::IsForegroundProfit()) {
-  Write-Output "{""ok"":false,""error"":""Nao foi possivel trazer o Profit para frente da janela do JARVIS (verifique se o Profit esta rodando como Administrador).""}"
-  exit 0
-}
-Start-Sleep -Milliseconds 120
-
-[ProfitEditorFinder]::ClickCenterLeft($targetHwnd)
-Start-Sleep -Milliseconds 180
-
-if (-not [ProfitEditorFinder]::IsForegroundProfit()) {
-  Write-Output "{""ok"":false,""error"":""O foco nao permaneceu no Profit apos clicar no Editor — envio cancelado por seguranca para nao digitar no JARVIS.""}"
-  exit 0
-}
-
-# Trava de seguranca: verifica o codigo atual antes de sobrescrever
-[System.Windows.Forms.Clipboard]::Clear()
-Start-Sleep -Milliseconds 50
-if (-not [ProfitEditorFinder]::IsForegroundProfit()) {
-  Write-Output "{""ok"":false,""error"":""Profit perdeu o foco antes de colar o codigo — envio cancelado por seguranca.""}"
-  exit 0
-}
-
-[ProfitEditorFinder]::SendCtrlKey(0x41) # Ctrl+A
-Start-Sleep -Milliseconds 120
-[ProfitEditorFinder]::SendCtrlKey(0x43) # Ctrl+C
-Start-Sleep -Milliseconds 250
-$existing = ""
-try { $existing = [System.Windows.Forms.Clipboard]::GetText() } catch {}
-
-# Restaura o codigo novo no clipboard
-$clipOk2 = $false
-for ($i = 0; $i -lt 3; $i++) {
-  try { [System.Windows.Forms.Clipboard]::SetText($code); $clipOk2 = $true; break } catch { Start-Sleep -Milliseconds 50 }
-}
-if (-not $clipOk2) { Set-Clipboard -Value $code }
-
-$isSafeTarget = ([string]::IsNullOrWhiteSpace($existing)) -or ($existing.Length -lt 25) -or $existing.Contains("MACRO DOLAR CME") -or $existing.Contains("p1_AM(")
-if (-not $isSafeTarget) {
-  $preview = ($existing -replace "[\r\n]+", " ").Trim()
-  if ($preview.Length -gt 40) { $preview = $preview.Substring(0, 40) + "..." }
-  $previewEsc = $preview.Replace('"', '\"')
-  Write-Output "{""ok"":false,""error"":""Aba aberta no Editor nao e Macro_Dolar_CME_Auto ($previewEsc). Por seguranca nao sobrescrevi!""}"
-  exit 0
-}
-
-if (-not [ProfitEditorFinder]::IsForegroundProfit()) {
-  Write-Output "{""ok"":false,""error"":""Profit perdeu o foco antes de colar o codigo — envio cancelado por seguranca.""}"
-  exit 0
-}
-
-[ProfitEditorFinder]::SendCtrlKey(0x41) # Ctrl+A
-Start-Sleep -Milliseconds 120
-[ProfitEditorFinder]::SendCtrlKey(0x56) # Ctrl+V
-Start-Sleep -Milliseconds 300
-[ProfitEditorFinder]::SendCtrlKey(0x24) # Ctrl+Home (tira selecao e vai para linha 1)
-Start-Sleep -Milliseconds 120
-[ProfitEditorFinder]::SendCtrlKey(0x53) # Ctrl+S
-Start-Sleep -Milliseconds 650
-
-# Minimiza o Editor de Estrategias apos salvar (quando for subjanela MDI)
-if ($targetHwnd -ne $topHwnd) {
-  [ProfitEditorFinder]::PostMessage($targetHwnd, 0x0112, [IntPtr]0xF020, [IntPtr]::Zero) | Out-Null
-  Start-Sleep -Milliseconds 120
-  [ProfitEditorFinder]::ShowWindow($targetHwnd, 6) | Out-Null
-}
-$ow = $origRect.Right - $origRect.Left
-$oh = $origRect.Bottom - $origRect.Top
-if ($wasMax -or ($ow -gt 1200 -and $oh -gt 650)) {
-  [ProfitEditorFinder]::ShowWindow($topHwnd, 3) | Out-Null
-} else {
-  if ($ow -gt 800 -and $oh -gt 500) {
-    [ProfitEditorFinder]::MoveWindow($topHwnd, $origRect.Left, $origRect.Top, $ow, $oh, $true) | Out-Null
+$fgOk = $false
+try {
+  $fgOk = [ProfitEditorFinder]::ForceForeground($topHwnd)
+  if (-not $fgOk -and -not [ProfitEditorFinder]::IsForegroundProfit()) {
+    $fgEsc = ([ProfitEditorFinder]::GetForegroundInfo() + " | Editor: " + $desc).Replace('"', '\"')
+    Write-Output "{""ok"":false,""error"":""Nao foi possivel trazer o Profit para frente da janela do JARVIS ($fgEsc - verifique se o Profit esta rodando como Administrador).""}"
+    [ProfitEditorFinder]::UnpinTopMost($topHwnd)
+    exit 0
   }
+  Start-Sleep -Milliseconds 120
+
+  $clickRes = [ProfitEditorFinder]::SafeClickEditor($targetHwnd, $topHwnd)
+  Start-Sleep -Milliseconds 180
+
+  if (-not $clickRes.StartsWith("OK@")) {
+    $cEsc = ($clickRes + " | Editor: " + $desc).Replace('"', '\"')
+    Write-Output "{""ok"":false,""error"":""Clique no Editor abortado porque o ponto nao estava sobre o Profit ($cEsc).""}"
+    [ProfitEditorFinder]::UnpinTopMost($topHwnd)
+    exit 0
+  }
+
+  if (-not [ProfitEditorFinder]::IsForegroundProfit()) {
+    $fgEsc = ([ProfitEditorFinder]::GetForegroundInfo() + " | Editor: " + $desc).Replace('"', '\"')
+    Write-Output "{""ok"":false,""error"":""O foco nao permaneceu no Profit apos clicar no Editor ($fgEsc) — envio cancelado por seguranca para nao digitar no JARVIS.""}"
+    [ProfitEditorFinder]::UnpinTopMost($topHwnd)
+    exit 0
+  }
+
+  # Trava de seguranca: verifica o codigo atual antes de sobrescrever
+  [System.Windows.Forms.Clipboard]::Clear()
+  Start-Sleep -Milliseconds 50
+  if (-not [ProfitEditorFinder]::IsForegroundProfit()) {
+    $fgEsc = ([ProfitEditorFinder]::GetForegroundInfo() + " | Editor: " + $desc).Replace('"', '\"')
+    Write-Output "{""ok"":false,""error"":""Profit perdeu o foco antes de ler o codigo ($fgEsc) — envio cancelado por seguranca.""}"
+    [ProfitEditorFinder]::UnpinTopMost($topHwnd)
+    exit 0
+  }
+
+  [ProfitEditorFinder]::SendCtrlKey(0x41) # Ctrl+A
+  Start-Sleep -Milliseconds 120
+  [ProfitEditorFinder]::SendCtrlKey(0x43) # Ctrl+C
+  Start-Sleep -Milliseconds 250
+  $existing = ""
+  try { $existing = [System.Windows.Forms.Clipboard]::GetText() } catch {}
+
+  # Restaura o codigo novo no clipboard
+  $clipOk2 = $false
+  for ($i = 0; $i -lt 3; $i++) {
+    try { [System.Windows.Forms.Clipboard]::SetText($code); $clipOk2 = $true; break } catch { Start-Sleep -Milliseconds 50 }
+  }
+  if (-not $clipOk2) { Set-Clipboard -Value $code }
+
+  $isSafeTarget = ([string]::IsNullOrWhiteSpace($existing)) -or ($existing.Length -lt 25) -or $existing.Contains("MACRO DOLAR CME") -or $existing.Contains("p1_AM(")
+  if (-not $isSafeTarget) {
+    $preview = ($existing -replace "[\r\n]+", " ").Trim()
+    if ($preview.Length -gt 40) { $preview = $preview.Substring(0, 40) + "..." }
+    $previewEsc = $preview.Replace('"', '\"')
+    Write-Output "{""ok"":false,""error"":""Aba aberta no Editor nao e Macro_Dolar_CME_Auto ($previewEsc). Por seguranca nao sobrescrevi!""}"
+    [ProfitEditorFinder]::UnpinTopMost($topHwnd)
+    exit 0
+  }
+
+  if (-not [ProfitEditorFinder]::IsForegroundProfit()) {
+    $fgEsc = ([ProfitEditorFinder]::GetForegroundInfo() + " | Editor: " + $desc).Replace('"', '\"')
+    Write-Output "{""ok"":false,""error"":""Profit perdeu o foco antes de colar o codigo ($fgEsc) — envio cancelado por seguranca.""}"
+    [ProfitEditorFinder]::UnpinTopMost($topHwnd)
+    exit 0
+  }
+
+  [ProfitEditorFinder]::SendCtrlKey(0x41) # Ctrl+A
+  Start-Sleep -Milliseconds 120
+  [ProfitEditorFinder]::SendCtrlKey(0x56) # Ctrl+V
+  Start-Sleep -Milliseconds 300
+  [ProfitEditorFinder]::SendCtrlKey(0x24) # Ctrl+Home (tira selecao e vai para linha 1)
+  Start-Sleep -Milliseconds 120
+  [ProfitEditorFinder]::SendCtrlKey(0x53) # Ctrl+S
+  Start-Sleep -Milliseconds 650
+
+  # Minimiza o Editor de Estrategias apos salvar (quando for subjanela MDI)
+  if ($targetHwnd -ne $topHwnd) {
+    [ProfitEditorFinder]::PostMessage($targetHwnd, 0x0112, [IntPtr]0xF020, [IntPtr]::Zero) | Out-Null
+    Start-Sleep -Milliseconds 120
+    [ProfitEditorFinder]::ShowWindow($targetHwnd, 6) | Out-Null
+  }
+  $ow = $origRect.Right - $origRect.Left
+  $oh = $origRect.Bottom - $origRect.Top
+  if ($wasMax -or ($ow -gt 1200 -and $oh -gt 650)) {
+    [ProfitEditorFinder]::ShowWindow($topHwnd, 3) | Out-Null
+  } else {
+    if ($ow -gt 800 -and $oh -gt 500) {
+      [ProfitEditorFinder]::MoveWindow($topHwnd, $origRect.Left, $origRect.Top, $ow, $oh, $true) | Out-Null
+    }
+  }
+} finally {
+  [ProfitEditorFinder]::UnpinTopMost($topHwnd)
 }
 
 $escapedDesc = $desc.Replace('"', '\"')
