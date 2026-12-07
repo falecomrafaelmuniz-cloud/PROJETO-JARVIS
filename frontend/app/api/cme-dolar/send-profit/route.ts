@@ -57,6 +57,7 @@ public class ProfitEditorFinder {
   [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
@@ -165,7 +166,7 @@ public class ProfitEditorFinder {
       string lowTop = topTitle.ToLowerInvariant();
       string lowTopCls = topCls.ToLowerInvariant();
 
-      if (lowTop.Contains("editor") || lowTop.Contains("estrateg") || lowTop.Contains("macro_dolar") || lowTop.Contains("cmeweb") || lowTop.Contains("cmeprofit") || lowTopCls.Contains("strategyeditor")) {
+      if (lowTop.Contains("editor") || lowTop.Contains("estrateg") || lowTop.Contains("estratég") || lowTop.Contains("macro_dolar") || lowTop.Contains("cmeweb") || lowTop.Contains("cmeprofit") || lowTopCls.Contains("strategyeditor")) {
         foundTop = hWnd;
         foundChild = hWnd;
         foundDesc = topTitle + " (" + topCls + ")";
@@ -180,7 +181,7 @@ public class ProfitEditorFinder {
         string lct = ct.ToLowerInvariant();
         string lcc = cc.ToLowerInvariant();
 
-        bool matchesName = lct.Contains("editor") || lct.Contains("estrateg") || lct.Contains("macro_dolar") || lct.Contains("cmeweb") || lct.Contains("cmeprofit");
+        bool matchesName = lct.Contains("editor") || lct.Contains("estrateg") || lct.Contains("estratég") || lct.Contains("macro_dolar") || lct.Contains("cmeweb") || lct.Contains("cmeprofit");
         bool matchesClass = lcc.Contains("synedit") || lcc.Contains("scintilla") || lcc.Contains("codeeditor") || lcc.Contains("strategyeditor");
         if (matchesName || matchesClass) {
           foundTop = hWnd;
@@ -195,6 +196,28 @@ public class ProfitEditorFinder {
     }, IntPtr.Zero);
 
     return Tuple.Create(foundTop, foundChild, foundDesc);
+  }
+
+  public static void RestoreEditorWindow(IntPtr topHwnd, IntPtr childHwnd) {
+    if (topHwnd == IntPtr.Zero) return;
+    if (IsIconic(topHwnd)) {
+      ShowWindow(topHwnd, 9);
+    }
+    keybd_event(0x12, 0, 0, UIntPtr.Zero);
+    keybd_event(0x12, 0, 2, UIntPtr.Zero);
+    SetForegroundWindow(topHwnd);
+    System.Threading.Thread.Sleep(120);
+
+    if (childHwnd != IntPtr.Zero && childHwnd != topHwnd) {
+      IntPtr parent = GetParent(childHwnd);
+      if (parent != IntPtr.Zero && GetWinClass(parent).ToLowerInvariant().Contains("mdiclient")) {
+        PostMessage(parent, 0x0223, childHwnd, IntPtr.Zero); // WM_MDIRESTORE
+      }
+      PostMessage(childHwnd, 0x0112, (IntPtr)0xF120, IntPtr.Zero); // WM_SYSCOMMAND SC_RESTORE
+      ShowWindow(childHwnd, 9);
+    } else {
+      ShowWindow(topHwnd, 9);
+    }
   }
 
   public static Tuple<IntPtr, string> FindMainProfit() {
@@ -272,20 +295,7 @@ $diag = $res.Item4
 if ($topHwnd -eq [IntPtr]::Zero -or $targetHwnd -eq [IntPtr]::Zero) {
   $minRes = [ProfitEditorFinder]::FindMinimizedEditor()
   if ($minRes.Item1 -ne [IntPtr]::Zero -and $minRes.Item2 -ne [IntPtr]::Zero) {
-    $minTop = $minRes.Item1
-    $minTarget = $minRes.Item2
-    if ([ProfitEditorFinder]::IsIconic($minTop)) {
-      [ProfitEditorFinder]::ShowWindow($minTop, 9) | Out-Null
-    }
-    [ProfitEditorFinder]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
-    [ProfitEditorFinder]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
-    [ProfitEditorFinder]::SetForegroundWindow($minTop) | Out-Null
-    Start-Sleep -Milliseconds 120
-    [ProfitEditorFinder]::PostMessage($minTarget, 0x0112, [IntPtr]0xF120, [IntPtr]::Zero) | Out-Null # WM_SYSCOMMAND SC_RESTORE
-    [ProfitEditorFinder]::ShowWindow($minTarget, 9) | Out-Null
-    if ($minTarget -eq $minTop) {
-      [ProfitEditorFinder]::ShowWindow($minTop, 3) | Out-Null
-    }
+    [ProfitEditorFinder]::RestoreEditorWindow($minRes.Item1, $minRes.Item2)
     Start-Sleep -Milliseconds 350
     $res = [ProfitEditorFinder]::FindEditor()
     $topHwnd = $res.Item1
