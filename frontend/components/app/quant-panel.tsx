@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
+  BarChart3,
   TrendingUp,
   TrendingDown,
   RefreshCw,
@@ -139,9 +140,10 @@ function IntradaySparkline({
 interface QuantPanelProps {
   isOpen: boolean;
   onClose: () => void;
+  onOpenAcoes?: () => void;
 }
 
-export function QuantPanel({ isOpen, onClose }: QuantPanelProps) {
+export function QuantPanel({ isOpen, onClose, onOpenAcoes }: QuantPanelProps) {
   const [minimized, toggleMinimized] = usePanelMinimized('jarvis-panel-min-quant-v1', false);
   const {
     style: dragStyle,
@@ -481,13 +483,26 @@ export function QuantPanel({ isOpen, onClose }: QuantPanelProps) {
           >
             {/* GRADE DOS ATIVOS QUE INFLUENCIAM O MINI ÃNDICE */}
             <div>
-              <div className="mb-2 flex items-center justify-between">
+              <div className="mb-2 flex items-center justify-between gap-2">
                 <span className="text-xs font-bold tracking-wider text-white/85 uppercase">
                   Termômetro e Fluxo Intraday (5m)
                 </span>
-                <span className="text-xs font-semibold text-white/65">
-                  {quantData?.assets.length ?? 11} ativos
-                </span>
+                <div className="flex items-center gap-2">
+                  {onOpenAcoes && (
+                    <button
+                      type="button"
+                      data-no-drag="true"
+                      onClick={onOpenAcoes}
+                      className="flex items-center gap-1 rounded-md border border-emerald-400/45 bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-200 transition hover:bg-emerald-500/25 cursor-pointer"
+                    >
+                      <BarChart3 className="size-3" />
+                      Painel Ações IBOV (15m)
+                    </button>
+                  )}
+                  <span className="text-xs font-semibold text-white/65">
+                    {quantData?.assets.length ?? 11} ativos
+                  </span>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">

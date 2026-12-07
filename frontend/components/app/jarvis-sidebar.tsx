@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Activity,
+  BarChart3,
   Bell,
   Bot,
   Brain,
@@ -273,6 +274,13 @@ export function JarvisSidebar({
               subtitle="Mini Dólar (CME) & Mini Índice"
               active={Boolean(panels?.trader)}
               onClick={() => onSelectAction('finance')}
+            />
+            <SidebarItem
+              icon={BarChart3}
+              label="Painel das Ações (IBOV)"
+              subtitle="Setores · Abert. 10h & 15m"
+              active={Boolean(panels?.acoes)}
+              onClick={() => onSelectAction('acoes')}
             />
             <SidebarItem
               icon={Film}

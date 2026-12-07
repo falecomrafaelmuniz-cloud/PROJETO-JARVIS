@@ -7114,7 +7114,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             "Use OBRIGATORIAMENTE sempre que o usuário pedir para abrir/fechar/alternar qualquer parte do sistema do JARVIS: "
             "'whatsapp', 'clinica', 'especialistas' (Painel de Especialistas, Aprendizado e Sites), 'powerhub', 'videos', "
             "'antigravity', 'arquivos' (Central de Arquivos / Notebooks), 'lembretes', 'automacoes', 'email', 'sistema', "
-            "'atividades', 'trader' (ou 'wdo'/'dolar'), 'briefing' (Briefing do Dia / Abertura B3 WIN-WDO), 'atalhos' (favoritos), 'relogio', 'neural', 'chat' (conversa/histórico), "
+            "'atividades', 'trader' (ou 'wdo'/'dolar'), 'acoes' (Painel das Ações IBOV 15m por setor), 'briefing' (Briefing do Dia / Abertura B3 WIN-WDO), 'atalhos' (favoritos), 'relogio', 'neural', 'chat' (conversa/histórico), "
             "'menu' (sidebar lateral), 'memorias', 'fontes' (integrações), 'voz' (configurações de voz), 'organizar', 'resetar', "
             "'orb' (Modo Orb flutuante), 'expandir' (Modo Completo) ou 'todos'. "
             "Se pedir para maximizar/minimizar/restaurar a janela, prefira `controlar_janela_jarvis` (mas também redireciona aqui). "
@@ -7243,6 +7243,19 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             "dólar": ("trader", "Painel Trader B3 · Mini Dólar"),
             "wdo": ("trader", "Painel Trader B3 · Mini Dólar"),
             "cme": ("trader", "Painel Trader B3 · Mini Dólar"),
+            "acoes": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+            "ações": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+            "painel de acoes": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+            "painel de ações": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+            "painel das acoes": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+            "painel das ações": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+            "acoes ibov": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+            "ações ibov": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+            "acoes b3": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+            "ações b3": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+            "ibov": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+            "ibovespa": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+            "setores": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
             "briefing": ("briefing", "Briefing do Dia • Abertura B3"),
             "briefing do dia": ("briefing", "Briefing do Dia • Abertura B3"),
             "breathing": ("briefing", "Briefing do Dia • Abertura B3"),

@@ -3,6 +3,7 @@ export type HudPanelId =
   | 'clock'
   | 'activity'
   | 'trader'
+  | 'acoes'
   | 'briefing'
   | 'automations'
   | 'reminders'
@@ -28,6 +29,7 @@ export const HUD_PANEL_STORAGE_KEYS: Record<HudPanelId, string> = {
   system: 'jarvis-pos-system-dashboard-v2',
   reminders: 'jarvis-pos-reminders-panel-v2',
   trader: 'jarvis-pos-quant-panel-v5',
+  acoes: 'jarvis-pos-acoes-v1',
   briefing: 'jarvis-pos-briefing-v1',
   automations: 'jarvis-pos-automations-panel-v2',
   activity: 'jarvis-pos-activity-panel-v2',

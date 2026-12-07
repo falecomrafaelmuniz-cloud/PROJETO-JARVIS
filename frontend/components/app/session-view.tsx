@@ -44,6 +44,7 @@ import { PowerHubPanel } from '@/components/app/power-hub-panel';
 import { WhatsAppPanel } from '@/components/app/whatsapp-panel';
 import { ClinicaOdontoPanel } from '@/components/app/clinica-odonto-panel';
 import { BriefingPanel } from '@/components/app/briefing-panel';
+import { AcoesPanel } from '@/components/app/acoes-panel';
 import { SpecialistsPanel } from '@/components/app/specialists-panel';
 import { VoiceSettingsModal } from '@/components/app/voice-selector';
 import type { JarvisVoiceConfig } from '@/lib/jarvis-voices';
@@ -660,8 +661,16 @@ export const SessionView = ({
             activity: 'activity',
             atividades: 'activity',
             atividade: 'activity',
-            acoes: 'activity',
             tarefas: 'activity',
+            acoes: 'acoes',
+            painel_acoes: 'acoes',
+            painel_de_acoes: 'acoes',
+            painel_das_acoes: 'acoes',
+            acoes_ibov: 'acoes',
+            acoes_b3: 'acoes',
+            ibov: 'acoes',
+            ibovespa: 'acoes',
+            setores: 'acoes',
             trader: 'trader',
             quant: 'trader',
             mercado: 'trader',
@@ -857,6 +866,8 @@ export const SessionView = ({
             favorites: 'favorites', favoritos: 'favorites', favorito: 'favorites', atalhos: 'favorites', atalho: 'favorites', bookmarks: 'favorites',
             system: 'system', sistema: 'system', dashboard: 'system',
             trader: 'trader', quant: 'trader', mercado: 'trader',
+            acoes: 'acoes', ibov: 'acoes', setores: 'acoes',
+            briefing: 'briefing',
             automations: 'automations', automacoes: 'automations',
             activity: 'activity', atividades: 'activity',
             email: 'email', emails: 'email',
@@ -967,6 +978,7 @@ export const SessionView = ({
           ...(typeof parsed.clock === 'boolean' ? { clock: parsed.clock } : {}),
           ...(typeof parsed.activity === 'boolean' ? { activity: parsed.activity } : {}),
           ...(typeof parsed.trader === 'boolean' ? { trader: parsed.trader } : {}),
+          ...(typeof parsed.acoes === 'boolean' ? { acoes: parsed.acoes } : {}),
           ...(typeof parsed.automations === 'boolean' ? { automations: parsed.automations } : {}),
           ...(typeof parsed.reminders === 'boolean' ? { reminders: parsed.reminders } : {}),
           ...(typeof parsed.favorites === 'boolean' ? { favorites: parsed.favorites } : {}),
@@ -1098,6 +1110,7 @@ export const SessionView = ({
             email: false,
             automations: false,
             trader: false,
+            acoes: false,
             briefing: false,
             videos: false,
             reminders: false,
@@ -1125,6 +1138,9 @@ export const SessionView = ({
           break;
         case 'finance':
           toggleHudPanel('trader');
+          break;
+        case 'acoes':
+          toggleHudPanel('acoes');
           break;
         case 'powerhub':
           toggleHudPanel('powerhub');
@@ -1463,8 +1479,17 @@ export const SessionView = ({
         onOpenRequest={handleOpenEmail}
       />
       {!isOrbMode && hudPanels.trader && (
-        <QuantPanel isOpen={hudPanels.trader} onClose={handleCloseTrader} />
+        <QuantPanel
+          isOpen={hudPanels.trader}
+          onClose={handleCloseTrader}
+          onOpenAcoes={() => setPanelOpen('acoes', true)}
+        />
       )}
+      <AcoesPanel
+        isOpen={!isOrbMode && hudPanels.acoes}
+        onClose={() => toggleHudPanel('acoes')}
+        onOpenTrader={() => setPanelOpen('trader', true)}
+      />
       <BriefingPanel
         isOpen={!isOrbMode && hudPanels.briefing}
         onClose={() => toggleHudPanel('briefing')}

@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  BarChart3,
   Bell,
   Bot,
   ChevronDown,
@@ -38,6 +39,7 @@ export type HudPanelId =
   | 'clock'
   | 'activity'
   | 'trader'
+  | 'acoes'
   | 'briefing'
   | 'automations'
   | 'reminders'
@@ -59,6 +61,7 @@ export const DEFAULT_HUD_PANELS: HudPanelsState = {
   clock: false,
   activity: false,
   trader: false,
+  acoes: false,
   briefing: false,
   automations: false,
   reminders: false,
@@ -106,6 +109,7 @@ const MENU_ITEMS: MenuItemDef[] = [
   { id: 'activity', label: 'Atividades', icon: Zap },
   { id: 'files', label: 'Central de Arquivos', icon: FolderOpen },
   { id: 'trader', label: 'Trader B3', icon: TrendingUp },
+  { id: 'acoes', label: 'Ações IBOV (15m)', icon: BarChart3 },
   { id: 'briefing', label: 'Briefing 9h (WIN/WDO)', icon: Newspaper },
   { id: 'automations', label: 'Automações', icon: Bot },
   { id: 'reminders', label: 'Lembretes', icon: Bell },
