@@ -173,8 +173,6 @@ public class ProfitEditorFinder {
         return false;
       }
 
-      if (!IsWindowVisible(hWnd)) return true;
-
       EnumChildWindows(hWnd, delegate(IntPtr child, IntPtr lp) {
         string ct = GetWinText(child);
         string cc = GetWinClass(child);
@@ -196,6 +194,23 @@ public class ProfitEditorFinder {
     }, IntPtr.Zero);
 
     return Tuple.Create(foundTop, foundChild, foundDesc);
+  }
+
+  public static string DumpTopProfitWindows() {
+    var list = new System.Collections.Generic.List<string>();
+    EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+      uint pid = 0;
+      GetWindowThreadProcessId(hWnd, out pid);
+      string procName = "";
+      try { procName = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); } catch {}
+      if (!procName.Contains("profit")) return true;
+      string t = GetWinText(hWnd);
+      string c = GetWinClass(hWnd);
+      if (string.IsNullOrEmpty(t) && !IsWindowVisible(hWnd)) return true;
+      list.Add((string.IsNullOrEmpty(t) ? "-" : t) + "[" + c + "|v=" + (IsWindowVisible(hWnd) ? "1" : "0") + "|i=" + (IsIconic(hWnd) ? "1" : "0") + "]");
+      return list.Count < 20;
+    }, IntPtr.Zero);
+    return string.Join(", ", list);
   }
 
   public static void RestoreEditorWindow(IntPtr topHwnd, IntPtr childHwnd) {
@@ -245,19 +260,6 @@ public class ProfitEditorFinder {
     return Tuple.Create(mainHwnd, mainTitle);
   }
 
-  public static void SendCtrlShiftKey(byte vk) {
-    const byte VK_CONTROL = 0x11;
-    const byte VK_SHIFT   = 0x10;
-    const uint KEYEVENTF_KEYUP = 0x0002;
-    keybd_event(VK_CONTROL, 0, 0, UIntPtr.Zero);
-    keybd_event(VK_SHIFT, 0, 0, UIntPtr.Zero);
-    keybd_event(vk, 0, 0, UIntPtr.Zero);
-    System.Threading.Thread.Sleep(55);
-    keybd_event(vk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-    keybd_event(VK_SHIFT, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-    keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-  }
-
   public static void ClickCenterLeft(IntPtr hWnd) {
     RECT r;
     if (GetWindowRect(hWnd, out r)) {
@@ -291,7 +293,7 @@ $targetHwnd = $res.Item2
 $desc = $res.Item3
 $diag = $res.Item4
 
-# 1. Se o Editor estiver minimizado, restaura direto via Win32 sem depender do atalho Ctrl+Shift+E (interceptado pela AMD)
+# 1. Se o Editor estiver minimizado ou oculto, restaura direto via Win32 (sem usar Ctrl+Shift+E)
 if ($topHwnd -eq [IntPtr]::Zero -or $targetHwnd -eq [IntPtr]::Zero) {
   $minRes = [ProfitEditorFinder]::FindMinimizedEditor()
   if ($minRes.Item1 -ne [IntPtr]::Zero -and $minRes.Item2 -ne [IntPtr]::Zero) {
@@ -305,7 +307,7 @@ if ($topHwnd -eq [IntPtr]::Zero -or $targetHwnd -eq [IntPtr]::Zero) {
   }
 }
 
-# 2. Se o Editor estiver realmente fechado, foca o ProfitPRO e tenta Ctrl+Shift+E
+# 2. Se o Editor estiver fechado, tenta abrir pelo menu do Profit (Estrategias -> Editor de Estrategias) via UI Automation (sem Ctrl+Shift+E)
 if ($topHwnd -eq [IntPtr]::Zero -or $targetHwnd -eq [IntPtr]::Zero) {
   $main = [ProfitEditorFinder]::FindMainProfit()
   if ($main.Item1 -ne [IntPtr]::Zero) {
@@ -313,10 +315,52 @@ if ($topHwnd -eq [IntPtr]::Zero -or $targetHwnd -eq [IntPtr]::Zero) {
     [ProfitEditorFinder]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
     [ProfitEditorFinder]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
     [ProfitEditorFinder]::SetForegroundWindow($main.Item1) | Out-Null
-    Start-Sleep -Milliseconds 250
-    [ProfitEditorFinder]::SendCtrlShiftKey(0x45) # Ctrl+Shift+E
+    Start-Sleep -Milliseconds 200
+    try {
+      Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+      $winEl = [System.Windows.Automation.AutomationElement]::FromHandle($main.Item1)
+      if ($null -ne $winEl) {
+        $allEls = $winEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+        $menuTarget = $null
+        foreach ($el in $allEls) {
+          $nm = ""
+          try { $nm = [string]$el.Current.Name } catch {}
+          if ($nm -match '^Estrat[eé]gias?$') {
+            $menuTarget = $el
+            break
+          }
+        }
+        if ($null -ne $menuTarget) {
+          $opened = $false
+          try {
+            $exp = $menuTarget.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if ($null -ne $exp) { $exp.Expand(); $opened = $true }
+          } catch {}
+          if (-not $opened) {
+            try {
+              $inv = $menuTarget.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+              if ($null -ne $inv) { $inv.Invoke(); $opened = $true }
+            } catch {}
+          }
+          if ($opened) {
+            Start-Sleep -Milliseconds 280
+            $rootEls = [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            foreach ($re in $rootEls) {
+              $rnm = ""
+              try { $rnm = [string]$re.Current.Name } catch {}
+              if ($rnm -match 'Editor de Estrat[eé]gias') {
+                try {
+                  $rinv = $re.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+                  if ($null -ne $rinv) { $rinv.Invoke(); break }
+                } catch {}
+              }
+            }
+          }
+        }
+      }
+    } catch {}
 
-    for ($attempt = 0; $attempt -lt 12; $attempt++) {
+    for ($attempt = 0; $attempt -lt 8; $attempt++) {
       Start-Sleep -Milliseconds 250
       $res = [ProfitEditorFinder]::FindEditor()
       $topHwnd = $res.Item1
@@ -324,7 +368,7 @@ if ($topHwnd -eq [IntPtr]::Zero -or $targetHwnd -eq [IntPtr]::Zero) {
       $desc = $res.Item3
       $diag = $res.Item4
       if ($topHwnd -ne [IntPtr]::Zero -and $targetHwnd -ne [IntPtr]::Zero) {
-        Start-Sleep -Milliseconds 400
+        Start-Sleep -Milliseconds 350
         break
       }
     }
@@ -332,8 +376,9 @@ if ($topHwnd -eq [IntPtr]::Zero -or $targetHwnd -eq [IntPtr]::Zero) {
 }
 
 if ($topHwnd -eq [IntPtr]::Zero -or $targetHwnd -eq [IntPtr]::Zero) {
-  $escapedDiag = $diag.Replace('"', '\"')
-  Write-Output "{""ok"":false,""error"":""Editor nao encontrado (em PCs com GPU AMD, o Software Radeon intercepta Ctrl+Shift+E para gravacao de tela — deixe o Editor aberto ou minimizado, ou altere o atalho no AMD Adrenalin). Controles Profit: $escapedDiag""}"
+  $topDump = [ProfitEditorFinder]::DumpTopProfitWindows()
+  $escapedDiag = ($diag + " | TOP: " + $topDump).Replace('"', '\"')
+  Write-Output "{""ok"":false,""error"":""Editor de Estrategias nao encontrado no Profit (deixe o Editor aberto em segundo plano — atalho Ctrl+Shift+E foi desativado para nao conflitar com a AMD). Controles Profit: $escapedDiag""}"
   exit 0
 }
 
