@@ -7114,7 +7114,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             "Use OBRIGATORIAMENTE sempre que o usuário pedir para abrir/fechar/alternar qualquer parte do sistema do JARVIS: "
             "'whatsapp', 'clinica', 'especialistas' (Painel de Especialistas, Aprendizado e Sites), 'powerhub', 'videos', "
             "'antigravity', 'arquivos' (Central de Arquivos / Notebooks), 'lembretes', 'automacoes', 'email', 'sistema', "
-            "'atividades', 'trader' (ou 'wdo'/'dolar'), 'atalhos' (favoritos), 'relogio', 'neural', 'chat' (conversa/histórico), "
+            "'atividades', 'trader' (ou 'wdo'/'dolar'), 'briefing' (Briefing do Dia / Abertura B3 WIN-WDO), 'atalhos' (favoritos), 'relogio', 'neural', 'chat' (conversa/histórico), "
             "'menu' (sidebar lateral), 'memorias', 'fontes' (integrações), 'voz' (configurações de voz), 'organizar', 'resetar', "
             "'orb' (Modo Orb flutuante), 'expandir' (Modo Completo) ou 'todos'. "
             "Se pedir para maximizar/minimizar/restaurar a janela, prefira `controlar_janela_jarvis` (mas também redireciona aqui). "
@@ -7245,6 +7245,13 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             "cme": ("trader", "Painel Trader B3 · Mini Dólar"),
             "briefing": ("briefing", "Briefing do Dia • Abertura B3"),
             "briefing do dia": ("briefing", "Briefing do Dia • Abertura B3"),
+            "breathing": ("briefing", "Briefing do Dia • Abertura B3"),
+            "breathing do dia": ("briefing", "Briefing do Dia • Abertura B3"),
+            "brifing": ("briefing", "Briefing do Dia • Abertura B3"),
+            "breefing": ("briefing", "Briefing do Dia • Abertura B3"),
+            "brife": ("briefing", "Briefing do Dia • Abertura B3"),
+            "resumo do dia": ("briefing", "Briefing do Dia • Abertura B3"),
+            "resumo do mercado": ("briefing", "Briefing do Dia • Abertura B3"),
             "pre abertura": ("briefing", "Briefing do Dia • Abertura B3"),
             "pré-abertura": ("briefing", "Briefing do Dia • Abertura B3"),
             "abertura 9h": ("briefing", "Briefing do Dia • Abertura B3"),
