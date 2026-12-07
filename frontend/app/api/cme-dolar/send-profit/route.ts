@@ -148,6 +148,55 @@ public class ProfitEditorFinder {
     return Tuple.Create(bestTop, bestTarget, bestDesc, string.Join(", ", diag));
   }
 
+  public static Tuple<IntPtr, IntPtr, string> FindMinimizedEditor() {
+    IntPtr foundTop = IntPtr.Zero;
+    IntPtr foundChild = IntPtr.Zero;
+    string foundDesc = "";
+
+    EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+      uint pid = 0;
+      GetWindowThreadProcessId(hWnd, out pid);
+      string procName = "";
+      try { procName = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); } catch {}
+      if (!procName.Contains("profit")) return true;
+
+      string topTitle = GetWinText(hWnd);
+      string topCls = GetWinClass(hWnd);
+      string lowTop = topTitle.ToLowerInvariant();
+      string lowTopCls = topCls.ToLowerInvariant();
+
+      if (lowTop.Contains("editor") || lowTop.Contains("estrateg") || lowTop.Contains("macro_dolar") || lowTop.Contains("cmeweb") || lowTop.Contains("cmeprofit") || lowTopCls.Contains("strategyeditor")) {
+        foundTop = hWnd;
+        foundChild = hWnd;
+        foundDesc = topTitle + " (" + topCls + ")";
+        return false;
+      }
+
+      if (!IsWindowVisible(hWnd)) return true;
+
+      EnumChildWindows(hWnd, delegate(IntPtr child, IntPtr lp) {
+        string ct = GetWinText(child);
+        string cc = GetWinClass(child);
+        string lct = ct.ToLowerInvariant();
+        string lcc = cc.ToLowerInvariant();
+
+        bool matchesName = lct.Contains("editor") || lct.Contains("estrateg") || lct.Contains("macro_dolar") || lct.Contains("cmeweb") || lct.Contains("cmeprofit");
+        bool matchesClass = lcc.Contains("synedit") || lcc.Contains("scintilla") || lcc.Contains("codeeditor") || lcc.Contains("strategyeditor");
+        if (matchesName || matchesClass) {
+          foundTop = hWnd;
+          foundChild = child;
+          foundDesc = (string.IsNullOrEmpty(ct) ? cc : ct) + " (" + cc + ")";
+          return false;
+        }
+        return true;
+      }, IntPtr.Zero);
+
+      return foundTop == IntPtr.Zero;
+    }, IntPtr.Zero);
+
+    return Tuple.Create(foundTop, foundChild, foundDesc);
+  }
+
   public static Tuple<IntPtr, string> FindMainProfit() {
     IntPtr mainHwnd = IntPtr.Zero;
     string mainTitle = "";
@@ -219,7 +268,34 @@ $targetHwnd = $res.Item2
 $desc = $res.Item3
 $diag = $res.Item4
 
-# Se o Editor estiver fechado, foca o ProfitPRO e abre com Ctrl+Shift+E
+# 1. Se o Editor estiver minimizado, restaura direto via Win32 sem depender do atalho Ctrl+Shift+E (interceptado pela AMD)
+if ($topHwnd -eq [IntPtr]::Zero -or $targetHwnd -eq [IntPtr]::Zero) {
+  $minRes = [ProfitEditorFinder]::FindMinimizedEditor()
+  if ($minRes.Item1 -ne [IntPtr]::Zero -and $minRes.Item2 -ne [IntPtr]::Zero) {
+    $minTop = $minRes.Item1
+    $minTarget = $minRes.Item2
+    if ([ProfitEditorFinder]::IsIconic($minTop)) {
+      [ProfitEditorFinder]::ShowWindow($minTop, 9) | Out-Null
+    }
+    [ProfitEditorFinder]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+    [ProfitEditorFinder]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+    [ProfitEditorFinder]::SetForegroundWindow($minTop) | Out-Null
+    Start-Sleep -Milliseconds 120
+    [ProfitEditorFinder]::PostMessage($minTarget, 0x0112, [IntPtr]0xF120, [IntPtr]::Zero) | Out-Null # WM_SYSCOMMAND SC_RESTORE
+    [ProfitEditorFinder]::ShowWindow($minTarget, 9) | Out-Null
+    if ($minTarget -eq $minTop) {
+      [ProfitEditorFinder]::ShowWindow($minTop, 3) | Out-Null
+    }
+    Start-Sleep -Milliseconds 350
+    $res = [ProfitEditorFinder]::FindEditor()
+    $topHwnd = $res.Item1
+    $targetHwnd = $res.Item2
+    $desc = $res.Item3
+    $diag = $res.Item4
+  }
+}
+
+# 2. Se o Editor estiver realmente fechado, foca o ProfitPRO e tenta Ctrl+Shift+E
 if ($topHwnd -eq [IntPtr]::Zero -or $targetHwnd -eq [IntPtr]::Zero) {
   $main = [ProfitEditorFinder]::FindMainProfit()
   if ($main.Item1 -ne [IntPtr]::Zero) {
@@ -247,7 +323,7 @@ if ($topHwnd -eq [IntPtr]::Zero -or $targetHwnd -eq [IntPtr]::Zero) {
 
 if ($topHwnd -eq [IntPtr]::Zero -or $targetHwnd -eq [IntPtr]::Zero) {
   $escapedDiag = $diag.Replace('"', '\"')
-  Write-Output "{""ok"":false,""error"":""Editor nao encontrado mesmo apos Ctrl+Shift+E. Controles Profit: $escapedDiag""}"
+  Write-Output "{""ok"":false,""error"":""Editor nao encontrado (em PCs com GPU AMD, o Software Radeon intercepta Ctrl+Shift+E para gravacao de tela — deixe o Editor aberto ou minimizado, ou altere o atalho no AMD Adrenalin). Controles Profit: $escapedDiag""}"
   exit 0
 }
 
