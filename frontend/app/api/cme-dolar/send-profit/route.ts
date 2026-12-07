@@ -400,11 +400,11 @@ Write-Output "{""ok"":true,""message"":""Atualizado e salvo em: $escapedDesc""}"
 `;
 }
 
-function runPowerShell(encodedScript: string): Promise<string> {
+function runPowerShellFile(psFilePath: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(
       'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encodedScript],
+      ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', psFilePath],
       { windowsHide: true }
     );
     let stdout = '';
@@ -434,7 +434,9 @@ export async function POST(request: Request) {
     );
   }
 
-  const tmpFile = join(tmpdir(), `jarvis_cme_ntsl_${Date.now()}.txt`);
+  const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const tmpFile = join(tmpdir(), `jarvis_cme_ntsl_${stamp}.txt`);
+  const tmpPsFile = join(tmpdir(), `jarvis_cme_send_${stamp}.ps1`);
   try {
     const body = (await request.json()) as { code?: unknown };
     const code = String(body?.code ?? '').replace(/\r?\n/g, '\r\n');
@@ -443,8 +445,8 @@ export async function POST(request: Request) {
     }
 
     writeFileSync(tmpFile, code, 'utf8');
-    const encodedScript = Buffer.from(buildPsScript(tmpFile), 'utf16le').toString('base64');
-    const stdout = await runPowerShell(encodedScript);
+    writeFileSync(tmpPsFile, '\uFEFF' + buildPsScript(tmpFile), 'utf8');
+    const stdout = await runPowerShellFile(tmpPsFile);
     const lastLine = stdout.trim().split(/\r?\n/).pop() || '{}';
     const parsed = JSON.parse(lastLine) as { ok?: boolean; message?: string; error?: string };
 
@@ -464,6 +466,11 @@ export async function POST(request: Request) {
   } finally {
     try {
       unlinkSync(tmpFile);
+    } catch {
+      // ignore
+    }
+    try {
+      unlinkSync(tmpPsFile);
     } catch {
       // ignore
     }
