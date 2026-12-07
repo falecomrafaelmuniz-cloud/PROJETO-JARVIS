@@ -53,6 +53,8 @@ export interface BriefingHeadline {
   link: string;
   topic: string;
   sentiment: 'risk_on' | 'risk_off' | 'neutro';
+  winBias: 'alta' | 'baixa' | 'neutro';
+  wdoBias: 'alta' | 'baixa' | 'neutro';
 }
 
 export interface IntradayWindow {
@@ -370,6 +372,8 @@ function decodeXmlEntities(text: string): string {
 function classifyHeadline(rawTitle: string): {
   topic: string;
   sentiment: 'risk_on' | 'risk_off' | 'neutro';
+  winBias: 'alta' | 'baixa' | 'neutro';
+  wdoBias: 'alta' | 'baixa' | 'neutro';
 } {
   const norm = rawTitle
     .normalize('NFD')
@@ -389,43 +393,82 @@ function classifyHeadline(rawTitle: string): {
     topic = 'BRASIL / FISCAL';
   }
 
-  const positiveWords = [
-    'ibovespa sobe',
-    'ibovespa avanca',
-    'bolsa sobe',
-    'dolar cai',
-    'dolar recua',
+  let winSpecific = 0;
+  let wdoSpecific = 0;
+  let macroRisk = 0;
+
+  if (/\b(ibovespa|bolsa|b3|ewz|petrobras|vale|acoes)\b.*\b(sobe|subiu|avanca|avancou|alta|recorde|valoriza|salta|fecha no azul|ganhos)\b/.test(norm)) {
+    winSpecific += 1;
+  }
+  if (/\b(ibovespa|bolsa|b3|ewz|petrobras|vale|acoes)\b.*\b(cai|caiu|recua|recuou|baixa|tombo|desaba|queda|perdas|desvaloriza)\b/.test(norm)) {
+    winSpecific -= 1;
+  }
+
+  if (/\b(dolar|cambio|usd|moeda)\b.*\b(sobe|subiu|avanca|avancou|alta|dispara|disparou|fortalece|acima|escalada)\b/.test(norm)) {
+    wdoSpecific += 1;
+  }
+  if (/\b(dolar|cambio|usd|moeda)\b.*\b(cai|caiu|recua|recuou|baixa|queda|alivia|cedeu|desvaloriza|perde forca)\b/.test(norm)) {
+    wdoSpecific -= 1;
+  }
+
+  const macroBull = [
     'corte de juros',
+    'corte nos juros',
+    'reducao nas taxas',
+    'reducao das taxas',
     'estimulo',
     'otimismo',
-    'recorde',
-    'supera',
-    'valoriza',
-    'fluxo positivo',
+    'apetite ao risco',
+    'inflacao desacelera',
+    'ipca abaixo',
+    'alivio fiscal',
+    'superavit',
+    'acordo comercial',
+    'fluxo estrangeiro',
+    'minerio sobe',
+    'petroleo sobe',
+    'china cresce',
   ];
-  const negativeWords = [
-    'ibovespa cai',
-    'bolsa cai',
-    'dolar sobe',
-    'dolar dispara',
-    'dolar avanca',
-    'tensao',
+  const macroBear = [
     'risco fiscal',
-    'tombo',
-    'pressiona',
-    'temor',
-    'inflacao acelera',
+    'deficit',
+    'rombo',
+    'tensao',
     'guerra',
+    'conflito',
     'tarifa',
-    'desaba',
+    'inflacao acelera',
+    'ipca acima',
+    'alta de juros',
+    'alta do fed',
+    'aumento esperado',
+    'expectativa de alta',
+    'elevacao de juros',
+    'juros altos',
+    'hawkish',
+    'temor',
+    'recessao',
+    'aversao ao risco',
+    'minerio cai',
+    'petroleo cai',
+    'incerteza',
+    'pressiona',
   ];
 
-  let score = 0;
-  for (const w of positiveWords) if (norm.includes(w)) score += 1;
-  for (const w of negativeWords) if (norm.includes(w)) score -= 1;
+  for (const w of macroBull) if (norm.includes(w)) macroRisk += 1;
+  for (const w of macroBear) if (norm.includes(w)) macroRisk -= 1;
 
-  const sentiment = score > 0 ? 'risk_on' : score < 0 ? 'risk_off' : 'neutro';
-  return { topic, sentiment };
+  const winNet = winSpecific + macroRisk - wdoSpecific * 0.5;
+  const wdoNet = wdoSpecific - macroRisk - winSpecific * 0.5;
+
+  const winBias: 'alta' | 'baixa' | 'neutro' =
+    winNet > 0.1 ? 'alta' : winNet < -0.1 ? 'baixa' : 'neutro';
+  const wdoBias: 'alta' | 'baixa' | 'neutro' =
+    wdoNet > 0.1 ? 'alta' : wdoNet < -0.1 ? 'baixa' : 'neutro';
+
+  const sentimentScore = winNet - wdoNet;
+  const sentiment = sentimentScore > 0.1 ? 'risk_on' : sentimentScore < -0.1 ? 'risk_off' : 'neutro';
+  return { topic, sentiment, winBias, wdoBias };
 }
 
 async function fetchMarketHeadlines(): Promise<BriefingHeadline[]> {
@@ -433,7 +476,7 @@ async function fetchMarketHeadlines(): Promise<BriefingHeadline[]> {
   const t = setTimeout(() => controller.abort(), 7000);
   try {
     const url =
-      'https://news.google.com/rss/search?q=Ibovespa+OR+dolar+OR+Fed+OR+Copom+OR+Petrobras+OR+Vale+when:1d&hl=pt-BR&gl=BR&ceid=BR:pt-419';
+      'https://news.google.com/rss/search?q=(Ibovespa+OR+%22d%C3%B3lar+hoje%22+OR+%22Banco+Central%22+OR+Copom+OR+Fed+OR+Selic+OR+PETR4+OR+VALE3)+when:2d&hl=pt-BR&gl=BR&ceid=BR:pt-419';
     const res = await fetch(url, {
       headers: YAHOO_HEADERS,
       cache: 'no-store',
@@ -457,6 +500,10 @@ async function fetchMarketHeadlines(): Promise<BriefingHeadline[]> {
         title = title.slice(0, -(` - ${source}`.length)).trim();
       }
       if (!title) continue;
+      const titleNorm = title.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      if (/\b(futebol|golaco|puskas|arsenal|sub-15|brasileirao|libertadores|champions|flamengo|palmeiras|corinthians|novela|loteria|mega-sena)\b/.test(titleNorm)) {
+        continue;
+      }
 
       let publishedAt = '';
       if (pubRaw) {
@@ -470,7 +517,7 @@ async function fetchMarketHeadlines(): Promise<BriefingHeadline[]> {
         }
       }
 
-      const { topic, sentiment } = classifyHeadline(title);
+      const { topic, sentiment, winBias, wdoBias } = classifyHeadline(title);
       items.push({
         title,
         source,
@@ -478,6 +525,8 @@ async function fetchMarketHeadlines(): Promise<BriefingHeadline[]> {
         link: decodeXmlEntities(linkRaw),
         topic,
         sentiment,
+        winBias,
+        wdoBias,
       });
     }
     return items;
@@ -502,7 +551,9 @@ function buildVerdict(
   for (const d of drivers) {
     if (!d.weight) continue;
     totalAbsWeight += Math.abs(d.weight);
-    const contrib = d.changePercent * d.weight;
+    const scaledPct = d.symbol === '^VIX' ? d.changePercent / 4 : d.changePercent;
+    const effectivePct = Math.max(-4, Math.min(4, scaledPct));
+    const contrib = effectivePct * d.weight;
     weightedSum += contrib;
     if (contrib > 0.005) bullishCount += 1;
     else if (contrib < -0.005) bearishCount += 1;

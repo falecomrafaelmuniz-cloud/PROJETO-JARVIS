@@ -128,6 +128,11 @@ function VerdictCard({ verdict }: { verdict: InstrumentVerdict }) {
             }}
           />
         </div>
+        <div className="flex items-center justify-between text-[9px] font-mono text-zinc-500">
+          <span className="text-rose-400/80">-100 (Venda)</span>
+          <span>0 (Neutro)</span>
+          <span className="text-emerald-400/80">+100 (Compra)</span>
+        </div>
         <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-400">
           <span>
             Convergência:{' '}
@@ -478,19 +483,27 @@ export function BriefingPanel({ isOpen = false, onClose, onOpenTrader }: Briefin
                               </span>
                               <span
                                 className={cn(
-                                  'rounded px-1.5 py-0.5 uppercase',
-                                  h.sentiment === 'risk_on'
-                                    ? 'bg-emerald-500/15 text-emerald-300'
-                                    : h.sentiment === 'risk_off'
-                                      ? 'bg-rose-500/15 text-rose-300'
+                                  'rounded px-1.5 py-0.5',
+                                  h.winBias === 'alta'
+                                    ? 'bg-emerald-500/20 text-emerald-300'
+                                    : h.winBias === 'baixa'
+                                      ? 'bg-rose-500/20 text-rose-300'
                                       : 'bg-zinc-800 text-zinc-400'
                                 )}
                               >
-                                {h.sentiment === 'risk_on'
-                                  ? 'Pró-Risco'
-                                  : h.sentiment === 'risk_off'
-                                    ? 'Aversão / Defesa'
-                                    : 'Neutro'}
+                                {h.winBias === 'alta' ? '↑ WIN' : h.winBias === 'baixa' ? '↓ WIN' : '• WIN'}
+                              </span>
+                              <span
+                                className={cn(
+                                  'rounded px-1.5 py-0.5',
+                                  h.wdoBias === 'alta'
+                                    ? 'bg-emerald-500/20 text-emerald-300'
+                                    : h.wdoBias === 'baixa'
+                                      ? 'bg-rose-500/20 text-rose-300'
+                                      : 'bg-zinc-800 text-zinc-400'
+                                )}
+                              >
+                                {h.wdoBias === 'alta' ? '↑ WDO' : h.wdoBias === 'baixa' ? '↓ WDO' : '• WDO'}
                               </span>
                               <span className="text-zinc-500">
                                 {h.source} · {h.publishedAt}
