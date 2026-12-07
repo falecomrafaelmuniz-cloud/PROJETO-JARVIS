@@ -426,6 +426,27 @@ public class ProfitEditorFinder {
     return "MISS:" + GetForegroundInfo() + (lastDiag != "" ? " [" + lastDiag + "]" : "");
   }
 
+  public static IntPtr FindJarvisWindow() {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+      if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
+      uint pid = 0;
+      GetWindowThreadProcessId(hWnd, out pid);
+      if (pid == 0) return true;
+      string pname = "";
+      try { pname = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); } catch {}
+      if (pname == "electron") {
+        RECT r;
+        if (GetWindowRect(hWnd, out r) && (r.Right - r.Left) > 200 && (r.Bottom - r.Top) > 150) {
+          found = hWnd;
+          return false;
+        }
+      }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+
   public static void SendCtrlKey(byte vk) {
     const byte VK_CONTROL = 0x11;
     const uint KEYEVENTF_KEYUP = 0x0002;
@@ -439,6 +460,11 @@ public class ProfitEditorFinder {
 "@
 
 [ProfitEditorFinder]::SetProcessDPIAware() | Out-Null
+$script:jarvisHwnd = [ProfitEditorFinder]::GetForegroundWindow()
+if ($script:jarvisHwnd -eq [IntPtr]::Zero -or [ProfitEditorFinder]::IsProfitHwnd($script:jarvisHwnd)) {
+  $script:jarvisHwnd = [ProfitEditorFinder]::FindJarvisWindow()
+}
+$script:minimizedJarvis = $false
 
 $res = [ProfitEditorFinder]::FindEditor()
 $topHwnd = $res.Item1
@@ -544,8 +570,6 @@ if ([ProfitEditorFinder]::IsIconic($topHwnd)) {
 if ($targetHwnd -ne $topHwnd -and [ProfitEditorFinder]::IsIconic($targetHwnd)) {
   [ProfitEditorFinder]::ShowWindow($targetHwnd, 9) | Out-Null
 }
-$script:jarvisHwnd = [IntPtr]::Zero
-$script:minimizedJarvis = $false
 function Restore-CallerWindow {
   [ProfitEditorFinder]::UnpinTopMost($script:topHwnd)
   if ($script:minimizedJarvis -and $script:jarvisHwnd -ne [IntPtr]::Zero) {
@@ -558,11 +582,11 @@ function Restore-CallerWindow {
 
 $fgOk = $false
 try {
-  $script:jarvisHwnd = [ProfitEditorFinder]::GetForegroundWindow()
-  if ($script:jarvisHwnd -ne [IntPtr]::Zero -and -not [ProfitEditorFinder]::IsProfitHwnd($script:jarvisHwnd)) {
+  if ($script:jarvisHwnd -ne [IntPtr]::Zero -and -not [ProfitEditorFinder]::IsProfitHwnd($script:jarvisHwnd) -and -not [ProfitEditorFinder]::IsIconic($script:jarvisHwnd)) {
+    [ProfitEditorFinder]::PostMessage($script:jarvisHwnd, 0x0112, [IntPtr]0xF020, [IntPtr]::Zero) | Out-Null
     [ProfitEditorFinder]::ShowWindow($script:jarvisHwnd, 6) | Out-Null
     $script:minimizedJarvis = $true
-    Start-Sleep -Milliseconds 180
+    Start-Sleep -Milliseconds 250
   }
 
   $fgOk = [ProfitEditorFinder]::ForceForeground($topHwnd)
