@@ -99,7 +99,8 @@ public class ProfitEditorFinder {
       string lowTop = topTitle.ToLowerInvariant();
       string lowTopCls = topCls.ToLowerInvariant();
 
-      if (lowTop.Contains("macro_dolar") || lowTop.Contains("editor")) {
+      if (lowTopCls != "tprofitchartform" && lowTopCls != "tapplication" && lowTopCls != "tcustomhintform" &&
+          (lowTop.Contains("macro_dolar") || lowTop.Contains("editor") || lowTop.Contains("cmeweb") || lowTop.Contains("cmeproft") || lowTop.Contains("cmeprofit") || lowTopCls.Contains("editor") || lowTopCls.Contains("strategy"))) {
         if (0 < bestScore) {
           bestScore = 0;
           bestTop = hWnd;
@@ -128,7 +129,7 @@ public class ProfitEditorFinder {
         int score = 99;
         if (lcc.Contains("synedit") || lcc.Contains("scintilla") || lcc.Contains("codeeditor")) {
           score = 0;
-        } else if (lct.Contains("macro_dolar") || lct.Contains("editor") || lcc.Contains("editor") || lcc.Contains("strategy")) {
+        } else if (lct.Contains("macro_dolar") || lct.Contains("editor") || lct.Contains("cmeweb") || lct.Contains("cmeproft") || lct.Contains("cmeprofit") || lcc.Contains("editor") || lcc.Contains("strategy")) {
           score = 1;
         } else if (lcc.Contains("chrome_renderwidgethosthwnd") || lcc.Contains("chrome_widgetwin")) {
           score = 2;
@@ -154,6 +155,7 @@ public class ProfitEditorFinder {
     IntPtr foundChild = IntPtr.Zero;
     string foundDesc = "";
 
+    // Pass 1: Janelas top-level do Profit (exclui TProfitChartForm, hints e menus)
     EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
       uint pid = 0;
       GetWindowThreadProcessId(hWnd, out pid);
@@ -166,12 +168,52 @@ public class ProfitEditorFinder {
       string lowTop = topTitle.ToLowerInvariant();
       string lowTopCls = topCls.ToLowerInvariant();
 
-      if (lowTop.Contains("editor") || lowTop.Contains("estrateg") || lowTop.Contains("estratég") || lowTop.Contains("macro_dolar") || lowTop.Contains("cmeweb") || lowTop.Contains("cmeprofit") || lowTopCls.Contains("strategyeditor")) {
+      if (lowTopCls == "tprofitchartform" || lowTopCls == "tapplication" || lowTopCls == "tcustomhintform" || lowTopCls == "thintonboardingform" || lowTopCls == "tmainmenuform") {
+        return true;
+      }
+
+      bool matchesTopName = lowTop.Contains("editor") || lowTop.Contains("estrateg") || lowTop.Contains("estratég") || lowTop.Contains("macro_dolar") || lowTop.Contains("cmeweb") || lowTop.Contains("cmeproft") || lowTop.Contains("cmeprofit");
+      bool matchesTopClass = lowTopCls.Contains("editor") || lowTopCls.Contains("strategy");
+      if (matchesTopName || matchesTopClass) {
         foundTop = hWnd;
         foundChild = hWnd;
         foundDesc = topTitle + " (" + topCls + ")";
         return false;
       }
+
+      bool hasCodeChild = false;
+      EnumChildWindows(hWnd, delegate(IntPtr child, IntPtr lp) {
+        string lcc = GetWinClass(child).ToLowerInvariant();
+        if (lcc.Contains("synedit") || lcc.Contains("scintilla") || lcc.Contains("codeeditor")) {
+          hasCodeChild = true;
+          return false;
+        }
+        return true;
+      }, IntPtr.Zero);
+
+      if (hasCodeChild) {
+        foundTop = hWnd;
+        foundChild = hWnd;
+        foundDesc = topTitle + " (" + topCls + ")";
+        return false;
+      }
+      return true;
+    }, IntPtr.Zero);
+
+    if (foundTop != IntPtr.Zero) {
+      return Tuple.Create(foundTop, foundChild, foundDesc);
+    }
+
+    // Pass 2: Sub-janelas MDI ou SynEdit/Scintilla reais dentro de TProfitChartForm (nunca botoes de toolbar)
+    EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+      uint pid = 0;
+      GetWindowThreadProcessId(hWnd, out pid);
+      string procName = "";
+      try { procName = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); } catch {}
+      if (!procName.Contains("profit")) return true;
+
+      string lowTopCls = GetWinClass(hWnd).ToLowerInvariant();
+      if (lowTopCls != "tprofitchartform") return true;
 
       EnumChildWindows(hWnd, delegate(IntPtr child, IntPtr lp) {
         string ct = GetWinText(child);
@@ -179,9 +221,9 @@ public class ProfitEditorFinder {
         string lct = ct.ToLowerInvariant();
         string lcc = cc.ToLowerInvariant();
 
-        bool matchesName = lct.Contains("editor") || lct.Contains("estrateg") || lct.Contains("estratég") || lct.Contains("macro_dolar") || lct.Contains("cmeweb") || lct.Contains("cmeprofit");
-        bool matchesClass = lcc.Contains("synedit") || lcc.Contains("scintilla") || lcc.Contains("codeeditor") || lcc.Contains("strategyeditor");
-        if (matchesName || matchesClass) {
+        bool isCodeControl = lcc.Contains("synedit") || lcc.Contains("scintilla") || lcc.Contains("codeeditor") || lcc.Contains("strategyeditor");
+        bool isEditorMdi = lcc.Contains("mdiform") && (lct.Contains("editor") || lct.Contains("macro_dolar") || lct.Contains("cmeweb") || lct.Contains("cmeproft") || lct.Contains("cmeprofit"));
+        if (isCodeControl || isEditorMdi) {
           foundTop = hWnd;
           foundChild = child;
           foundDesc = (string.IsNullOrEmpty(ct) ? cc : ct) + " (" + cc + ")";
@@ -206,9 +248,10 @@ public class ProfitEditorFinder {
       if (!procName.Contains("profit")) return true;
       string t = GetWinText(hWnd);
       string c = GetWinClass(hWnd);
-      if (string.IsNullOrEmpty(t) && !IsWindowVisible(hWnd)) return true;
+      if (c.Equals("TCustomHintForm", StringComparison.OrdinalIgnoreCase)) return true;
+      if (!IsWindowVisible(hWnd) && !IsIconic(hWnd)) return true;
       list.Add((string.IsNullOrEmpty(t) ? "-" : t) + "[" + c + "|v=" + (IsWindowVisible(hWnd) ? "1" : "0") + "|i=" + (IsIconic(hWnd) ? "1" : "0") + "]");
-      return list.Count < 20;
+      return list.Count < 25;
     }, IntPtr.Zero);
     return string.Join(", ", list);
   }
@@ -217,6 +260,7 @@ public class ProfitEditorFinder {
     if (topHwnd == IntPtr.Zero) return;
     if (IsIconic(topHwnd)) {
       ShowWindow(topHwnd, 9);
+      System.Threading.Thread.Sleep(150);
     }
     keybd_event(0x12, 0, 0, UIntPtr.Zero);
     keybd_event(0x12, 0, 2, UIntPtr.Zero);
@@ -232,6 +276,8 @@ public class ProfitEditorFinder {
       ShowWindow(childHwnd, 9);
     } else {
       ShowWindow(topHwnd, 9);
+      System.Threading.Thread.Sleep(150);
+      SetForegroundWindow(topHwnd);
     }
   }
 
