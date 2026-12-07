@@ -113,8 +113,8 @@ public class ProfitEditorFinder {
 
       if (lowTopCls != "tprofitchartform" && lowTopCls != "tapplication" && lowTopCls != "tcustomhintform" &&
           (lowTop.Contains("macro_dolar") || lowTop.Contains("editor") || lowTop.Contains("cmeweb") || lowTop.Contains("cmeproft") || lowTop.Contains("cmeprofit") || lowTopCls.Contains("editor") || lowTopCls.Contains("strategy"))) {
-        if (0 < bestScore) {
-          bestScore = 0;
+        if (1 < bestScore) {
+          bestScore = 1;
           bestTop = hWnd;
           bestTarget = hWnd;
           bestDesc = topTitle + " (" + topCls + ")";
@@ -142,9 +142,9 @@ public class ProfitEditorFinder {
         if (lcc.Contains("synedit") || lcc.Contains("scintilla") || lcc.Contains("codeeditor")) {
           score = 0;
         } else if (lct.Contains("macro_dolar") || lct.Contains("editor") || lct.Contains("cmeweb") || lct.Contains("cmeproft") || lct.Contains("cmeprofit") || lcc.Contains("editor") || lcc.Contains("strategy")) {
-          score = 1;
-        } else if (lcc.Contains("chrome_renderwidgethosthwnd") || lcc.Contains("chrome_widgetwin")) {
           score = 2;
+        } else if (lcc.Contains("chrome_renderwidgethosthwnd") || lcc.Contains("chrome_widgetwin")) {
+          score = 3;
         }
 
         if (score < bestScore) {
@@ -389,9 +389,18 @@ public class ProfitEditorFinder {
 
   public static string SafeClickEditor(IntPtr targetHwnd, IntPtr topHwnd) {
     SetProcessDPIAware();
-    IntPtr[] hwnds = new IntPtr[] { targetHwnd, targetHwnd, targetHwnd, targetHwnd, topHwnd };
-    double[] xs = new double[] { 0.50, 0.55, 0.35, 0.40, 0.50 };
-    double[] ys = new double[] { 0.50, 0.45, 0.45, 0.55, 0.50 };
+    IntPtr[] hwnds;
+    double[] xs;
+    double[] ys;
+    if (targetHwnd != IntPtr.Zero && targetHwnd != topHwnd) {
+      hwnds = new IntPtr[] { targetHwnd, targetHwnd, targetHwnd, topHwnd, topHwnd };
+      xs = new double[] { 0.45, 0.30, 0.50, 0.14, 0.12 };
+      ys = new double[] { 0.45, 0.35, 0.50, 0.40, 0.35 };
+    } else {
+      hwnds = new IntPtr[] { topHwnd, topHwnd, topHwnd, topHwnd };
+      xs = new double[] { 0.14, 0.12, 0.16, 0.10 };
+      ys = new double[] { 0.40, 0.35, 0.50, 0.45 };
+    }
     string lastDiag = "";
     for (int i = 0; i < hwnds.Length; i++) {
       IntPtr hw = hwnds[i];
