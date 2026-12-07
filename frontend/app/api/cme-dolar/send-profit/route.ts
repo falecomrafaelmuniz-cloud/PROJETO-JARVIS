@@ -58,6 +58,11 @@ public class ProfitEditorFinder {
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
   [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr hWnd);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
@@ -256,16 +261,55 @@ public class ProfitEditorFinder {
     return string.Join(", ", list);
   }
 
-  public static void RestoreEditorWindow(IntPtr topHwnd, IntPtr childHwnd) {
-    if (topHwnd == IntPtr.Zero) return;
-    if (IsIconic(topHwnd)) {
-      ShowWindow(topHwnd, 9);
+  public static bool IsForegroundProfit() {
+    IntPtr fg = GetForegroundWindow();
+    if (fg == IntPtr.Zero) return false;
+    uint pid = 0;
+    GetWindowThreadProcessId(fg, out pid);
+    if (pid == 0) return false;
+    try {
+      string pname = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant();
+      return pname.Contains("profitchart");
+    } catch { return false; }
+  }
+
+  public static bool ForceForeground(IntPtr hWnd) {
+    if (hWnd == IntPtr.Zero) return false;
+    if (IsIconic(hWnd)) {
+      ShowWindow(hWnd, 9);
       System.Threading.Thread.Sleep(150);
     }
-    keybd_event(0x12, 0, 0, UIntPtr.Zero);
-    keybd_event(0x12, 0, 2, UIntPtr.Zero);
-    SetForegroundWindow(topHwnd);
-    System.Threading.Thread.Sleep(120);
+    IntPtr fg = GetForegroundWindow();
+    uint curThread = GetCurrentThreadId();
+    uint tmpPid = 0;
+    uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out tmpPid) : 0;
+    uint tgtThread = GetWindowThreadProcessId(hWnd, out tmpPid);
+    bool attachedFg = false;
+    bool attachedTgt = false;
+    try {
+      if (fgThread != 0 && fgThread != curThread) {
+        attachedFg = AttachThreadInput(curThread, fgThread, true);
+      }
+      if (tgtThread != 0 && tgtThread != curThread && tgtThread != fgThread) {
+        attachedTgt = AttachThreadInput(curThread, tgtThread, true);
+      }
+      keybd_event(0x12, 0, 0, UIntPtr.Zero);
+      keybd_event(0x12, 0, 2, UIntPtr.Zero);
+      SetWindowPos(hWnd, (IntPtr)(-1), 0, 0, 0, 0, 0x0043);
+      SetWindowPos(hWnd, (IntPtr)(-2), 0, 0, 0, 0, 0x0043);
+      BringWindowToTop(hWnd);
+      SetForegroundWindow(hWnd);
+    } finally {
+      if (attachedTgt) AttachThreadInput(curThread, tgtThread, false);
+      if (attachedFg) AttachThreadInput(curThread, fgThread, false);
+    }
+    System.Threading.Thread.Sleep(180);
+    return IsForegroundProfit();
+  }
+
+  public static void RestoreEditorWindow(IntPtr topHwnd, IntPtr childHwnd) {
+    if (topHwnd == IntPtr.Zero) return;
+    ForceForeground(topHwnd);
 
     if (childHwnd != IntPtr.Zero && childHwnd != topHwnd) {
       IntPtr parent = GetParent(childHwnd);
@@ -277,7 +321,7 @@ public class ProfitEditorFinder {
     } else {
       ShowWindow(topHwnd, 9);
       System.Threading.Thread.Sleep(150);
-      SetForegroundWindow(topHwnd);
+      ForceForeground(topHwnd);
     }
   }
 
@@ -437,17 +481,29 @@ if ([ProfitEditorFinder]::IsIconic($topHwnd)) {
 if ($targetHwnd -ne $topHwnd -and [ProfitEditorFinder]::IsIconic($targetHwnd)) {
   [ProfitEditorFinder]::ShowWindow($targetHwnd, 9) | Out-Null
 }
-[ProfitEditorFinder]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
-[ProfitEditorFinder]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
-[ProfitEditorFinder]::SetForegroundWindow($topHwnd) | Out-Null
-Start-Sleep -Milliseconds 300
+$fgOk = [ProfitEditorFinder]::ForceForeground($topHwnd)
+if (-not $fgOk -and -not [ProfitEditorFinder]::IsForegroundProfit()) {
+  Write-Output "{""ok"":false,""error"":""Nao foi possivel trazer o Profit para frente da janela do JARVIS (verifique se o Profit esta rodando como Administrador).""}"
+  exit 0
+}
+Start-Sleep -Milliseconds 120
 
 [ProfitEditorFinder]::ClickCenterLeft($targetHwnd)
 Start-Sleep -Milliseconds 180
 
+if (-not [ProfitEditorFinder]::IsForegroundProfit()) {
+  Write-Output "{""ok"":false,""error"":""O foco nao permaneceu no Profit apos clicar no Editor — envio cancelado por seguranca para nao digitar no JARVIS.""}"
+  exit 0
+}
+
 # Trava de seguranca: verifica o codigo atual antes de sobrescrever
 [System.Windows.Forms.Clipboard]::Clear()
 Start-Sleep -Milliseconds 50
+if (-not [ProfitEditorFinder]::IsForegroundProfit()) {
+  Write-Output "{""ok"":false,""error"":""Profit perdeu o foco antes de colar o codigo — envio cancelado por seguranca.""}"
+  exit 0
+}
+
 [ProfitEditorFinder]::SendCtrlKey(0x41) # Ctrl+A
 Start-Sleep -Milliseconds 120
 [ProfitEditorFinder]::SendCtrlKey(0x43) # Ctrl+C
@@ -468,6 +524,11 @@ if (-not $isSafeTarget) {
   if ($preview.Length -gt 40) { $preview = $preview.Substring(0, 40) + "..." }
   $previewEsc = $preview.Replace('"', '\"')
   Write-Output "{""ok"":false,""error"":""Aba aberta no Editor nao e Macro_Dolar_CME_Auto ($previewEsc). Por seguranca nao sobrescrevi!""}"
+  exit 0
+}
+
+if (-not [ProfitEditorFinder]::IsForegroundProfit()) {
+  Write-Output "{""ok"":false,""error"":""Profit perdeu o foco antes de colar o codigo — envio cancelado por seguranca.""}"
   exit 0
 }
 
