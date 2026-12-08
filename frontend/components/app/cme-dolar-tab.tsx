@@ -40,6 +40,7 @@ interface ComputedLevel {
   group: LevelGroup;
   hex: string;
   isSettlement: boolean;
+  isSecondContract: boolean;
   rawCme: string;
   unitPrice: number | null;
   wdoPrice: number | null;
@@ -210,6 +211,7 @@ function computeAllLevels(raw: RawInputsState, roundTick: boolean): ComputedLeve
       group: sp.group,
       hex: sp.hex,
       isSettlement: sp.isSettlement,
+      isSecondContract: sp.varName.startsWith('p2_'),
       rawCme: rawStr,
       unitPrice: unit,
       wdoPrice: wdo,
@@ -231,6 +233,7 @@ function computeAllLevels(raw: RawInputsState, roundTick: boolean): ComputedLeve
     group: 'CUPOM',
     hex: '#FF9900',
     isSettlement: false,
+    isSecondContract: false,
     rawCme: raw.cupom_limpo,
     unitPrice: cupomWdo ? cupomWdo / 1000 : null,
     wdoPrice: cupomWdo,
@@ -248,6 +251,7 @@ function buildNtslIndicatorCode(
     onlyCurrentDay: boolean;
     dashSettlement: boolean;
     showLabels: boolean;
+    showSecondContract: boolean;
   }
 ): string {
   const nowStr = new Date().toLocaleString('pt-BR');
@@ -269,7 +273,9 @@ function buildNtslIndicatorCode(
     `  ApenasDiaAtual(${opts.onlyCurrentDay ? 'true' : 'false'});`,
     `  TracejarLiquidacao(${opts.dashSettlement ? 'true' : 'false'});`,
     `  MostrarNomes(${opts.showLabels ? 'true' : 'false'});`,
+    `  PlotarSegundoContrato(${opts.showSecondContract ? 'true' : 'false'});`,
     '  EspessuraLinha(2);',
+    '  Espessura2Contrato(1);',
     '  TamanhoFonte(9);',
     '',
     'var',
@@ -307,17 +313,28 @@ function buildNtslIndicatorCode(
   levels.forEach((lv, i) => {
     const idx = i + 1;
     const cv = colorVar[lv.group];
-    const st = lv.isSettlement ? 'estiloLiq' : '0';
-    lines.push(
-      `    if ${lv.varName} > 0 then begin PlotN(${idx}, ${lv.varName}); SetPlotColor(${idx}, ${cv}); SetPlotWidth(${idx}, EspessuraLinha); SetPlotStyle(${idx}, ${st}); end;`
-    );
+    if (lv.isSecondContract) {
+      lines.push(
+        `    if PlotarSegundoContrato and ${lv.varName} > 0 then begin PlotN(${idx}, ${lv.varName}); SetPlotColor(${idx}, ${cv}); SetPlotWidth(${idx}, Espessura2Contrato); SetPlotStyle(${idx}, 2); end;`
+      );
+    } else {
+      const st = lv.isSettlement ? 'estiloLiq' : '0';
+      lines.push(
+        `    if ${lv.varName} > 0 then begin PlotN(${idx}, ${lv.varName}); SetPlotColor(${idx}, ${cv}); SetPlotWidth(${idx}, EspessuraLinha); SetPlotStyle(${idx}, ${st}); end;`
+      );
+    }
   });
 
   lines.push('  end;', '', '  if LastBarOnChart and MostrarNomes then', '  begin');
 
-  // Agrupa niveis com o mesmo preco para exibir os nomes lado a lado ("2 AM / 2 MinM") sem sobrepor
+  // Agrupa niveis com o mesmo preco para exibir os nomes lado a lado ("1 AM / 2 AM") sem sobrepor
+  // Prioriza niveis do 1o Contrato para manter a espessura destacada quando coincidir com o 2o
+  const orderedForLabels = [...levels].sort(
+    (a, b) => Number(a.isSecondContract) - Number(b.isSecondContract)
+  );
   const groupedLabels = new Map<string, { first: ComputedLevel; labels: string[] }>();
-  for (const lv of levels) {
+  for (const lv of orderedForLabels) {
+    if (lv.isSecondContract && !opts.showSecondContract) continue;
     if (!lv.wdoPrice || lv.wdoPrice <= 0) continue;
     const key = lv.wdoPrice.toFixed(2);
     const existing = groupedLabels.get(key);
@@ -330,11 +347,17 @@ function buildNtslIndicatorCode(
 
   for (const { first, labels } of groupedLabels.values()) {
     const cv = colorVar[first.group];
-    const st = first.isSettlement ? 'estiloLiq' : '0';
     const combinedLabel = labels.join(' / ');
-    lines.push(
-      `    if ${first.varName} > 0 then HorizontalLineCustom(${first.varName}, ${cv}, EspessuraLinha, ${st}, "${combinedLabel}", TamanhoFonte, tpTopRight, 0, 0);`
-    );
+    if (first.isSecondContract) {
+      lines.push(
+        `    if PlotarSegundoContrato and ${first.varName} > 0 then HorizontalLineCustom(${first.varName}, ${cv}, Espessura2Contrato, 2, "${combinedLabel}", TamanhoFonte, tpTopRight, 0, 0);`
+      );
+    } else {
+      const st = first.isSettlement ? 'estiloLiq' : '0';
+      lines.push(
+        `    if ${first.varName} > 0 then HorizontalLineCustom(${first.varName}, ${cv}, EspessuraLinha, ${st}, "${combinedLabel}", TamanhoFonte, tpTopRight, 0, 0);`
+      );
+    }
   }
 
   lines.push('  end;', 'end;');
@@ -354,6 +377,7 @@ export function CmeDolarTab() {
   const [dashSettlement, setDashSettlement] = useState<boolean>(true);
   const [onlyCurrentDay, setOnlyCurrentDay] = useState<boolean>(true);
   const [showLabels, setShowLabels] = useState<boolean>(true);
+  const [showSecondContract, setShowSecondContract] = useState<boolean>(true);
   const [showCodeBox, setShowCodeBox] = useState<boolean>(false);
   const [showHelp, setShowHelp] = useState<boolean>(false);
 
@@ -443,7 +467,8 @@ export function CmeDolarTab() {
 
   const groupedRightLevels = useMemo(() => {
     const valid = levels.filter(
-      (l): l is ComputedLevel & { wdoPrice: number } => Boolean(l.wdoPrice && l.wdoPrice > 0)
+      (l): l is ComputedLevel & { wdoPrice: number } =>
+        Boolean(l.wdoPrice && l.wdoPrice > 0) && (showSecondContract || !l.isSecondContract)
     );
     const sortDesc = (arr: Array<ComputedLevel & { wdoPrice: number }>) =>
       [...arr].sort((a, b) => b.wdoPrice - a.wdoPrice);
@@ -454,7 +479,7 @@ export function CmeDolarTab() {
       aberturas: sortDesc(valid.filter((l) => l.group === 'AM' || l.group === 'CUPOM')),
       minimas: sortDesc(valid.filter((l) => l.group === 'MIN')),
     };
-  }, [levels]);
+  }, [levels, showSecondContract]);
 
   const ntslCode = useMemo(
     () =>
@@ -462,8 +487,9 @@ export function CmeDolarTab() {
         onlyCurrentDay,
         dashSettlement,
         showLabels,
+        showSecondContract,
       }),
-    [levels, c1Label, c2Label, settleDate, onlyCurrentDay, dashSettlement, showLabels]
+    [levels, c1Label, c2Label, settleDate, onlyCurrentDay, dashSettlement, showLabels, showSecondContract]
   );
 
   const handleCopyNtsl = async () => {
@@ -829,6 +855,18 @@ export function CmeDolarTab() {
           </label>
           <label
             className="flex items-center gap-1.5 cursor-pointer"
+            title="Deixa o 1º contrato bem destacado e o 2º contrato fino/pontilhado (ou oculta)"
+          >
+            <input
+              type="checkbox"
+              checked={showSecondContract}
+              onChange={(e) => setShowSecondContract(e.target.checked)}
+              className="accent-cyan-400"
+            />
+            <span>Plotar 2º Contrato (discreto)</span>
+          </label>
+          <label
+            className="flex items-center gap-1.5 cursor-pointer"
             title="Ao clicar em Buscar CME Agora, envia automaticamente para o Editor do Profit"
           >
             <input
@@ -1002,10 +1040,16 @@ export function CmeDolarTab() {
               {groupedRightLevels.maximas.map((lv) => (
                 <div
                   key={lv.varName}
-                  className="flex items-center gap-2 rounded-md bg-white/[0.03] px-2 py-1 hover:bg-white/[0.07]"
+                  className={cn(
+                    'flex items-center gap-2 rounded-md bg-white/[0.03] px-2 py-1 hover:bg-white/[0.07]',
+                    lv.isSecondContract && 'opacity-55'
+                  )}
                 >
                   <span
-                    className="font-mono text-[11px] font-bold w-24 shrink-0 truncate"
+                    className={cn(
+                      'font-mono text-[11px] w-24 shrink-0 truncate',
+                      lv.isSecondContract ? 'font-normal' : 'font-bold'
+                    )}
                     style={{ color: lv.hex }}
                   >
                     {lv.label}
@@ -1013,13 +1057,20 @@ export function CmeDolarTab() {
                   <div
                     className="flex-1 h-0"
                     style={{
-                      borderTopWidth: '2px',
-                      borderTopStyle: lv.isSettlement && dashSettlement ? 'dashed' : 'solid',
+                      borderTopWidth: lv.isSecondContract ? '1px' : '2px',
+                      borderTopStyle: lv.isSecondContract
+                        ? 'dotted'
+                        : lv.isSettlement && dashSettlement
+                          ? 'dashed'
+                          : 'solid',
                       borderTopColor: lv.hex,
                     }}
                   />
                   <span
-                    className="rounded px-1.5 py-0.5 font-mono text-xs font-extrabold shrink-0"
+                    className={cn(
+                      'rounded px-1.5 py-0.5 font-mono text-xs shrink-0',
+                      lv.isSecondContract ? 'font-semibold' : 'font-extrabold'
+                    )}
                     style={{ backgroundColor: lv.hex, color: '#FFFFFF' }}
                   >
                     {formatBrPrice(lv.wdoPrice, 2)}
@@ -1036,10 +1087,16 @@ export function CmeDolarTab() {
               {groupedRightLevels.aberturas.map((lv) => (
                 <div
                   key={lv.varName}
-                  className="flex items-center gap-2 rounded-md bg-white/[0.04] px-2 py-1 hover:bg-white/[0.08]"
+                  className={cn(
+                    'flex items-center gap-2 rounded-md bg-white/[0.04] px-2 py-1 hover:bg-white/[0.08]',
+                    lv.isSecondContract && 'opacity-55'
+                  )}
                 >
                   <span
-                    className="font-mono text-[11px] font-bold w-24 shrink-0 truncate"
+                    className={cn(
+                      'font-mono text-[11px] w-24 shrink-0 truncate',
+                      lv.isSecondContract ? 'font-normal' : 'font-bold'
+                    )}
                     style={{ color: lv.hex }}
                   >
                     {lv.label}
@@ -1047,13 +1104,20 @@ export function CmeDolarTab() {
                   <div
                     className="flex-1 h-0"
                     style={{
-                      borderTopWidth: '2px',
-                      borderTopStyle: lv.isSettlement && dashSettlement ? 'dashed' : 'solid',
+                      borderTopWidth: lv.isSecondContract ? '1px' : '2px',
+                      borderTopStyle: lv.isSecondContract
+                        ? 'dotted'
+                        : lv.isSettlement && dashSettlement
+                          ? 'dashed'
+                          : 'solid',
                       borderTopColor: lv.hex,
                     }}
                   />
                   <span
-                    className="rounded px-1.5 py-0.5 font-mono text-xs font-extrabold shrink-0"
+                    className={cn(
+                      'rounded px-1.5 py-0.5 font-mono text-xs shrink-0',
+                      lv.isSecondContract ? 'font-semibold' : 'font-extrabold'
+                    )}
                     style={{ backgroundColor: lv.hex, color: '#020617' }}
                   >
                     {formatBrPrice(lv.wdoPrice, 2)}
@@ -1070,10 +1134,16 @@ export function CmeDolarTab() {
               {groupedRightLevels.minimas.map((lv) => (
                 <div
                   key={lv.varName}
-                  className="flex items-center gap-2 rounded-md bg-white/[0.03] px-2 py-1 hover:bg-white/[0.07]"
+                  className={cn(
+                    'flex items-center gap-2 rounded-md bg-white/[0.03] px-2 py-1 hover:bg-white/[0.07]',
+                    lv.isSecondContract && 'opacity-55'
+                  )}
                 >
                   <span
-                    className="font-mono text-[11px] font-bold w-24 shrink-0 truncate"
+                    className={cn(
+                      'font-mono text-[11px] w-24 shrink-0 truncate',
+                      lv.isSecondContract ? 'font-normal' : 'font-bold'
+                    )}
                     style={{ color: lv.hex }}
                   >
                     {lv.label}
@@ -1081,13 +1151,20 @@ export function CmeDolarTab() {
                   <div
                     className="flex-1 h-0"
                     style={{
-                      borderTopWidth: '2px',
-                      borderTopStyle: lv.isSettlement && dashSettlement ? 'dashed' : 'solid',
+                      borderTopWidth: lv.isSecondContract ? '1px' : '2px',
+                      borderTopStyle: lv.isSecondContract
+                        ? 'dotted'
+                        : lv.isSettlement && dashSettlement
+                          ? 'dashed'
+                          : 'solid',
                       borderTopColor: lv.hex,
                     }}
                   />
                   <span
-                    className="rounded px-1.5 py-0.5 font-mono text-xs font-extrabold shrink-0"
+                    className={cn(
+                      'rounded px-1.5 py-0.5 font-mono text-xs shrink-0',
+                      lv.isSecondContract ? 'font-semibold' : 'font-extrabold'
+                    )}
                     style={{ backgroundColor: lv.hex, color: '#020617' }}
                   >
                     {formatBrPrice(lv.wdoPrice, 2)}

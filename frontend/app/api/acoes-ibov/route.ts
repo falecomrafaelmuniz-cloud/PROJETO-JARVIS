@@ -88,7 +88,7 @@ export interface IbovStocksPayload {
   sectors: SectorSummary[];
 }
 
-export const SECTOR_META: Record<SectorId, { name: string; shortName: string; order: number }> = {
+const SECTOR_META: Record<SectorId, { name: string; shortName: string; order: number }> = {
   bancos: { name: 'Bancos & Financeiro', shortName: 'Bancos', order: 1 },
   petroleo: { name: 'Petróleo, Gás & Combustíveis', shortName: 'Petróleo', order: 2 },
   mineracao: { name: 'Mineração, Siderurgia & Papel', shortName: 'Mineração/Papel', order: 3 },
