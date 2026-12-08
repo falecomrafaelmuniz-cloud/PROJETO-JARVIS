@@ -315,7 +315,7 @@ function buildNtslIndicatorCode(
     const cv = colorVar[lv.group];
     if (lv.isSecondContract) {
       lines.push(
-        `    if PlotarSegundoContrato and ${lv.varName} > 0 then begin PlotN(${idx}, ${lv.varName}); SetPlotColor(${idx}, ${cv}); SetPlotWidth(${idx}, Espessura2Contrato); SetPlotStyle(${idx}, 2); end;`
+        `    if (PlotarSegundoContrato) and (${lv.varName} > 0) then begin PlotN(${idx}, ${lv.varName}); SetPlotColor(${idx}, ${cv}); SetPlotWidth(${idx}, Espessura2Contrato); SetPlotStyle(${idx}, 2); end;`
       );
     } else {
       const st = lv.isSettlement ? 'estiloLiq' : '0';
@@ -350,7 +350,7 @@ function buildNtslIndicatorCode(
     const combinedLabel = labels.join(' / ');
     if (first.isSecondContract) {
       lines.push(
-        `    if PlotarSegundoContrato and ${first.varName} > 0 then HorizontalLineCustom(${first.varName}, ${cv}, Espessura2Contrato, 2, "${combinedLabel}", TamanhoFonte, tpTopRight, 0, 0);`
+        `    if (PlotarSegundoContrato) and (${first.varName} > 0) then HorizontalLineCustom(${first.varName}, ${cv}, Espessura2Contrato, 2, "${combinedLabel}", TamanhoFonte, tpTopRight, 0, 0);`
       );
     } else {
       const st = first.isSettlement ? 'estiloLiq' : '0';
