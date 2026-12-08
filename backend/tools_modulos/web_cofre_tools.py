@@ -10,11 +10,11 @@ import jarvis_web_agent
 
 
 class WebCofreToolsMixin:
-    """Mixin com controle do Chrome dedicado do JARVIS e Cofre criptografado do Windows."""
+    """Mixin com controle do Chrome compartilhado do JARVIS e Cofre criptografado do Windows."""
 
     @function_tool(
         description=(
-            "Navega de forma autônoma em sites diretamente no Chrome dedicado do JARVIS (laranja), "
+            "Navega de forma autônoma em sites diretamente no Chrome compartilhado do JARVIS via CDP, "
             "podendo clicar em menus, rolar páginas, ler painéis, "
             "contratos, chamados, faturas, pedidos ou qualquer informação na tela. "
             "Por segurança, opera em MODO LEITURA por padrão (permitir_acoes_sensiveis=False) e pausa "
@@ -65,28 +65,27 @@ class WebCofreToolsMixin:
 
     @function_tool(
         description=(
-            "Abre ou traz para frente EXCLUSIVAMENTE o navegador Chrome dedicado do JARVIS (LARANJA), "
-            "sem nunca mexer no Chrome pessoal azul do usuário. Abre apenas UMA aba na página inicial do Google "
+            "Abre ou traz para frente o Chrome compartilhado com o Agente Web do JARVIS. "
+            "Abre apenas UMA aba na página inicial do Google "
             "(ou diretamente no site específico se o parâmetro url for informado). "
             "Use SEMPRE quando o usuário disser 'abre o seu navegador', 'abre um Chrome no seu navegador', "
-            "'abre o Chrome do Jarvis', 'abre o navegador laranja' ou 'abre [site] no seu navegador'. "
+            "'abre o Chrome do Jarvis' ou 'abre [site] no seu navegador'. "
             "Chame apenas UMA única vez por pedido."
         )
     )
     async def abrir_navegador_jarvis(self, url: str = "") -> str:
         res = await jarvis_web_agent.abrir_navegador_chrome_jarvis(url=url)
-        return res.get("mensagem", "Chrome dedicado do JARVIS (laranja) aberto.")
+        return res.get("mensagem", "Chrome compartilhado do JARVIS aberto.")
 
     @function_tool(
         description=(
-            "Fecha EXCLUSIVAMENTE o navegador Chrome dedicado do JARVIS sem nunca encerrar o Chrome pessoal "
-            "do usuário. Use quando o usuário pedir para fechar o navegador do Jarvis ou fechar o navegador "
-            "após uma consulta do Agente Web."
+            "Desconecta o Agente Web do Chrome compartilhado sem fechar a janela nem as abas do usuário. "
+            "Use quando o usuário pedir para encerrar a conexão do Agente Web após uma consulta."
         )
     )
     async def fechar_navegador_jarvis(self) -> str:
         res = await jarvis_web_agent.fechar_navegador_chrome_jarvis()
-        return res.get("mensagem", "Chrome dedicado do JARVIS fechado.")
+        return res.get("mensagem", "Agente Web desconectado; o Chrome continua aberto.")
 
     @function_tool(
         description=(

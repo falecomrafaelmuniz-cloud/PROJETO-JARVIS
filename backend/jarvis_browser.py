@@ -390,7 +390,7 @@ class JarvisChrome:
 
     @staticmethod
     def _pids_chrome_jarvis() -> set[int]:
-        """Retorna os PIDs pertencentes ao Chrome dedicado do JARVIS (laranja)."""
+        """Retorna os PIDs do Chrome compartilhado, identificado pela porta CDP."""
         pids: set[int] = set()
         try:
             import psutil
@@ -400,7 +400,8 @@ class JarvisChrome:
                     if (proc.info.get("name") or "").lower() != "chrome.exe":
                         continue
                     cmd = " ".join(proc.info.get("cmdline") or []).lower()
-                    if "jarvis_chrome_profile" in cmd:
+                    cdp_port = os.environ.get("JARVIS_CHROME_CDP_PORT", "9222")
+                    if f"--remote-debugging-port={cdp_port}" in cmd:
                         pids.add(int(proc.info["pid"]))
                 except Exception:
                     continue
@@ -410,7 +411,7 @@ class JarvisChrome:
 
     @classmethod
     def _chrome_pessoal_esta_rodando(cls) -> bool:
-        """Verifica se o Chrome pessoal (azul) está em execução, ignorando o Chrome dedicado do JARVIS."""
+        """Verifica se há Chrome em execução fora do perfil CDP compartilhado."""
         try:
             import psutil
 
@@ -419,7 +420,8 @@ class JarvisChrome:
                     if (proc.info.get("name") or "").lower() != "chrome.exe":
                         continue
                     cmd = " ".join(proc.info.get("cmdline") or []).lower()
-                    if "jarvis_chrome_profile" not in cmd:
+                    cdp_port = os.environ.get("JARVIS_CHROME_CDP_PORT", "9222")
+                    if f"--remote-debugging-port={cdp_port}" not in cmd:
                         return True
                 except Exception:
                     continue
@@ -480,6 +482,7 @@ class JarvisChrome:
                 pass
             jarvis_pids = cls._pids_chrome_jarvis()
             WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+            jarvis_hwnds = []
             preferred_hwnds = []
             fallback_hwnds = []
 
@@ -492,6 +495,7 @@ class JarvisChrome:
                 pid = wintypes.DWORD()
                 user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
                 if int(pid.value) in jarvis_pids:
+                    jarvis_hwnds.append(hwnd)
                     return True
                 buf = ctypes.create_unicode_buffer(length + 1)
                 user32.GetWindowTextW(hwnd, buf, length + 1)
@@ -504,7 +508,7 @@ class JarvisChrome:
                 return True
 
             user32.EnumWindows(WNDENUMPROC(_cb), 0)
-            target_hwnds = preferred_hwnds or fallback_hwnds
+            target_hwnds = jarvis_hwnds or preferred_hwnds or fallback_hwnds
             if target_hwnds:
                 hwnd = target_hwnds[0]
                 if user32.IsIconic(hwnd):
@@ -606,12 +610,17 @@ class JarvisChrome:
             pessoal_rodando = cls._chrome_pessoal_esta_rodando()
             if browser_exe:
                 eh_chrome = browser_exe.lower().endswith("chrome.exe")
-                if eh_chrome and not pessoal_rodando:
-                    cls._preparar_inicio_limpo_chrome_pessoal()
                 flag_restore = " --hide-crash-restore-bubble" if eh_chrome else ""
                 flag_tab = " --new-tab" if (nova_aba and pessoal_rodando) else ""
+                flag_cdp = ""
+                if eh_chrome:
+                    prof_dir = os.environ.get("JARVIS_CHROME_PROFILE_DIR") or os.path.join(
+                        os.environ.get("LOCALAPPDATA") or str(Path.home()), "JARVIS_Chrome_Profile"
+                    )
+                    cdp_port = os.environ.get("JARVIS_CHROME_CDP_PORT", "9222")
+                    flag_cdp = f' --user-data-dir="{prof_dir}" --remote-debugging-port={cdp_port}'
                 launched = cls._spawn_on_interactive_desktop(
-                    f'"{browser_exe}"{flag_restore}{flag_tab} "{url}"',
+                    f'"{browser_exe}"{flag_cdp}{flag_restore}{flag_tab} "{url}"',
                     show_window=1,
                 )
             if not launched:

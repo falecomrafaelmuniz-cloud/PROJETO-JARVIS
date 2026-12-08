@@ -1,10 +1,9 @@
 """
 Agente de Navegação Web Autônomo do JARVIS (Fase 1 + Fase 2).
 
-Roda o Google Chrome real do usuário em um perfil persistente dedicado do JARVIS
-(`%LOCALAPPDATA%\\JARVIS_Chrome_Profile`) usando `sync_playwright` em uma thread
-dedicada (100% compatível com o event loop do LiveKit no Windows, sem conflito de
-ProactorEventLoop/SelectorEventLoop e SEM popup 'Permitir depuração remota').
+Conecta ao Chrome compartilhado do JARVIS por CDP em 127.0.0.1:9222, usando
+`sync_playwright` em uma thread dedicada (100% compatível com o event loop do
+LiveKit no Windows, sem conflito de ProactorEventLoop/SelectorEventLoop).
 
 Recursos incluídos:
 - Loop autônomo guiado pelo Gemini (DOM estruturado + visão por screenshot).
@@ -25,11 +24,13 @@ import logging
 import os
 import re
 import shutil
+import subprocess
 import threading
 import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus, urlparse
+import urllib.request
 
 logger = logging.getLogger("jarvis_web_agent")
 
@@ -40,6 +41,9 @@ _JARVIS_CHROME_PROFILE_DIR = Path(
     or str(Path(os.environ.get("LOCALAPPDATA") or str(Path.home())) / "JARVIS_Chrome_Profile")
 )
 
+_CDP_PORT = int(os.environ.get("JARVIS_CHROME_CDP_PORT", "9222"))
+_CDP_URL = f"http://127.0.0.1:{_CDP_PORT}"
+
 # Thread única dedicada para todo o ciclo de vida do Playwright (sync_playwright exige
 # que todas as chamadas ao mesmo browser/context ocorram na mesma thread, e isso
 # evita 100% o NotImplementedError do SelectorEventLoop do LiveKit no Windows!)
@@ -47,6 +51,7 @@ _PW_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jarvis_pw")
 _PW_STATE_LOCK = threading.Lock()
 _PW_INSTANCE: Any = None
 _PW_CONTEXT: Any = None
+_PW_IS_CDP: bool = False
 _PW_MODE: str = ""
 _LAST_JARVIS_OPEN_KEY: str = ""
 _LAST_JARVIS_OPEN_AT: float = 0.0
@@ -342,14 +347,34 @@ def _buscar_credencial_para_url(url: str) -> tuple[str, str, str] | None:
 
 
 # ---------------------------------------------------------------------------
-# Gerenciamento do Chrome dedicado persistente (sync_playwright na thread única)
+# Gerenciamento do Chrome compartilhado (sync_playwright na thread única)
 # ---------------------------------------------------------------------------
 
-_JARVIS_CHROME_ORANGE_ARGB = -43776  # 0xFFFF5500 (#ff5500 — Laranja Fogo Cósmico oficial do JARVIS)
+_JARVIS_CHROME_ORANGE_ARGB = -43776  # Usado apenas para limpar antigo tema laranja forçado
 
 
-def _sincronizar_tema_chrome_pessoal() -> None:
-    """Aplica o tema LARANJA oficial do JARVIS (#ff5500) + modo escuro no Chrome dedicado, diferenciando-o do Chrome azul pessoal."""
+def _encontrar_chrome_exe() -> str | None:
+    candidatos = [
+        Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+        Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+    ]
+    for p in candidatos:
+        if p.exists() and p.is_file():
+            return str(p)
+    return None
+
+
+def _cdp_disponivel(timeout: float = 0.7) -> bool:
+    try:
+        with urllib.request.urlopen(f"{_CDP_URL}/json/version", timeout=timeout) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
+def _preparar_perfil_chrome_unificado() -> None:
+    """Mantém o perfil unificado com configurações pessoais normais (sem tema laranja forçado e sem apagar abas)."""
     try:
         local_app = os.environ.get("LOCALAPPDATA") or ""
         src_dir = (Path(local_app) / "Google" / "Chrome" / "User Data" / "Default") if local_app else None
@@ -361,93 +386,66 @@ def _sincronizar_tema_chrome_pessoal() -> None:
         d_src = json.loads(src.read_text(encoding="utf-8", errors="ignore")) if (src and src.exists()) else {}
         d_dst = json.loads(dst.read_text(encoding="utf-8", errors="ignore")) if dst.exists() else {}
 
-        # 1) Desativa SOMENTE a sincronização de "Temas" no perfil do JARVIS para que:
-        #    (a) a conta Google azul do usuário não sobrescreva o laranja do JARVIS de volta para azul;
-        #    (b) o tema laranja do JARVIS nunca altere o Chrome azul pessoal do usuário.
-        #    (Senhas, favoritos e preenchimento automático continuam 100% sincronizados.)
+        # Libera sincronização de temas da Conta Google e remove tema laranja antigo se existir
         sync_cfg = d_dst.setdefault("sync", {})
         if isinstance(sync_cfg, dict):
-            sync_cfg["themes"] = False
+            sync_cfg["themes"] = True
             selected_per_acct = sync_cfg.get("selected_types_per_account")
             if isinstance(selected_per_acct, dict):
                 for _acct_key, _acct_types in selected_per_acct.items():
                     if isinstance(_acct_types, dict):
-                        _acct_types["sync.themes"] = False
+                        _acct_types["sync.themes"] = True
 
-        # 2) Tema escuro + cor LARANJA oficial do JARVIS (#ff5500) no formato nativo do Chrome
-        browser_theme = d_dst.setdefault("browser", {}).setdefault("theme", {})
-        if not isinstance(browser_theme, dict):
-            browser_theme = {}
-            d_dst["browser"]["theme"] = browser_theme
-        browser_theme.pop("saved_local_theme", None)
-        browser_theme.pop("user_color2", None)
-        browser_theme.pop("color_variant2", None)
-        browser_theme["color_scheme2"] = 2
+        ag = d_dst.get("autogenerated")
+        ag_theme = ag.get("theme") if isinstance(ag, dict) else None
+        if isinstance(ag_theme, dict) and ag_theme.get("color") == _JARVIS_CHROME_ORANGE_ARGB:
+            d_dst.pop("autogenerated", None)
+            ext_cfg = d_dst.get("extensions")
+            if isinstance(ext_cfg, dict) and isinstance(ext_cfg.get("theme"), dict):
+                if ext_cfg["theme"].get("id") == "autogenerated_theme_id":
+                    ext_cfg.pop("theme", None)
 
-        d_dst.setdefault("extensions", {})["theme"] = {"id": "autogenerated_theme_id"}
-        d_dst["autogenerated"] = {"theme": {"color": _JARVIS_CHROME_ORANGE_ARGB}}
-
-        # 3) Barra de favoritos + idioma pt-BR + nome do perfil JARVIS + Gerenciador de Senhas do Google sempre ativo
-        if "bookmark_bar" in d_src:
+        if "bookmark_bar" in d_src and "bookmark_bar" not in d_dst:
             d_dst["bookmark_bar"] = d_src["bookmark_bar"]
-        if "intl" in d_src:
+        if "intl" in d_src and "intl" not in d_dst:
             d_dst["intl"] = d_src["intl"]
         d_dst["credentials_enable_service"] = True
         prof = d_dst.setdefault("profile", {})
         prof["password_manager_enabled"] = True
-        prof["name"] = "JARVIS"
-        # Evita o balão "Restaurar páginas? O Chrome não foi encerrado corretamente."
+        if prof.get("name") == "JARVIS":
+            prof["name"] = "Pessoal"
         prof["exit_type"] = "Normal"
         prof["exited_cleanly"] = True
-        # Evita restaurar múltiplas abas antigas ao iniciar o Chrome dedicado do JARVIS
-        sess = d_dst.setdefault("session", {})
-        if isinstance(sess, dict):
-            sess["restore_on_startup"] = 5
-        # Remove arquivos de restauração de abas da sessão anterior (mantém logins, cookies, senhas e favoritos 100% intactos)
-        sessions_dir = dst_dir / "Sessions"
-        if sessions_dir.exists() and sessions_dir.is_dir():
-            for sf in sessions_dir.iterdir():
-                try:
-                    if sf.is_file():
-                        sf.unlink(missing_ok=True)
-                except Exception:
-                    pass
-        for legacy_sess in ("Current Session", "Last Session", "Current Tabs", "Last Tabs"):
-            try:
-                (dst_dir / legacy_sess).unlink(missing_ok=True)
-            except Exception:
-                pass
 
         dst.write_text(json.dumps(d_dst, ensure_ascii=False), encoding="utf-8")
 
-        # 3) Atualiza também o Local State (cor de destaque + nome JARVIS)
         local_state_path = _JARVIS_CHROME_PROFILE_DIR / "Local State"
         if local_state_path.exists():
             try:
                 ls_data = json.loads(local_state_path.read_text(encoding="utf-8", errors="ignore"))
                 info_def = ls_data.get("profile", {}).get("info_cache", {}).get("Default")
                 if isinstance(info_def, dict):
-                    info_def["name"] = "JARVIS"
-                    info_def["is_using_default_name"] = False
-                    info_def["profile_color_seed"] = _JARVIS_CHROME_ORANGE_ARGB
-                    info_def["profile_highlight_color"] = _JARVIS_CHROME_ORANGE_ARGB
-                    info_def["default_avatar_fill_color"] = _JARVIS_CHROME_ORANGE_ARGB
+                    if info_def.get("name") == "JARVIS":
+                        info_def["name"] = "Pessoal"
+                    if info_def.get("profile_color_seed") == _JARVIS_CHROME_ORANGE_ARGB:
+                        info_def.pop("profile_color_seed", None)
+                        info_def.pop("profile_highlight_color", None)
+                        info_def.pop("default_avatar_fill_color", None)
                     local_state_path.write_text(json.dumps(ls_data, ensure_ascii=False), encoding="utf-8")
             except Exception:
                 pass
 
-        # 4) Copia os favoritos (Bookmarks) apenas se o perfil do JARVIS ainda não tiver favoritos próprios/sincronizados
         if src_dir:
             src_bm = src_dir / "Bookmarks"
             dst_bm = dst_dir / "Bookmarks"
             if src_bm.exists() and not dst_bm.exists():
                 shutil.copy2(src_bm, dst_bm)
     except Exception as e:
-        logger.debug("Aviso ao aplicar tema laranja do Chrome do JARVIS: %s", e)
+        logger.debug("Aviso ao preparar perfil unificado do Chrome: %s", e)
 
 
 def _contexto_esta_vivo(ctx: Any) -> bool:
-    """Verifica de verdade se o Chrome dedicado ainda está vivo (não foi fechado no X nem por fora)."""
+    """Verifica se a conexão com o Chrome compartilhado ainda está ativa."""
     if ctx is None:
         return False
     try:
@@ -462,26 +460,71 @@ def _contexto_esta_vivo(ctx: Any) -> bool:
 
 
 def _obter_contexto_sync() -> tuple[Any, str]:
-    """Abre ou reutiliza o Chrome dedicado persistente do JARVIS (executado na thread _PW_EXECUTOR)."""
-    global _PW_INSTANCE, _PW_CONTEXT, _PW_MODE
+    """Conecta ao Chrome único do usuário via CDP (ou abre desacoplado com CDP se estiver fechado)."""
+    global _PW_INSTANCE, _PW_CONTEXT, _PW_IS_CDP, _PW_MODE
 
     with _PW_STATE_LOCK:
         if _PW_CONTEXT is not None:
             if _contexto_esta_vivo(_PW_CONTEXT):
                 return _PW_CONTEXT, _PW_MODE
-            # Contexto morreu (ex.: janela fechada no X) -> limpa antes de relançar
             try:
-                _PW_CONTEXT.close()
+                if not _PW_IS_CDP:
+                    _PW_CONTEXT.close()
             except Exception:
                 pass
+            if _PW_INSTANCE is not None:
+                try:
+                    _PW_INSTANCE.stop()
+                except Exception:
+                    pass
+                _PW_INSTANCE = None
             _PW_CONTEXT = None
+            _PW_IS_CDP = False
 
         if _PW_INSTANCE is None:
             from playwright.sync_api import sync_playwright
             _PW_INSTANCE = sync_playwright().start()
 
         _JARVIS_CHROME_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
-        _sincronizar_tema_chrome_pessoal()
+
+        # 1) Tenta conectar direto via CDP se o Chrome único já estiver aberto
+        if not _cdp_disponivel():
+            _preparar_perfil_chrome_unificado()
+            chrome_exe = _encontrar_chrome_exe()
+            if chrome_exe:
+                try:
+                    creationflags = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+                    subprocess.Popen(
+                        [
+                            chrome_exe,
+                            f"--user-data-dir={_JARVIS_CHROME_PROFILE_DIR}",
+                            f"--remote-debugging-port={_CDP_PORT}",
+                            "--no-first-run",
+                            "--no-default-browser-check",
+                            "--start-maximized",
+                        ],
+                        creationflags=creationflags,
+                        close_fds=True,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    for _ in range(32):
+                        if _cdp_disponivel(timeout=0.4):
+                            break
+                        time.sleep(0.25)
+                except Exception as exc:
+                    logger.warning("Falha ao abrir Chrome único desacoplado: %s", exc)
+
+        if _cdp_disponivel():
+            browser = _PW_INSTANCE.chromium.connect_over_cdp(_CDP_URL)
+            contexts = list(browser.contexts)
+            _PW_CONTEXT = contexts[0] if contexts else browser.new_context(no_viewport=True)
+            _PW_IS_CDP = True
+            _PW_MODE = f"chrome_unico_cdp:{_CDP_URL}"
+            return _PW_CONTEXT, _PW_MODE
+
+        # 2) Fallback seguro: launch_persistent_context no mesmo perfil unificado
+        _PW_IS_CDP = False
         _PW_CONTEXT = _PW_INSTANCE.chromium.launch_persistent_context(
             user_data_dir=str(_JARVIS_CHROME_PROFILE_DIR),
             channel="chrome",
@@ -499,7 +542,6 @@ def _obter_contexto_sync() -> tuple[Any, str]:
             ],
             args=[
                 "--start-maximized",
-                "--force-dark-mode",
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--hide-crash-restore-bubble",
@@ -511,26 +553,26 @@ def _obter_contexto_sync() -> tuple[Any, str]:
             )
         except Exception:
             pass
-        # Fecha abas about:blank duplicadas que o Chrome possa criar na inicialização (deixa rigorosamente 1 aba)
         try:
             time.sleep(0.25)
             _limpar_abas_vazias_extras(_PW_CONTEXT, manter_ao_menos_uma=True)
         except Exception:
             pass
-        _PW_MODE = f"jarvis_chrome_persistente:{_JARVIS_CHROME_PROFILE_DIR}"
+        _PW_MODE = f"chrome_unico_persistente:{_JARVIS_CHROME_PROFILE_DIR}"
         return _PW_CONTEXT, _PW_MODE
 
 
 def _fechar_contexto_sync() -> None:
-    """Fecha o Chrome dedicado (usado em testes ou encerramento limpo)."""
-    global _PW_INSTANCE, _PW_CONTEXT
+    """Desconecta do CDP sem fechar o Chrome ou fecha o contexto iniciado pelo agente."""
+    global _PW_INSTANCE, _PW_CONTEXT, _PW_IS_CDP
     with _PW_STATE_LOCK:
-        if _PW_CONTEXT is not None:
+        if not _PW_IS_CDP and _PW_CONTEXT is not None:
             try:
                 _PW_CONTEXT.close()
             except Exception:
                 pass
-            _PW_CONTEXT = None
+        _PW_CONTEXT = None
+        _PW_IS_CDP = False
         if _PW_INSTANCE is not None:
             try:
                 _PW_INSTANCE.stop()
@@ -562,20 +604,20 @@ def _verificar_conexao_sync() -> dict[str, Any]:
 
 
 async def verificar_conexao_chrome_cdp() -> dict[str, Any]:
-    """Verifica/inicia o Chrome dedicado do JARVIS na thread isolada (100% seguro no LiveKit)."""
+    """Verifica/inicia o Chrome compartilhado na thread isolada (100% seguro no LiveKit)."""
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(_PW_EXECUTOR, _verificar_conexao_sync)
 
 
 def _fechar_aba_chrome_jarvis_sync(termo: str = "") -> dict[str, Any]:
-    """Fecha uma aba específica (ou a aba atual / extras) APENAS no Chrome dedicado do JARVIS."""
+    """Fecha uma aba específica (ou a aba atual / extras) no Chrome compartilhado."""
     with _PW_STATE_LOCK:
         if _PW_CONTEXT is None:
-            return {"ok": False, "aberto": False, "mensagem": "O Chrome dedicado do JARVIS não está aberto."}
+            return {"ok": False, "aberto": False, "mensagem": "O Chrome do JARVIS não está aberto."}
         try:
             paginas = list(_PW_CONTEXT.pages)
         except Exception:
-            return {"ok": False, "aberto": False, "mensagem": "O Chrome dedicado do JARVIS já foi fechado."}
+            return {"ok": False, "aberto": False, "mensagem": "O Chrome do JARVIS já foi fechado."}
 
         if not paginas:
             return {"ok": False, "aberto": True, "mensagem": "Nenhuma aba aberta no Chrome do JARVIS."}
@@ -590,12 +632,12 @@ def _fechar_aba_chrome_jarvis_sync(termo: str = "") -> dict[str, Any]:
                     fechadas += 1
                 except Exception:
                     pass
-            return {"ok": fechadas > 0, "aberto": True, "mensagem": f"Fechei {fechadas} aba(s) extra(s) no Chrome dedicado do JARVIS."}
+            return {"ok": fechadas > 0, "aberto": True, "mensagem": f"Fechei {fechadas} aba(s) extra(s) no Chrome do JARVIS."}
 
         if alvo in {"", "atual", "ativa", "esta", "essa"}:
             try:
                 paginas[-1].close()
-                return {"ok": True, "aberto": True, "mensagem": "Fechei a aba atual no Chrome dedicado do JARVIS."}
+                return {"ok": True, "aberto": True, "mensagem": "Fechei a aba atual no Chrome do JARVIS."}
             except Exception as e:
                 return {"ok": False, "aberto": True, "mensagem": f"Não consegui fechar a aba atual ({e})."}
 
@@ -610,21 +652,21 @@ def _fechar_aba_chrome_jarvis_sync(termo: str = "") -> dict[str, Any]:
                 continue
 
         if fechadas > 0:
-            return {"ok": True, "aberto": True, "mensagem": f"Fechei {fechadas} aba(s) de '{termo}' no Chrome dedicado do JARVIS."}
-        return {"ok": False, "aberto": True, "mensagem": f"Não encontrei aba '{termo}' aberta no Chrome dedicado do JARVIS."}
+            return {"ok": True, "aberto": True, "mensagem": f"Fechei {fechadas} aba(s) de '{termo}' no Chrome do JARVIS."}
+        return {"ok": False, "aberto": True, "mensagem": f"Não encontrei aba '{termo}' aberta no Chrome do JARVIS."}
 
 
 async def fechar_aba_chrome_jarvis(termo: str = "") -> dict[str, Any]:
-    """Fecha aba(s) APENAS no Chrome dedicado do JARVIS (nunca toca no Chrome pessoal)."""
+    """Fecha aba(s) do Chrome compartilhado do JARVIS."""
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(_PW_EXECUTOR, _fechar_aba_chrome_jarvis_sync, termo)
 
 
 async def fechar_navegador_chrome_jarvis() -> dict[str, Any]:
-    """Fecha APENAS o Chrome dedicado do JARVIS, mantendo o Chrome pessoal 100% intocado."""
+    """Desconecta o agente web sem fechar o Chrome compartilhado do usuário."""
     loop = asyncio.get_running_loop()
     await loop.run_in_executor(_PW_EXECUTOR, _fechar_contexto_sync)
-    return {"ok": True, "mensagem": "Fechei apenas o Chrome dedicado do JARVIS. Seu Chrome pessoal continua intacto!"}
+    return {"ok": True, "mensagem": "Desconectei o agente web; o Chrome continua aberto."}
 
 
 _URLS_VAZIAS = ("", "about:blank", "chrome://newtab/", "chrome://newtab", "chrome://new-tab-page/", "chrome://new-tab-page")
@@ -730,7 +772,7 @@ def _resolver_url_abertura_jarvis(url: str = "") -> tuple[str, bool]:
 
 
 def _focar_janela_chrome_jarvis() -> bool:
-    """Restaura (se minimizada) e traz para primeiro plano no Windows EXCLUSIVAMENTE a janela do Chrome laranja do JARVIS."""
+    """Restaura e traz para primeiro plano a janela do Chrome com depuração CDP."""
     try:
         import ctypes
         from ctypes import wintypes
@@ -742,7 +784,7 @@ def _focar_janela_chrome_jarvis() -> bool:
                 if (proc.info.get("name") or "").lower() != "chrome.exe":
                     continue
                 cmd = " ".join(proc.info.get("cmdline") or []).lower()
-                if "jarvis_chrome_profile" in cmd:
+                if f"--remote-debugging-port={_CDP_PORT}" in cmd:
                     jarvis_pids.add(int(proc.info["pid"]))
             except Exception:
                 continue
@@ -793,7 +835,7 @@ def _focar_janela_chrome_jarvis() -> bool:
 
 
 def _abrir_navegador_chrome_jarvis_sync(url: str = "") -> dict[str, Any]:
-    """Abre (ou traz para frente) o Chrome dedicado do JARVIS (laranja) com 1 aba limpa no Google ou no site pedido."""
+    """Abre (ou traz para frente) o Chrome compartilhado com 1 aba no Google ou no site pedido."""
     global _LAST_JARVIS_OPEN_KEY, _LAST_JARVIS_OPEN_AT
     alvo_url, eh_site_especifico = _resolver_url_abertura_jarvis(url)
     chave_dedup = alvo_url.rstrip("/").lower().replace("://www.", "://")
@@ -818,7 +860,7 @@ def _abrir_navegador_chrome_jarvis_sync(url: str = "") -> dict[str, Any]:
                     "ok": True,
                     "total_abas": len(context.pages),
                     "url": paginas[-1].url if paginas else alvo_url,
-                    "mensagem": f"Chrome dedicado do JARVIS (laranja) já está aberto em foco ({len(context.pages)} aba(s)).",
+                    "mensagem": f"Chrome do JARVIS já está aberto em foco ({len(context.pages)} aba(s)).",
                 }
 
             alvo_page = None
@@ -909,18 +951,18 @@ def _abrir_navegador_chrome_jarvis_sync(url: str = "") -> dict[str, Any]:
                 "ok": True,
                 "total_abas": total,
                 "url": url_atual,
-                "mensagem": f"Chrome dedicado do JARVIS (laranja) aberto em {url_atual} ({total} aba(s)).",
+                "mensagem": f"Chrome do JARVIS aberto em {url_atual} ({total} aba(s)).",
             }
         except Exception as e:
             if tentativa == 0:
                 _fechar_contexto_sync()
                 continue
-            return {"ok": False, "mensagem": f"Não foi possível abrir o Chrome dedicado do JARVIS ({e})."}
-    return {"ok": False, "mensagem": "Não foi possível abrir o Chrome dedicado do JARVIS."}
+            return {"ok": False, "mensagem": f"Não foi possível abrir o Chrome do JARVIS ({e})."}
+    return {"ok": False, "mensagem": "Não foi possível abrir o Chrome do JARVIS."}
 
 
 async def abrir_navegador_chrome_jarvis(url: str = "") -> dict[str, Any]:
-    """Abre ou traz para frente o Chrome dedicado do JARVIS (laranja), opcionalmente em uma URL específica."""
+    """Abre ou traz para frente o Chrome compartilhado, opcionalmente em uma URL específica."""
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(_PW_EXECUTOR, _abrir_navegador_chrome_jarvis_sync, url)
 
@@ -1071,7 +1113,7 @@ def _chamar_gemini_decisao_sync(
         "uma dessas ações, use action='pause_for_user' explicando o que encontrou e pedindo confirmação."
     )
 
-    prompt = f"""Você é o Agente de Navegação Web do JARVIS controlando o Google Chrome dedicado do usuário (Rafael).
+    prompt = f"""Você é o Agente de Navegação Web do JARVIS controlando o Chrome compartilhado do usuário (Rafael).
 Responda SEMPRE em JSON válido (sem texto fora do JSON).
 
 OBJETIVO DO USUÁRIO:
@@ -1585,11 +1627,11 @@ def _executar_agente_web_sync(
         }
 
     except Exception as e:
-        logger.exception("Erro no agente web dedicado")
+        logger.exception("Erro no agente web")
         return {
             "ok": False,
             "status": "erro",
-            "resumo": f"Falha ao navegar no Chrome dedicado do JARVIS ({e}).",
+            "resumo": f"Falha ao navegar no Chrome do JARVIS ({e}).",
             "historico": historico,
         }
 
