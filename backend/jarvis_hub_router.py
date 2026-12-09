@@ -30,8 +30,7 @@ _PRIVATE_NOTE_TOOLS = {
     "listar_anotacoes_rapidas",
     "ler_anotacao_rapida",
     "editar_anotacao_rapida",
-    "solicitar_exclusao_anotacao_rapida",
-    "confirmar_exclusao_anotacao_rapida",
+    "excluir_anotacao_rapida",
 }
 
 _MODELOS_ROTEADOR = (
@@ -226,7 +225,7 @@ DOMINIOS_HUB: dict[str, dict[str, Any]] = {
             "Gerencia Cadernos, a Central de Arquivos (Workspace) e as Anotações privadas no Google Drive: "
             "abrir/selecionar/criar/renomear/excluir/listar cadernos, definir especialista do caderno, consultar "
             "ou limpar histórico, mover arquivos, analisar documentos, listar/ler/editar anotações rápidas e "
-            "solicitar sua exclusão com confirmação explícita."
+            "excluí-las diretamente quando solicitado."
         ),
         "tools": [
             "abrir_ou_selecionar_caderno",
@@ -244,8 +243,7 @@ DOMINIOS_HUB: dict[str, dict[str, Any]] = {
             "listar_anotacoes_rapidas",
             "ler_anotacao_rapida",
             "editar_anotacao_rapida",
-            "solicitar_exclusao_anotacao_rapida",
-            "confirmar_exclusao_anotacao_rapida",
+            "excluir_anotacao_rapida",
         ],
     },
     "hub_clinica_odonto": {

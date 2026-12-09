@@ -374,7 +374,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
   };
 
   const handleDeleteNote = async () => {
-    if (!selectedId || !window.confirm('Excluir esta anotação e todos os seus anexos?')) return;
+    if (!selectedId) return;
     try {
       const response = await fetch(`/api/notes/${encodeURIComponent(selectedId)}`, {
         method: 'DELETE',

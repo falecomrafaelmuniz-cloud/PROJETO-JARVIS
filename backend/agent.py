@@ -847,8 +847,6 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         self._quick_notes_panel_open: bool = False
         self._quick_note_draft: str = ""
         self._quick_notes_interrupt_pending: bool = False
-        self._quick_note_delete_pending_id: str = ""
-        self._quick_note_delete_pending_ts: float = 0.0
         self._quick_notes_private_response_pending: bool = False
         self._quick_notes_private_user_item_pending: bool = False
         self._quick_notes_private_tool_calls: dict[str, bool] = {}
@@ -6618,76 +6616,29 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
 
     @function_tool(
         description=(
-            "Inicia a exclusão de uma anotação rápida, mas NÃO a exclui ainda. Primeiro "
-            "se o usuário citar um número, liste as anotações e use o ID da posição correspondente; "
-            "não diga que a exclusão por número é impossível. Confirme o título com o usuário e peça "
-            "que ele diga “confirmo exclusão” ou “confirma exclusão”. O item confirmado vai para a lixeira do Drive."
+            "Exclui imediatamente uma anotação rápida e a move para a lixeira do Google Drive, sem pedir "
+            "confirmação adicional. Se o usuário citar o número da anotação, liste as anotações e localize "
+            "o número salvo correspondente; use o ID dessa anotação, nunca a posição atual da lista."
         )
     )
-    async def solicitar_exclusao_anotacao_rapida(self, id_anotacao: str) -> str:
+    async def excluir_anotacao_rapida(self, id_anotacao: str) -> str:
         try:
             note = await asyncio.to_thread(get_quick_note_from_drive, id_anotacao)
         except GoogleWorkspaceError as error:
             return f"Não foi possível verificar a anotação no Google Drive: {error}"
         if not note:
             return "Não encontrei essa anotação. Liste as anotações para confirmar o ID."
-        self._quick_note_delete_pending_id = note["id"]
-        self._quick_note_delete_pending_ts = time.monotonic()
-        return (
-            f"Confirma excluir “{note['title']}”? Ela será movida para a lixeira do Google Drive. "
-            "Diga exatamente “confirmo exclusão” para continuar ou “cancela” para manter."
-        )
-
-    @function_tool(
-        description=(
-            "Conclui ou cancela uma exclusão de anotação que já foi solicitada. Só exclua quando "
-            "confirmar=True E a fala mais recente do usuário for uma confirmação explícita, como "
-            "“confirmo exclusão” ou “confirma exclusão”. Nunca interprete um pedido inicial para "
-            "apagar como confirmação."
-        )
-    )
-    async def confirmar_exclusao_anotacao_rapida(self, confirmar: bool) -> str:
-        note_id = self._quick_note_delete_pending_id
-        if not note_id:
-            return "Não há nenhuma exclusão de anotação aguardando confirmação."
-        if time.monotonic() - self._quick_note_delete_pending_ts > 120:
-            self._quick_note_delete_pending_id = ""
-            self._quick_note_delete_pending_ts = 0.0
-            return "A confirmação expirou. Se ainda quiser, solicite a exclusão novamente."
-        if not confirmar:
-            self._quick_note_delete_pending_id = ""
-            self._quick_note_delete_pending_ts = 0.0
-            return "Exclusão cancelada; a anotação foi mantida."
-
-        fala_confirmacao = power_tools._normalizar_texto(
-            self._ultima_fala_usuario
-        ).strip(" .,!?:;")
-        confirmacoes_validas = {
-            "confirmo exclusao",
-            "confirmo a exclusao",
-            "confirmo apagar",
-            "confirma exclusao",
-            "confirma a exclusao",
-            "sim confirmo exclusao",
-            "sim confirma exclusao",
-            "sim pode apagar",
-        }
-        if fala_confirmacao not in confirmacoes_validas:
-            return (
-                "Não excluí a anotação. Para confirmar, diga exatamente “confirmo exclusão”; "
-                "para cancelar, diga “cancela”."
-            )
-
         try:
-            excluida = await asyncio.to_thread(delete_quick_note_from_drive, note_id)
+            excluida = await asyncio.to_thread(
+                delete_quick_note_from_drive,
+                note["id"],
+            )
         except GoogleWorkspaceError as error:
             return f"Não foi possível excluir a anotação no Google Drive: {error}"
         if not excluida:
             return "A anotação não foi encontrada no Google Drive; nada foi excluído."
-        self._quick_note_delete_pending_id = ""
-        self._quick_note_delete_pending_ts = 0.0
         await self._publicar_atualizacao_anotacoes_rapidas()
-        return "Anotação movida para a lixeira do Google Drive com sucesso."
+        return f"Anotação “{note['title']}” movida para a lixeira do Google Drive."
 
     @function_tool(
         description=(
@@ -13722,8 +13673,7 @@ async def entrypoint(ctx: agents.JobContext):
                     "listar_anotacoes_rapidas",
                     "ler_anotacao_rapida",
                     "editar_anotacao_rapida",
-                    "solicitar_exclusao_anotacao_rapida",
-                    "confirmar_exclusao_anotacao_rapida",
+                    "excluir_anotacao_rapida",
                 }
                 if fc.name == "hub_arquivos_e_cadernos":
                     is_private_notes_call = assistant._quick_notes_private_response_pending
