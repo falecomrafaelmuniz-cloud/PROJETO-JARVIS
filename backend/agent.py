@@ -6561,8 +6561,8 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         if not notes:
             return "Não há anotações rápidas salvas no Google Drive."
         return "Anotações rápidas (mais recentes primeiro):\n" + "\n".join(
-            f"Nº {index}: {note['title']} | ID: {note['id']}"
-            for index, note in enumerate(notes, start=1)
+            f"Nº {note['number']}: {note['title']} | ID: {note['id']}"
+            for note in notes
         )
 
     @function_tool(

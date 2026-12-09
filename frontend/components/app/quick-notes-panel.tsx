@@ -27,6 +27,7 @@ interface NoteAttachment {
 
 interface QuickNote {
   id: string;
+  number: number;
   title: string;
   content: string;
   createdAt: string;
@@ -448,7 +449,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
               </div>
             ) : filteredNotes.length ? (
               filteredNotes.map((note) => {
-                const noteNumber = notes.findIndex((item) => item.id === note.id) + 1;
+                const noteNumber = note.number;
                 const palette = getNotePalette(note.id);
                 const isSelected = selectedId === note.id && !isVoiceDraftVisible;
                 return (

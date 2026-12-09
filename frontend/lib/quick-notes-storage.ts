@@ -14,6 +14,7 @@ export interface QuickNoteAttachment {
 
 export interface QuickNote {
   id: string;
+  number: number;
   title: string;
   content: string;
   createdAt: string;

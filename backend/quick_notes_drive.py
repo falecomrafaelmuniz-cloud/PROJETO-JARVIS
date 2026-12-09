@@ -160,14 +160,56 @@ def _normalize_note(raw: Any, expected_id: str = "") -> dict[str, Any]:
     attachments = raw.get("attachments", [])
     if not isinstance(attachments, list):
         raise GoogleWorkspaceError("A lista de anexos da anotação está inválida.")
+    number = raw.get("number")
+    if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+        number = 0
     return {
         "id": note_id,
+        "number": number,
         "title": title,
         "content": content,
         "createdAt": created_at,
         "updatedAt": updated_at,
         "attachments": [_normalize_attachment(item) for item in attachments],
     }
+
+
+def _note_creation_order(note: dict[str, Any]) -> tuple[float, str]:
+    created_at = str(note.get("createdAt") or "")
+    try:
+        parsed = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        timestamp = parsed.timestamp()
+    except (ValueError, OverflowError, OSError):
+        timestamp = float("inf")
+    return timestamp, str(note.get("id") or "")
+
+
+def _assign_stable_note_numbers(notes: list[dict[str, Any]]) -> set[str]:
+    numbered: set[int] = set()
+    missing: list[dict[str, Any]] = []
+    changed_ids: set[str] = set()
+
+    for note in sorted(notes, key=_note_creation_order):
+        number = note.get("number")
+        if (
+            isinstance(number, int)
+            and not isinstance(number, bool)
+            and number > 0
+            and number not in numbered
+        ):
+            numbered.add(number)
+            continue
+        note["number"] = 0
+        missing.append(note)
+
+    next_number = max(numbered, default=0) + 1
+    for note in missing:
+        note["number"] = next_number
+        changed_ids.add(note["id"])
+        next_number += 1
+    return changed_ids
 
 
 def _read_note_file(drive, metadata: dict[str, Any]) -> dict[str, Any]:
@@ -542,8 +584,7 @@ def _prepare_drive():
     return drive, root_id
 
 
-def list_quick_notes() -> list[dict[str, Any]]:
-    drive, root_id = _prepare_drive()
+def _list_note_files(drive, root_id: str) -> list[dict[str, Any]]:
     note_files = [
         item
         for item in _query_files(
@@ -553,7 +594,24 @@ def list_quick_notes() -> list[dict[str, Any]]:
         )
         if str(item.get("description") or "").startswith(_NOTE_DESCRIPTION_PREFIX)
     ]
-    notes = [_read_note_file(drive, metadata) for metadata in note_files]
+    return note_files
+
+
+def _list_notes_with_stable_numbers(drive, root_id: str) -> list[dict[str, Any]]:
+    records = [
+        (metadata, _read_note_file(drive, metadata))
+        for metadata in _list_note_files(drive, root_id)
+    ]
+    changed_ids = _assign_stable_note_numbers([note for _, note in records])
+    for metadata, note in records:
+        if note["id"] in changed_ids:
+            _update_note_file(drive, metadata, note)
+    return [note for _, note in records]
+
+
+def list_quick_notes() -> list[dict[str, Any]]:
+    drive, root_id = _prepare_drive()
+    notes = _list_notes_with_stable_numbers(drive, root_id)
     return sorted(notes, key=lambda note: note["updatedAt"], reverse=True)
 
 
@@ -565,9 +623,11 @@ def get_quick_note(note_id: str) -> dict[str, Any] | None:
 
 def create_quick_note(title: str, content: str) -> dict[str, Any]:
     drive, root_id = _prepare_drive()
+    existing_notes = _list_notes_with_stable_numbers(drive, root_id)
     now = _now()
     note = {
         "id": uuid.uuid4().hex,
+        "number": max((item["number"] for item in existing_notes), default=0) + 1,
         "title": str(title or "").strip() or "Anotação rápida",
         "content": str(content or ""),
         "createdAt": now,

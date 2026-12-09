@@ -138,5 +138,73 @@ class QuickNotesMigrationTests(unittest.TestCase):
                 )
 
 
+class QuickNoteNumberingTests(unittest.TestCase):
+    def test_existing_numbers_stay_fixed_when_notes_are_reordered(self):
+        notes = [
+            {
+                "id": "older-note",
+                "number": 1,
+                "createdAt": "2025-01-01T00:00:00+00:00",
+                "updatedAt": "2025-03-01T00:00:00+00:00",
+            },
+            {
+                "id": "newer-note",
+                "number": 0,
+                "createdAt": "2025-02-01T00:00:00+00:00",
+                "updatedAt": "2025-02-01T00:00:00+00:00",
+            },
+        ]
+
+        changed_ids = quick_notes_drive._assign_stable_note_numbers(notes)
+
+        self.assertEqual(
+            {note["id"]: note["number"] for note in notes},
+            {"older-note": 1, "newer-note": 2},
+        )
+        self.assertEqual(changed_ids, {"newer-note"})
+
+    def test_legacy_notes_are_numbered_by_creation_time(self):
+        notes = [
+            {
+                "id": "newer-note",
+                "createdAt": "2025-02-01T00:00:00+00:00",
+            },
+            {
+                "id": "older-note",
+                "createdAt": "2025-01-01T00:00:00+00:00",
+            },
+        ]
+
+        changed_ids = quick_notes_drive._assign_stable_note_numbers(notes)
+
+        self.assertEqual(
+            {note["id"]: note["number"] for note in notes},
+            {"older-note": 1, "newer-note": 2},
+        )
+        self.assertEqual(changed_ids, {"newer-note", "older-note"})
+
+    def test_backfilled_number_is_written_back_to_drive(self):
+        metadata = {"id": "drive-file"}
+        note = {
+            "id": "legacy-note",
+            "number": 0,
+            "createdAt": "2025-01-01T00:00:00+00:00",
+        }
+        drive = object()
+        with (
+            patch.object(
+                quick_notes_drive,
+                "_list_note_files",
+                return_value=[metadata],
+            ),
+            patch.object(quick_notes_drive, "_read_note_file", return_value=note),
+            patch.object(quick_notes_drive, "_update_note_file") as update_note,
+        ):
+            notes = quick_notes_drive._list_notes_with_stable_numbers(drive, "root")
+
+        self.assertEqual(notes[0]["number"], 1)
+        update_note.assert_called_once_with(drive, metadata, note)
+
+
 if __name__ == "__main__":
     unittest.main()
