@@ -422,12 +422,13 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
                   >
                     <div className="flex items-start gap-2.5">
                       <span
+                        aria-label={`Número da anotação ${noteNumber}`}
                         className={cn(
-                          'flex size-7 shrink-0 items-center justify-center rounded-full text-[10px] font-bold',
+                          'flex h-7 min-w-10 shrink-0 items-center justify-center rounded-full px-2 text-[10px] font-bold',
                           palette.number
                         )}
                       >
-                        {String(noteNumber).padStart(2, '0')}
+                        Nº {String(noteNumber).padStart(2, '0')}
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-medium text-slate-100">
