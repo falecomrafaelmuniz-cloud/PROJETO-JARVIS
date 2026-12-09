@@ -6623,22 +6623,16 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
     )
     async def excluir_anotacao_rapida(self, id_anotacao: str) -> str:
         try:
-            note = await asyncio.to_thread(get_quick_note_from_drive, id_anotacao)
-        except GoogleWorkspaceError as error:
-            return f"Não foi possível verificar a anotação no Google Drive: {error}"
-        if not note:
-            return "Não encontrei essa anotação. Liste as anotações para confirmar o ID."
-        try:
             excluida = await asyncio.to_thread(
                 delete_quick_note_from_drive,
-                note["id"],
+                id_anotacao,
             )
         except GoogleWorkspaceError as error:
             return f"Não foi possível excluir a anotação no Google Drive: {error}"
         if not excluida:
             return "A anotação não foi encontrada no Google Drive; nada foi excluído."
         await self._publicar_atualizacao_anotacoes_rapidas()
-        return f"Anotação “{note['title']}” movida para a lixeira do Google Drive."
+        return "Anotação movida para a lixeira do Google Drive."
 
     @function_tool(
         description=(

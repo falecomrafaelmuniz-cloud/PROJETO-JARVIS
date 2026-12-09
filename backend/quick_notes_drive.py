@@ -655,8 +655,8 @@ def update_quick_note(note_id: str, updates: dict[str, Any]) -> dict[str, Any] |
 
 def delete_quick_note(note_id: str) -> bool:
     drive, root_id = _prepare_drive()
-    result = _get_note(drive, root_id, note_id)
-    if not result:
+    metadata = _find_note_file(drive, root_id, note_id)
+    if not metadata:
         return False
 
     folder_name = f"attachments-{_validate_note_id(note_id)}"
@@ -670,7 +670,7 @@ def delete_quick_note(note_id: str) -> bool:
         for item in _query_files(drive, f"'{folder['id']}' in parents and trashed = false"):
             _trash_file(drive, item["id"])
         _trash_file(drive, folder["id"])
-    _trash_file(drive, result[1]["id"])
+    _trash_file(drive, metadata["id"])
     return True
 
 

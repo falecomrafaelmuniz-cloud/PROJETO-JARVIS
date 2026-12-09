@@ -206,5 +206,23 @@ class QuickNoteNumberingTests(unittest.TestCase):
         update_note.assert_called_once_with(drive, metadata, note)
 
 
+class QuickNoteDeletionTests(unittest.TestCase):
+    def test_deletes_note_without_downloading_its_contents(self):
+        note_id = "3f3ef0f3-a8d1-4f1b-810c-a81ffedbe9ee"
+        drive = object()
+        metadata = {"id": "drive-note-file"}
+        with (
+            patch.object(quick_notes_drive, "_prepare_drive", return_value=(drive, "root")),
+            patch.object(quick_notes_drive, "_find_note_file", return_value=metadata),
+            patch.object(quick_notes_drive, "_find_named_files", return_value=[]),
+            patch.object(quick_notes_drive, "_get_note", side_effect=AssertionError),
+            patch.object(quick_notes_drive, "_trash_file") as trash_file,
+        ):
+            deleted = quick_notes_drive.delete_quick_note(note_id)
+
+        self.assertTrue(deleted)
+        trash_file.assert_called_once_with(drive, metadata["id"])
+
+
 if __name__ == "__main__":
     unittest.main()
