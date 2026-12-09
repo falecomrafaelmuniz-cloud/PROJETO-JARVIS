@@ -196,6 +196,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
         setErrorMessage(error instanceof Error ? error.message : 'Erro ao salvar anotação.');
       } finally {
         setIsSaving(false);
+        window.dispatchEvent(new Event('jarvis:quick-notes-history-private-end'));
       }
     },
     [confirmVoiceNoteSaved]
@@ -232,7 +233,11 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
           setIsCapturing(false);
           setIsCapturePromptPending(false);
           const noteContent = String(packet.content || '').trim();
-          if (noteContent) void saveVoiceNote(noteContent);
+          if (noteContent) {
+            void saveVoiceNote(noteContent);
+          } else {
+            window.dispatchEvent(new Event('jarvis:quick-notes-history-private-end'));
+          }
         } else if (packet.action === 'cancel') {
           setIsCapturing(false);
           setIsCapturePromptPending(false);

@@ -35,15 +35,15 @@ import {
   useInputControls,
   usePublishPermissions,
 } from '@/hooks/agents-ui/use-agent-control-bar';
+import { cn } from '@/lib/shadcn/utils';
 import {
   type CustomAgentRecord,
-  getSpecialistById,
   MAESTRO_OPTION,
-  mergeSpecialistsWithCustom,
   type SpecialistCatalogItem,
   type SpecialistModelMode,
+  getSpecialistById,
+  mergeSpecialistsWithCustom,
 } from '@/lib/specialists-catalog';
-import { cn } from '@/lib/shadcn/utils';
 
 const TOGGLE_VARIANT_1 = [
   '[&_[data-state=off]]:bg-cyan-500/10 [&_[data-state=off]]:hover:bg-cyan-500/20',
@@ -369,7 +369,7 @@ function AgentChatInput({
               }
             }
           }}
-          className="field-sizing-content max-h-16 min-h-8 flex-1 [scrollbar-width:thin] py-2 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+          className="field-sizing-content max-h-16 min-h-8 flex-1 py-2 [scrollbar-width:thin] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
         />
         <Button
           size="icon"
@@ -528,12 +528,40 @@ export function AgentControlBar({
   const createdPreviewUrlsRef = useRef<string[]>([]);
   const persistedTextMapRef = useRef<Map<string, string>>(new Map());
   const pendingPersistTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const quickNotesHistoryPrivateRef = useRef(false);
+  const quickNotesHistoryAwaitingAssistantRef = useRef(false);
+  const quickNotesHistoryAssistantSeenRef = useRef(false);
+  const quickNotesPrivateEntryIdsRef = useRef(new Set<string>());
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const orderedMessagesRef = useRef<ReceivedMessage[]>([]);
 
   const specialistOptions: SpecialistCatalogItem[] = mergeSpecialistsWithCustom(customAgents, true);
 
+  const shouldSuppressHistoryEntry = (entry: SavedHistoryItem) => {
+    if (quickNotesPrivateEntryIdsRef.current.has(entry.id)) return true;
+    if (quickNotesHistoryPrivateRef.current) {
+      if (entry.id) quickNotesPrivateEntryIdsRef.current.add(entry.id);
+      if (entry.role !== 'user' && entry.id) {
+        quickNotesHistoryAssistantSeenRef.current = true;
+        if (quickNotesHistoryAwaitingAssistantRef.current) {
+          quickNotesHistoryPrivateRef.current = false;
+          quickNotesHistoryAwaitingAssistantRef.current = false;
+        }
+      }
+      return true;
+    }
+    if (quickNotesHistoryAwaitingAssistantRef.current) {
+      if (entry.role === 'user') return true;
+      quickNotesPrivateEntryIdsRef.current.add(entry.id);
+      quickNotesHistoryAwaitingAssistantRef.current = false;
+      quickNotesHistoryPrivateRef.current = false;
+      return true;
+    }
+    return false;
+  };
+
   const persistHistoryEntry = (entry: SavedHistoryItem, immediate = true) => {
+    if (shouldSuppressHistoryEntry(entry)) return;
     const cleanText = String(entry.text || '').trim();
     if (!entry.id || (!cleanText && (!entry.attachments || entry.attachments.length === 0))) return;
     if (persistedTextMapRef.current.get(entry.id) === cleanText) return;
@@ -546,6 +574,7 @@ export function AgentControlBar({
 
     const flush = () => {
       pendingPersistTimersRef.current.delete(entry.id);
+      if (shouldSuppressHistoryEntry(entry)) return;
       if (persistedTextMapRef.current.get(entry.id) === cleanText) return;
       persistedTextMapRef.current.set(entry.id, cleanText);
       fetch('/api/chat-history', {
@@ -563,6 +592,18 @@ export function AgentControlBar({
     const timer = setTimeout(flush, 450);
     pendingPersistTimersRef.current.set(entry.id, timer);
   };
+
+  useEffect(() => {
+    const endPrivateNotesHistory = () => {
+      quickNotesHistoryPrivateRef.current = false;
+      quickNotesHistoryAwaitingAssistantRef.current = false;
+      quickNotesHistoryAssistantSeenRef.current = false;
+    };
+    window.addEventListener('jarvis:quick-notes-history-private-end', endPrivateNotesHistory);
+    return () => {
+      window.removeEventListener('jarvis:quick-notes-history-private-end', endPrivateNotesHistory);
+    };
+  }, []);
 
   useEffect(() => {
     const loadSpecialistsCatalog = async () => {
@@ -659,7 +700,15 @@ export function AgentControlBar({
     if (chatScrollRef.current) {
       chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
     }
-  }, [orderedMessages, localAttachmentBubbles, specialistBubbles, savedHistoryItems, specialistBusy, isChatOpen, isChatOpenUncontrolled]);
+  }, [
+    orderedMessages,
+    localAttachmentBubbles,
+    specialistBubbles,
+    savedHistoryItems,
+    specialistBusy,
+    isChatOpen,
+    isChatOpenUncontrolled,
+  ]);
 
   useEffect(() => {
     const handleSpecialistData = (
@@ -668,6 +717,39 @@ export function AgentControlBar({
       _kind?: unknown,
       topic?: string
     ) => {
+      if (topic === 'jarvis.workspace') {
+        try {
+          const data = JSON.parse(new TextDecoder().decode(payload)) as {
+            type?: string;
+            action?: string;
+          };
+          if (data.type === 'jarvis_quick_note') {
+            if (
+              ['prepare', 'capture', 'save', 'history_private_start'].includes(
+                String(data.action || '')
+              )
+            ) {
+              quickNotesHistoryPrivateRef.current = true;
+              quickNotesHistoryAwaitingAssistantRef.current = false;
+              quickNotesHistoryAssistantSeenRef.current = false;
+            } else if (data.action === 'history_private_end') {
+              if (quickNotesHistoryAssistantSeenRef.current) {
+                quickNotesHistoryPrivateRef.current = false;
+                quickNotesHistoryAwaitingAssistantRef.current = false;
+              } else {
+                quickNotesHistoryAwaitingAssistantRef.current = true;
+              }
+            } else if (data.action === 'cancel') {
+              quickNotesHistoryPrivateRef.current = false;
+              quickNotesHistoryAwaitingAssistantRef.current = false;
+              quickNotesHistoryAssistantSeenRef.current = false;
+            }
+          }
+        } catch {
+          // Ignore unrelated workspace packets.
+        }
+        return;
+      }
       if (topic === 'jarvis.active_agent') {
         try {
           const data = JSON.parse(new TextDecoder().decode(payload)) as {
@@ -935,7 +1017,9 @@ export function AgentControlBar({
           entry.reply.agenteNome.toLowerCase().includes(queryNorm)
         );
       }
-      return String(entry.msg.message || '').toLowerCase().includes(queryNorm);
+      return String(entry.msg.message || '')
+        .toLowerCase()
+        .includes(queryNorm);
     })
     .sort((a, b) => a.timestamp - b.timestamp);
 
@@ -980,7 +1064,7 @@ export function AgentControlBar({
       }}
       transition={{ duration: 0.35, ease: 'easeInOut' }}
       className={cn(
-        'relative z-50 mx-auto w-fit min-w-[300px] max-w-full',
+        'relative z-50 mx-auto w-fit max-w-full min-w-[300px]',
         !isVisible &&
           !isChatOpen &&
           !isChatOpenUncontrolled &&
@@ -1107,7 +1191,7 @@ export function AgentControlBar({
                 }}
                 title="Buscar no histórico do chat"
                 className={cn(
-                  'inline-flex size-6 items-center justify-center rounded-full border transition cursor-pointer',
+                  'inline-flex size-6 cursor-pointer items-center justify-center rounded-full border transition',
                   chatSearchOpen
                     ? 'border-cyan-400/50 bg-cyan-500/25 text-cyan-100'
                     : 'border-white/10 bg-black/40 text-white/60 hover:text-white'
@@ -1123,7 +1207,7 @@ export function AgentControlBar({
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => void handleClearChatHistory()}
                   title="Limpar histórico salvo do chat"
-                  className="inline-flex size-6 items-center justify-center rounded-full border border-white/10 bg-black/40 text-white/60 hover:border-rose-400/40 hover:bg-rose-500/20 hover:text-rose-200 transition cursor-pointer"
+                  className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full border border-white/10 bg-black/40 text-white/60 transition hover:border-rose-400/40 hover:bg-rose-500/20 hover:text-rose-200"
                 >
                   <Trash2 className="size-3" />
                 </button>
@@ -1132,7 +1216,11 @@ export function AgentControlBar({
           </div>
 
           {chatSearchOpen && (
-            <div data-no-drag="true" onPointerDown={(e) => e.stopPropagation()} className="mb-2 px-1">
+            <div
+              data-no-drag="true"
+              onPointerDown={(e) => e.stopPropagation()}
+              className="mb-2 px-1"
+            >
               <input
                 type="text"
                 value={chatSearchQuery}
@@ -1153,7 +1241,10 @@ export function AgentControlBar({
                 if (entry.kind === 'history') {
                   const { item } = entry;
                   if (item.role === 'specialist') {
-                    const opt = getSpecialistById(String(item.agentId || 'geral'), specialistOptions);
+                    const opt = getSpecialistById(
+                      String(item.agentId || 'geral'),
+                      specialistOptions
+                    );
                     return (
                       <div
                         key={`hist-${item.id}`}
@@ -1187,12 +1278,12 @@ export function AgentControlBar({
                       )}
                     >
                       {item.agentName && isUserHist && (
-                        <div className="text-[10px] font-semibold text-cyan-200/80 mb-0.5">
+                        <div className="mb-0.5 text-[10px] font-semibold text-cyan-200/80">
                           Para {item.agentName}
                         </div>
                       )}
                       {item.attachments && item.attachments.length > 0 && (
-                        <div className="flex flex-wrap gap-1 mb-1">
+                        <div className="mb-1 flex flex-wrap gap-1">
                           {item.attachments.map((att) => (
                             <span
                               key={att.id}
@@ -1271,7 +1362,8 @@ export function AgentControlBar({
                           )}
                         >
                           <Sparkles className="size-2.5" />
-                          {reply.agenteNome} · {reply.modoEfetivo === 'profundo' ? 'Profundo' : 'Rápido'}
+                          {reply.agenteNome} ·{' '}
+                          {reply.modoEfetivo === 'profundo' ? 'Profundo' : 'Rápido'}
                         </span>
                         {reply.cadeia.length > 0 && (
                           <span className="rounded-full border border-white/15 bg-black/35 px-2 py-0.5 text-[10px] text-white/75">
@@ -1425,8 +1517,8 @@ export function AgentControlBar({
             {/* Controles da Janela Desktop (Minimizar e Maximizar/Restaurar) */}
             {typeof window !== 'undefined' &&
               Boolean(
-                (window as unknown as { jarvisDesktop?: { minimizeWindow?: () => void } }).jarvisDesktop
-                  ?.minimizeWindow
+                (window as unknown as { jarvisDesktop?: { minimizeWindow?: () => void } })
+                  .jarvisDesktop?.minimizeWindow
               ) && (
                 <div className="flex items-center gap-1" data-no-drag="true">
                   <button
@@ -1438,7 +1530,7 @@ export function AgentControlBar({
                         window as unknown as { jarvisDesktop?: { minimizeWindow?: () => void } }
                       ).jarvisDesktop?.minimizeWindow?.();
                     }}
-                    className="inline-flex size-9 items-center justify-center rounded-full border border-cyan-500/25 bg-cyan-500/10 text-cyan-200/85 hover:border-cyan-400/50 hover:bg-cyan-500/20 hover:text-cyan-100 transition cursor-pointer"
+                    className="inline-flex size-9 cursor-pointer items-center justify-center rounded-full border border-cyan-500/25 bg-cyan-500/10 text-cyan-200/85 transition hover:border-cyan-400/50 hover:bg-cyan-500/20 hover:text-cyan-100"
                   >
                     <Minus className="size-4" />
                   </button>
@@ -1466,14 +1558,17 @@ export function AgentControlBar({
                   } catch {}
                   if (
                     typeof window !== 'undefined' &&
-                    (window as unknown as { jarvisDesktop?: { closeWindow: () => void } }).jarvisDesktop?.closeWindow
+                    (window as unknown as { jarvisDesktop?: { closeWindow: () => void } })
+                      .jarvisDesktop?.closeWindow
                   ) {
-                    (window as unknown as { jarvisDesktop: { closeWindow: () => void } }).jarvisDesktop.closeWindow();
+                    (
+                      window as unknown as { jarvisDesktop: { closeWindow: () => void } }
+                    ).jarvisDesktop.closeWindow();
                   } else {
                     window.close();
                   }
                 }}
-                className="size-9 rounded-full border-red-500/30 bg-red-500/15 text-red-400 hover:border-red-500/60 hover:bg-red-500/30 hover:text-red-200 focus:bg-red-500/30 shadow-none"
+                className="size-9 rounded-full border-red-500/30 bg-red-500/15 text-red-400 shadow-none hover:border-red-500/60 hover:bg-red-500/30 hover:text-red-200 focus:bg-red-500/30"
               >
                 {null}
               </AgentDisconnectButton>
@@ -1544,7 +1639,7 @@ function WindowMaximizeButton() {
       title={isMaximized ? 'Restaurar tamanho da janela' : 'Maximizar janela do Jarvis'}
       aria-label={isMaximized ? 'Restaurar tamanho da janela' : 'Maximizar janela do Jarvis'}
       onClick={handleToggle}
-      className="inline-flex size-9 items-center justify-center rounded-full border border-cyan-500/25 bg-cyan-500/10 text-cyan-200/85 hover:border-cyan-400/50 hover:bg-cyan-500/20 hover:text-cyan-100 transition cursor-pointer"
+      className="inline-flex size-9 cursor-pointer items-center justify-center rounded-full border border-cyan-500/25 bg-cyan-500/10 text-cyan-200/85 transition hover:border-cyan-400/50 hover:bg-cyan-500/20 hover:text-cyan-100"
     >
       {isMaximized ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
     </button>

@@ -648,6 +648,7 @@ def instalar_hub_spoke(assistant: Any) -> dict[str, int]:
 
                 if nome_escolhido in _PRIVATE_NOTE_TOOLS:
                     assistant._quick_notes_private_response_pending = True
+                    await assistant._publicar_anotacao_rapida("history_private_start")
 
                 try:
                     res = alvo_fn(**args_tipados)

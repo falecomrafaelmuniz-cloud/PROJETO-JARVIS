@@ -6618,8 +6618,9 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
     @function_tool(
         description=(
             "Inicia a exclusão de uma anotação rápida, mas NÃO a exclui ainda. Primeiro "
-            "identifique o ID pela listagem, confirme o título com o usuário e peça que ele "
-            "diga exatamente “confirmo exclusão”. O item confirmado vai para a lixeira do Drive."
+            "se o usuário citar um número, liste as anotações e use o ID da posição correspondente; "
+            "não diga que a exclusão por número é impossível. Confirme o título com o usuário e peça "
+            "que ele diga “confirmo exclusão” ou “confirma exclusão”. O item confirmado vai para a lixeira do Drive."
         )
     )
     async def solicitar_exclusao_anotacao_rapida(self, id_anotacao: str) -> str:
@@ -6639,9 +6640,9 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
     @function_tool(
         description=(
             "Conclui ou cancela uma exclusão de anotação que já foi solicitada. Só exclua quando "
-            "confirmar=True E a fala mais recente do usuário for exatamente uma confirmação "
-            "explícita, como “confirmo exclusão”. Nunca interprete um pedido inicial para apagar "
-            "como confirmação."
+            "confirmar=True E a fala mais recente do usuário for uma confirmação explícita, como "
+            "“confirmo exclusão” ou “confirma exclusão”. Nunca interprete um pedido inicial para "
+            "apagar como confirmação."
         )
     )
     async def confirmar_exclusao_anotacao_rapida(self, confirmar: bool) -> str:
@@ -6664,7 +6665,10 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             "confirmo exclusao",
             "confirmo a exclusao",
             "confirmo apagar",
+            "confirma exclusao",
+            "confirma a exclusao",
             "sim confirmo exclusao",
+            "sim confirma exclusao",
             "sim pode apagar",
         }
         if fala_confirmacao not in confirmacoes_validas:
@@ -13528,6 +13532,10 @@ async def entrypoint(ctx: agents.JobContext):
         private_followup = assistant._quick_notes_private_response_pending and not (
             assistant._quick_notes_active or assistant._quick_notes_prompt_pending
         )
+        if pedido_privado_de_anotacoes or private_followup:
+            asyncio.create_task(
+                assistant._publicar_anotacao_rapida("history_private_start")
+            )
         if private_followup and not pedido_privado_de_anotacoes:
             assistant._quick_notes_private_response_pending = False
             assistant._quick_notes_private_user_item_pending = True
@@ -13655,6 +13663,9 @@ async def entrypoint(ctx: agents.JobContext):
         ):
             if is_private_notes_request:
                 assistant._quick_notes_private_response_pending = True
+                asyncio.create_task(
+                    assistant._publicar_anotacao_rapida("history_private_start")
+                )
             elif not assistant._quick_notes_private_tool_calls:
                 assistant._quick_notes_private_response_pending = False
             assistant._quick_notes_private_user_item_pending = False
@@ -13667,6 +13678,11 @@ async def entrypoint(ctx: agents.JobContext):
             return
         if role == "assistant" and assistant._quick_notes_private_response_pending:
             logger_memoria.info("evento=conversation_item_added role=assistant modo=anotacoes")
+            if str(texto).strip():
+                assistant._quick_notes_private_response_pending = False
+                asyncio.create_task(
+                    assistant._publicar_anotacao_rapida("history_private_end")
+                )
             return
         logger_memoria.info("evento=conversation_item_added role=%s texto=%s", role, texto)
         if role in ("user", "assistant"):
@@ -13699,11 +13715,19 @@ async def entrypoint(ctx: agents.JobContext):
                     "confirmar_exclusao_anotacao_rapida",
                 }
                 if fc.name == "hub_arquivos_e_cadernos":
-                    assistant._quick_notes_private_tool_calls[fc.call_id] = False
+                    is_private_notes_call = assistant._quick_notes_private_response_pending
+                    assistant._quick_notes_private_tool_calls[fc.call_id] = is_private_notes_call
+                    if is_private_notes_call:
+                        asyncio.create_task(
+                            assistant._publicar_anotacao_rapida("history_private_start")
+                        )
                     return
                 if fc.name in private_tools:
                     assistant._quick_notes_private_tool_calls[fc.call_id] = True
                     assistant._quick_notes_private_response_pending = True
+                    asyncio.create_task(
+                        assistant._publicar_anotacao_rapida("history_private_start")
+                    )
                     return
                 assistant._memoria_curta.registrar_inicio_ferramenta(
                     fc.call_id, fc.name, str(getattr(fc, "arguments", "") or "")
