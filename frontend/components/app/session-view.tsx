@@ -46,6 +46,7 @@ import { ClinicaOdontoPanel } from '@/components/app/clinica-odonto-panel';
 import { BriefingPanel } from '@/components/app/briefing-panel';
 import { AcoesPanel } from '@/components/app/acoes-panel';
 import { SpecialistsPanel } from '@/components/app/specialists-panel';
+import { QuickNotesPanel } from '@/components/app/quick-notes-panel';
 import { VoiceSettingsModal } from '@/components/app/voice-selector';
 import type { JarvisVoiceConfig } from '@/lib/jarvis-voices';
 import { useDraggableFloating } from '@/hooks/use-draggable-floating';
@@ -316,6 +317,7 @@ export const SessionView = ({
   const { state: agentState } = useVoiceAssistant();
   const { messages } = useSessionMessages(session);
   const [chatOpen, setChatOpen] = useState(false);
+  const [quickNotesOpen, setQuickNotesOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [dataSourcesOpen, setDataSourcesOpen] = useState(false);
   const [memoriesOpen, setMemoriesOpen] = useState(false);
@@ -712,11 +714,18 @@ export const SessionView = ({
             estudio: 'videos',
           };
 
+          if (['notes', 'anotacoes', 'anotacao', 'anotações', 'anotação', 'bloco_de_notas'].includes(target)) {
+            if (action === 'open' || action === 'toggle') exitOrbForPanel();
+            setQuickNotesOpen((prev) => (action === 'open' ? true : action === 'close' ? false : !prev));
+            return;
+          }
+
           if (target === 'all' || target === 'todos' || target === 'tudo') {
             const nextVal = action === 'open' ? true : action === 'close' ? false : undefined;
             if (nextVal === true) exitOrbForPanel();
             if (nextVal === false) {
               setChatOpen(false);
+              setQuickNotesOpen(false);
               setSidebarOpen(false);
               setMemoriesOpen(false);
               setDataSourcesOpen(false);
@@ -806,6 +815,7 @@ export const SessionView = ({
               } catch {}
             });
             setChatOpen(false);
+            setQuickNotesOpen(false);
             setSidebarOpen(false);
             setMemoriesOpen(false);
             setDataSourcesOpen(false);
@@ -1100,6 +1110,9 @@ export const SessionView = ({
       switch (actionId) {
         case 'chat':
           setChatOpen((prev) => !prev);
+          break;
+        case 'notes':
+          setQuickNotesOpen((prev) => !prev);
           break;
         case 'jarvis':
           setHudPanels({
@@ -1518,6 +1531,10 @@ export const SessionView = ({
         onClose={handleCloseFiles}
         onOpenEmailComposer={handleOpenEmail}
       />
+      <QuickNotesPanel
+        isOpen={!isOrbMode && quickNotesOpen}
+        onClose={() => setQuickNotesOpen(false)}
+      />
       <AntigravityPanel
         isOpen={!isOrbMode && hudPanels.antigravity}
         onClose={handleCloseAntigravity}
@@ -1549,6 +1566,7 @@ export const SessionView = ({
         dataSourcesOpen={dataSourcesOpen}
         memoriesOpen={memoriesOpen}
         chatOpen={chatOpen}
+        notesOpen={quickNotesOpen}
         isOrbMode={isOrbMode}
         themeHex={themeHex}
         onChangeThemeHex={handleChangeThemeHex}

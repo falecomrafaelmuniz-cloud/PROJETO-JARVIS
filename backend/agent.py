@@ -835,6 +835,8 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         self._active_notebook_id: str = "geral"
         self._workspace_panel_open: bool = False
         self._ultimo_texto_notebook_transcrito: str = ""
+        self._quick_notes_active: bool = False
+        self._quick_note_draft: str = ""
         self._ultima_fala_usuario: str = ""
         self._ultima_fala_usuario_ts: float = 0.0
         cfg_voz_inicial = _carregar_config_voz()
@@ -1525,6 +1527,26 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         except Exception as erro:
             logger_memoria.error(
                 "evento=rascunho_email status=erro tipo=%s",
+                type(erro).__name__,
+            )
+
+    async def _publicar_anotacao_rapida(self, action: str, content: str | None = None):
+        if not self.board_room or not self.board_room.local_participant:
+            return
+        payload = {
+            "type": "jarvis_quick_note",
+            "action": action,
+            "content": self._quick_note_draft if content is None else content,
+        }
+        try:
+            await self.board_room.local_participant.publish_data(
+                json.dumps(payload, ensure_ascii=False),
+                reliable=True,
+                topic="jarvis.workspace",
+            )
+        except Exception as erro:
+            logger_memoria.error(
+                "evento=anotacao_rapida status=erro tipo=%s",
                 type(erro).__name__,
             )
 
@@ -7114,6 +7136,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             "Use OBRIGATORIAMENTE sempre que o usuário pedir para abrir/fechar/alternar qualquer parte do sistema do JARVIS: "
             "'whatsapp', 'clinica', 'especialistas' (Painel de Especialistas, Aprendizado e Sites), 'powerhub', 'videos', "
             "'antigravity', 'arquivos' (Central de Arquivos / Notebooks), 'lembretes', 'automacoes', 'email', 'sistema', "
+            "'anotações' (captura rápida de ideias por voz), "
             "'atividades', 'trader' (ou 'wdo'/'dolar'), 'acoes' (Painel das Ações IBOV 15m por setor), 'briefing' (Briefing do Dia / Abertura B3 WIN-WDO), 'atalhos' (favoritos), 'relogio', 'neural', 'chat' (conversa/histórico), "
             "'menu' (sidebar lateral), 'memorias', 'fontes' (integrações), 'voz' (configurações de voz), 'organizar', 'resetar', "
             "'orb' (Modo Orb flutuante), 'expandir' (Modo Completo) ou 'todos'. "
@@ -7188,6 +7211,11 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             return f"Caderno '{nb_nome}' aberto na tela com sucesso."
 
         mapa = {
+            "anotacoes": ("notes", "Painel de Anotações"),
+            "anotações": ("notes", "Painel de Anotações"),
+            "anotação": ("notes", "Painel de Anotações"),
+            "anotacoes rapidas": ("notes", "Painel de Anotações"),
+            "anotação rápida": ("notes", "Painel de Anotações"),
             "whatsapp": ("whatsapp", "WhatsApp Command Center"),
             "whats": ("whatsapp", "WhatsApp Command Center"),
             "zap": ("whatsapp", "WhatsApp Command Center"),
@@ -7357,6 +7385,13 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             self._workspace_panel_open = not self._workspace_panel_open
             if not self._workspace_panel_open:
                 self._ultimo_texto_notebook_transcrito = ""
+        if target_id == "notes":
+            if acao_cmd == "open":
+                self._quick_notes_active = True
+            elif acao_cmd == "close":
+                self._quick_notes_active = False
+            elif acao_cmd == "toggle":
+                self._quick_notes_active = not self._quick_notes_active
 
         payload = {
             "type": "jarvis_hud_control",
@@ -12310,6 +12345,10 @@ def _handle_room_data(
                 logger_memoria.info("evento=sync_painel_workspace aberto=%s nb=%s", payload["isOpen"], agent._active_notebook_id)
                 if not payload["isOpen"]:
                     agent._ultimo_texto_notebook_transcrito = ""
+        elif payload.get("type") == "jarvis_quick_notes_sync":
+            agent._quick_notes_active = payload.get("isOpen") is True
+            if agent._quick_notes_active:
+                asyncio.create_task(agent._publicar_anotacao_rapida("capture"))
         return
     if data_packet.topic == "jarvis.antigravity":
         try:
@@ -13133,6 +13172,30 @@ async def entrypoint(ctx: agents.JobContext):
         if str(texto).strip():
             assistant._ultima_fala_usuario = str(texto).strip()
             assistant._ultima_fala_usuario_ts = time.monotonic()
+        if is_final and assistant._quick_notes_active and str(texto).strip():
+            texto_limpo = str(texto).strip()
+            texto_normalizado = power_tools._normalizar_texto(texto_limpo).strip(" .,!?:;")
+            comandos_salvar = {
+                "pronto",
+                "pode salvar",
+                "pode salvar anotacoes",
+                "salvar anotacoes",
+                "salva anotacoes",
+                "finalizar anotacoes",
+                "encerrar anotacoes",
+            }
+            if texto_normalizado in comandos_salvar:
+                assistant._quick_notes_active = False
+                conteudo_salvo = assistant._quick_note_draft
+                assistant._quick_note_draft = ""
+                asyncio.create_task(
+                    assistant._publicar_anotacao_rapida("save", conteudo_salvo)
+                )
+            else:
+                assistant._quick_note_draft = (
+                    f"{assistant._quick_note_draft}\n{texto_limpo}".strip()
+                )
+                asyncio.create_task(assistant._publicar_anotacao_rapida("capture"))
         _verificar_texto_abrir_rascunho(str(texto), True, assistant)
         if assistant._rascunho_whatsapp.get("ativo") and not assistant._rascunho_whatsapp.get("enviando"):
             _agendar_processamento_wa(str(texto), imediato=is_final)

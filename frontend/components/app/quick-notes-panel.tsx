@@ -1,0 +1,589 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { RoomEvent } from 'livekit-client';
+import {
+  Archive,
+  Check,
+  FileText,
+  LoaderCircle,
+  Mic,
+  Paperclip,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { useRoomContext } from '@livekit/components-react';
+import { cn } from '@/lib/shadcn/utils';
+
+interface NoteAttachment {
+  id: string;
+  name: string;
+  size: number;
+  uploadedAt: string;
+}
+
+interface QuickNote {
+  id: string;
+  title: string;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+  attachments: NoteAttachment[];
+}
+
+interface QuickNotesPanelProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+function formatDate(value: string): string {
+  return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'medium', timeStyle: 'short' }).format(
+    new Date(value)
+  );
+}
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
+  const room = useRoomContext();
+  const [notes, setNotes] = useState<QuickNote[]>([]);
+  const [selectedId, setSelectedId] = useState('');
+  const [title, setTitle] = useState('');
+  const [content, setContent] = useState('');
+  const [quickDraft, setQuickDraft] = useState('');
+  const [isCapturing, setIsCapturing] = useState(false);
+  const [search, setSearch] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const loadNotes = useCallback(async () => {
+    try {
+      const response = await fetch('/api/notes', { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok || !data.ok)
+        throw new Error(data.error || 'Não foi possível carregar as anotações.');
+      setNotes(data.notes);
+      setSelectedId((current) =>
+        data.notes.some((note: QuickNote) => note.id === current)
+          ? current
+          : data.notes[0]?.id || ''
+      );
+    } catch (error) {
+      console.error('Erro ao carregar anotações:', error);
+      setErrorMessage(error instanceof Error ? error.message : 'Erro ao carregar anotações.');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setIsLoading(true);
+    void loadNotes().finally(() => setIsLoading(false));
+  }, [isOpen, loadNotes]);
+
+  useEffect(() => {
+    const active = notes.find((note) => note.id === selectedId);
+    setTitle(active?.title || '');
+    setContent(active?.content || '');
+  }, [notes, selectedId]);
+
+  useEffect(() => {
+    if (!room?.localParticipant) return;
+    const payload = JSON.stringify({ type: 'jarvis_quick_notes_sync', isOpen });
+    void room.localParticipant
+      .publishData(new TextEncoder().encode(payload), {
+        reliable: true,
+        topic: 'jarvis.workspace',
+      })
+      .catch((error) => console.warn('Falha ao sincronizar captura de anotações:', error));
+  }, [isOpen, room]);
+
+  const saveVoiceNote = useCallback(async (noteContent: string) => {
+    setIsSaving(true);
+    setErrorMessage('');
+    try {
+      const firstLine = noteContent.split('\n').find((line) => line.trim()) || '';
+      const response = await fetch('/api/notes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: firstLine.slice(0, 72) || 'Anotação rápida',
+          content: noteContent,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.ok)
+        throw new Error(data.error || 'Não foi possível salvar a anotação.');
+      setNotes((current) => [data.note, ...current]);
+      setSelectedId(data.note.id);
+    } catch (error) {
+      console.error('Erro ao salvar anotação por voz:', error);
+      setQuickDraft(noteContent);
+      setErrorMessage(error instanceof Error ? error.message : 'Erro ao salvar anotação.');
+    } finally {
+      setIsSaving(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!room) return;
+    const handleData = (
+      payload: Uint8Array,
+      _participant?: unknown,
+      _kind?: unknown,
+      topic?: string
+    ) => {
+      if (topic !== 'jarvis.workspace') return;
+      try {
+        const packet = JSON.parse(new TextDecoder().decode(payload));
+        if (packet?.type !== 'jarvis_quick_note') return;
+        if (packet.action === 'capture') {
+          setQuickDraft(String(packet.content || ''));
+          setIsCapturing(true);
+        } else if (packet.action === 'save') {
+          setIsCapturing(false);
+          const noteContent = String(packet.content || '').trim();
+          setQuickDraft('');
+          if (noteContent) void saveVoiceNote(noteContent);
+        }
+      } catch (error) {
+        console.warn('Falha ao processar atualização de anotação rápida:', error);
+      }
+    };
+
+    room.on(RoomEvent.DataReceived, handleData);
+    return () => {
+      room.off(RoomEvent.DataReceived, handleData);
+    };
+  }, [room, saveVoiceNote]);
+
+  const handleCreateNote = async () => {
+    setIsSaving(true);
+    setErrorMessage('');
+    try {
+      const response = await fetch('/api/notes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'Nova anotação', content: '' }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.ok)
+        throw new Error(data.error || 'Não foi possível criar a anotação.');
+      setNotes((current) => [data.note, ...current]);
+      setSelectedId(data.note.id);
+    } catch (error) {
+      console.error('Erro ao criar anotação:', error);
+      setErrorMessage(error instanceof Error ? error.message : 'Erro ao criar anotação.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSave = async () => {
+    if (!selectedId) {
+      await saveVoiceNote(content || quickDraft);
+      return;
+    }
+    setIsSaving(true);
+    setErrorMessage('');
+    try {
+      const response = await fetch(`/api/notes/${encodeURIComponent(selectedId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, content }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.ok)
+        throw new Error(data.error || 'Não foi possível salvar a anotação.');
+      setNotes((current) => [data.note, ...current.filter((note) => note.id !== data.note.id)]);
+    } catch (error) {
+      console.error('Erro ao atualizar anotação:', error);
+      setErrorMessage(error instanceof Error ? error.message : 'Erro ao salvar anotação.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleUpload = async (fileList: FileList | null) => {
+    if (!fileList?.length) return;
+    let noteId = selectedId;
+    if (!noteId) {
+      setIsSaving(true);
+      try {
+        const response = await fetch('/api/notes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: title || 'Anotação rápida', content }),
+        });
+        const data = await response.json();
+        if (!response.ok || !data.ok)
+          throw new Error(data.error || 'Não foi possível criar a anotação.');
+        noteId = data.note.id;
+        setNotes((current) => [data.note, ...current]);
+        setSelectedId(noteId);
+      } catch (error) {
+        console.error('Erro ao preparar anotação para anexo:', error);
+        setErrorMessage(error instanceof Error ? error.message : 'Erro ao preparar anexo.');
+        setIsSaving(false);
+        return;
+      }
+      setIsSaving(false);
+    }
+
+    setIsUploading(true);
+    setErrorMessage('');
+    try {
+      const formData = new FormData();
+      Array.from(fileList).forEach((file) => formData.append('files', file));
+      const response = await fetch(`/api/notes/${encodeURIComponent(noteId)}/attachments`, {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await response.json();
+      if (!response.ok || !data.ok)
+        throw new Error(data.error || 'Não foi possível anexar os arquivos.');
+      await loadNotes();
+    } catch (error) {
+      console.error('Erro ao anexar arquivo:', error);
+      setErrorMessage(error instanceof Error ? error.message : 'Erro ao anexar arquivos.');
+    } finally {
+      setIsUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleDeleteNote = async () => {
+    if (!selectedId || !window.confirm('Excluir esta anotação e todos os seus anexos?')) return;
+    try {
+      const response = await fetch(`/api/notes/${encodeURIComponent(selectedId)}`, {
+        method: 'DELETE',
+      });
+      const data = await response.json();
+      if (!response.ok || !data.ok)
+        throw new Error(data.error || 'Não foi possível excluir a anotação.');
+      const remaining = notes.filter((note) => note.id !== selectedId);
+      setNotes(remaining);
+      setSelectedId(remaining[0]?.id || '');
+    } catch (error) {
+      console.error('Erro ao excluir anotação:', error);
+      setErrorMessage(error instanceof Error ? error.message : 'Erro ao excluir anotação.');
+    }
+  };
+
+  const filteredNotes = notes.filter((note) =>
+    `${note.title} ${note.content}`
+      .toLocaleLowerCase('pt-BR')
+      .includes(search.toLocaleLowerCase('pt-BR'))
+  );
+  const activeNote = notes.find((note) => note.id === selectedId);
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/65 p-3 backdrop-blur-md sm:p-6">
+      <section
+        data-hud-panel="notes"
+        data-no-bg-toggle="true"
+        className="flex h-[min(760px,92vh)] w-full max-w-6xl overflow-hidden rounded-3xl border border-white/10 bg-[#0b1118] text-white shadow-[0_30px_120px_rgba(0,0,0,0.65)]"
+      >
+        <aside className="hidden w-[290px] shrink-0 flex-col border-r border-white/[0.07] bg-[#0e151d] md:flex">
+          <div className="border-b border-white/[0.07] p-5">
+            <div className="mb-5 flex items-center gap-3">
+              <div className="flex size-10 items-center justify-center rounded-2xl bg-amber-400/15 text-amber-300">
+                <FileText className="size-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold">Anotações</h2>
+                <p className="text-xs text-slate-400">Seu espaço de ideias</p>
+              </div>
+            </div>
+            <label className="flex h-10 items-center gap-2 rounded-xl border border-white/[0.08] bg-black/20 px-3 text-slate-400">
+              <Search className="size-4 shrink-0" />
+              <input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Buscar anotações"
+                className="min-w-0 flex-1 bg-transparent text-xs text-white outline-none placeholder:text-slate-500"
+              />
+            </label>
+          </div>
+          <div className="flex items-center justify-between px-5 pt-4 pb-2">
+            <span className="text-[10px] font-semibold tracking-[0.16em] text-slate-500 uppercase">
+              Recentes · {notes.length}
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleCreateNote()}
+              title="Criar anotação"
+              aria-label="Criar anotação"
+              className="flex size-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/10 hover:text-white"
+            >
+              <Plus className="size-4" />
+            </button>
+          </div>
+          <div className="flex-1 space-y-1 overflow-y-auto px-3 pb-4">
+            {isLoading ? (
+              <div className="flex justify-center py-10 text-slate-500">
+                <LoaderCircle className="size-5 animate-spin" />
+              </div>
+            ) : filteredNotes.length ? (
+              filteredNotes.map((note) => (
+                <button
+                  type="button"
+                  key={note.id}
+                  onClick={() => setSelectedId(note.id)}
+                  className={cn(
+                    'w-full rounded-xl border p-3 text-left transition',
+                    selectedId === note.id
+                      ? 'border-amber-300/25 bg-amber-300/[0.08]'
+                      : 'border-transparent hover:bg-white/[0.04]'
+                  )}
+                >
+                  <p className="truncate text-sm font-medium text-slate-100">
+                    {note.title || 'Anotação sem título'}
+                  </p>
+                  <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-400">
+                    {note.content || 'Sem conteúdo'}
+                  </p>
+                  <div className="mt-2 flex items-center justify-between text-[10px] text-slate-500">
+                    <span>{formatDate(note.updatedAt)}</span>
+                    {note.attachments.length > 0 && (
+                      <span className="inline-flex items-center gap-1">
+                        <Paperclip className="size-3" />
+                        {note.attachments.length}
+                      </span>
+                    )}
+                  </div>
+                </button>
+              ))
+            ) : (
+              <p className="px-3 py-8 text-center text-xs leading-relaxed text-slate-500">
+                {search ? 'Nenhuma anotação encontrada.' : 'Suas novas anotações aparecerão aqui.'}
+              </p>
+            )}
+          </div>
+          <div className="border-t border-white/[0.07] p-4 text-[11px] text-slate-500">
+            Salvas localmente neste computador
+          </div>
+        </aside>
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4 sm:px-7">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-400/15 text-amber-300 md:hidden">
+                <FileText className="size-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold">
+                  {activeNote?.title || 'Nova anotação'}
+                </p>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {activeNote
+                    ? `Editada ${formatDate(activeNote.updatedAt)}`
+                    : 'Captura rápida e segura'}
+                </p>
+              </div>
+              {isCapturing && (
+                <span className="hidden items-center gap-1.5 rounded-full border border-rose-400/20 bg-rose-400/10 px-2.5 py-1 text-[10px] font-medium text-rose-300 sm:inline-flex">
+                  <span className="size-1.5 animate-pulse rounded-full bg-rose-400" /> Ouvindo
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fechar anotações"
+              className="flex size-9 shrink-0 items-center justify-center rounded-xl text-slate-400 transition hover:bg-white/10 hover:text-white"
+            >
+              <X className="size-4" />
+            </button>
+          </header>
+
+          <div className="flex-1 overflow-y-auto px-5 py-6 sm:px-10 sm:py-9">
+            <div className="mx-auto max-w-3xl">
+              <div className="mb-7 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-medium text-amber-300/90">CAPTURA RÁPIDA</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Diga “abre as anotações”, fale naturalmente e finalize com “pronto” ou “pode
+                    salvar”.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCreateNote()}
+                  className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-3 py-2 text-xs text-slate-200 transition hover:bg-white/[0.06] md:hidden"
+                >
+                  <Plus className="size-3.5" /> Nova
+                </button>
+              </div>
+
+              {quickDraft && (
+                <div className="mb-6 rounded-2xl border border-amber-300/20 bg-amber-300/[0.06] p-4 sm:p-5">
+                  <div className="mb-3 flex items-center gap-2 text-xs font-medium text-amber-200">
+                    <Mic className="size-3.5" />
+                    Rascunho por voz
+                    {isCapturing && (
+                      <span className="ml-auto text-[10px] text-amber-200/60">em andamento</span>
+                    )}
+                  </div>
+                  <p className="text-sm leading-7 whitespace-pre-wrap text-slate-200">
+                    {quickDraft}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void saveVoiceNote(quickDraft)}
+                    disabled={isSaving}
+                    className="mt-4 inline-flex items-center gap-2 rounded-lg bg-amber-300 px-3 py-2 text-xs font-semibold text-[#17130b] transition hover:bg-amber-200 disabled:opacity-50"
+                  >
+                    {isSaving ? (
+                      <LoaderCircle className="size-3.5 animate-spin" />
+                    ) : (
+                      <Check className="size-3.5" />
+                    )}
+                    Salvar rascunho
+                  </button>
+                </div>
+              )}
+
+              {activeNote ? (
+                <>
+                  <input
+                    value={title}
+                    onChange={(event) => setTitle(event.target.value)}
+                    placeholder="Título da anotação"
+                    className="mb-4 w-full bg-transparent text-2xl font-semibold tracking-tight text-white outline-none placeholder:text-slate-600 sm:text-3xl"
+                  />
+                  <textarea
+                    value={content}
+                    onChange={(event) => setContent(event.target.value)}
+                    placeholder="Comece a escrever ou dite suas ideias para o JARVIS..."
+                    className="min-h-[280px] w-full resize-y bg-transparent text-sm leading-7 text-slate-200 outline-none placeholder:text-slate-600 sm:min-h-[350px]"
+                  />
+                  {activeNote.attachments.length > 0 && (
+                    <div className="mt-7 border-t border-white/[0.07] pt-5">
+                      <p className="mb-3 text-[10px] font-semibold tracking-[0.16em] text-slate-500 uppercase">
+                        Arquivos anexados · {activeNote.attachments.length}
+                      </p>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {activeNote.attachments.map((file) => (
+                          <a
+                            key={file.id}
+                            href={`/api/notes/${encodeURIComponent(activeNote.id)}/attachments?file=${encodeURIComponent(file.id)}`}
+                            className="flex min-w-0 items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 transition hover:bg-white/[0.06]"
+                          >
+                            <Paperclip className="size-4 shrink-0 text-amber-300" />
+                            <span className="min-w-0 flex-1 truncate text-xs text-slate-200">
+                              {file.name}
+                            </span>
+                            <span className="shrink-0 text-[10px] text-slate-500">
+                              {formatSize(file.size)}
+                            </span>
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : !quickDraft ? (
+                <div className="flex min-h-[330px] flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-white/[0.015] px-6 text-center">
+                  <div className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-amber-300/10 text-amber-300">
+                    <Sparkles className="size-6" />
+                  </div>
+                  <p className="text-sm font-medium text-slate-200">
+                    Pronto para capturar suas ideias
+                  </p>
+                  <p className="mt-2 max-w-sm text-xs leading-relaxed text-slate-500">
+                    Fale com o JARVIS para registrar uma anotação ou crie uma nova para escrever e
+                    anexar arquivos.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void handleCreateNote()}
+                    className="mt-5 inline-flex items-center gap-2 rounded-xl bg-amber-300 px-4 py-2.5 text-xs font-semibold text-[#17130b] transition hover:bg-amber-200"
+                  >
+                    <Plus className="size-4" /> Criar anotação
+                  </button>
+                </div>
+              ) : null}
+              {errorMessage && (
+                <p
+                  role="alert"
+                  className="mt-4 rounded-xl border border-rose-400/20 bg-rose-400/10 px-3 py-2 text-xs text-rose-200"
+                >
+                  {errorMessage}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] px-5 py-3.5 sm:px-7">
+            <div className="flex items-center gap-2">
+              {activeNote && (
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteNote()}
+                  title="Excluir anotação"
+                  className="flex size-9 items-center justify-center rounded-xl text-slate-500 transition hover:bg-rose-400/10 hover:text-rose-300"
+                >
+                  <Trash2 className="size-4" />
+                </button>
+              )}
+              {activeNote && (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isUploading || isSaving}
+                  className="inline-flex h-9 items-center gap-2 rounded-xl border border-white/10 px-3 text-xs text-slate-300 transition hover:bg-white/[0.06] disabled:opacity-50"
+                >
+                  {isUploading ? (
+                    <LoaderCircle className="size-3.5 animate-spin" />
+                  ) : (
+                    <Paperclip className="size-3.5" />
+                  )}
+                  Anexar arquivos
+                </button>
+              )}
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                onChange={(event) => void handleUpload(event.target.files)}
+                className="hidden"
+              />
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="hidden text-[10px] text-slate-500 sm:inline">
+                <Archive className="mr-1 inline size-3" /> Armazenamento local
+              </span>
+              {activeNote && (
+                <button
+                  type="button"
+                  onClick={() => void handleSave()}
+                  disabled={isSaving}
+                  className="inline-flex h-9 items-center gap-2 rounded-xl bg-amber-300 px-4 text-xs font-semibold text-[#17130b] transition hover:bg-amber-200 disabled:opacity-50"
+                >
+                  {isSaving ? (
+                    <LoaderCircle className="size-3.5 animate-spin" />
+                  ) : (
+                    <Check className="size-3.5" />
+                  )}
+                  Salvar alterações
+                </button>
+              )}
+            </div>
+          </footer>
+        </div>
+      </section>
+    </div>
+  );
+}

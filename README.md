@@ -84,6 +84,7 @@ are excluded from Git.
 
 ## Principais Recursos Recentes
 
+- **Anotações rápidas por voz**: abra o painel dizendo “abre as anotações”, dite o conteúdo e salve com “pronto” ou “pode salvar”. As anotações são independentes dos Cadernos/Notebooks, ficam armazenadas localmente e aceitam anexos de qualquer tipo.
 - **Equipe de Agentes Especialistas + Customizados**: 9 especialistas nativos (Clínica Odonto, Saúde, Advogado, Trader CME & B3, Investimentos, Comunicação, Pesquisa & Docs, Marketing, Dev / Antigravity) com troca de voz ao vivo e criação/edição de **Especialistas Personalizados** pelo HUD (`Especialistas · Cérebro & Sites`).
 - **Base de Conhecimento & RAG (ChromaDB)**: cards de aprendizado por especialista com instruções personalizadas, upload universal de arquivos (PDF, DOCX, XLSX, PPTX, textos, códigos, imagens e mídia) e busca semântica em `especialistas_kb_chunks`.
 - **Sites & Cofre Seguro do Windows**: cadastro de sites por especialista com login criptografado no Windows Credential Manager (`keyring`, nunca salvo em JSON/Git) e navegação autônoma no Chrome dedicado do JARVIS (`jarvis_web_agent`).

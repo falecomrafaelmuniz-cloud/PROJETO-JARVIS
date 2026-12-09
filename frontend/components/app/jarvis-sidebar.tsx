@@ -23,6 +23,7 @@ import {
   ScrollText,
   Settings,
   Sparkles,
+  StickyNote,
   Star,
   Stethoscope,
   TrendingUp,
@@ -45,6 +46,7 @@ export interface JarvisSidebarProps {
   dataSourcesOpen?: boolean;
   memoriesOpen?: boolean;
   chatOpen?: boolean;
+  notesOpen?: boolean;
   isOrbMode?: boolean;
   themeHex?: string;
   onChangeThemeHex?: (hex: string) => void;
@@ -104,6 +106,7 @@ export function JarvisSidebar({
   dataSourcesOpen = false,
   memoriesOpen = false,
   chatOpen = false,
+  notesOpen = false,
   isOrbMode = false,
   themeHex = DEFAULT_JARVIS_THEME_HEX,
   onChangeThemeHex,
@@ -192,6 +195,13 @@ export function JarvisSidebar({
               subtitle="Conversar e enviar comandos"
               active={chatOpen}
               onClick={() => onSelectAction('chat')}
+            />
+            <SidebarItem
+              icon={StickyNote}
+              label="Anotações"
+              subtitle="Captura rápida por voz ou texto"
+              active={notesOpen}
+              onClick={() => onSelectAction('notes')}
             />
             <SidebarItem
               icon={FileText}
