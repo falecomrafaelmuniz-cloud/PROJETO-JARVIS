@@ -56,6 +56,42 @@ function isPreviewableImage(filename: string): boolean {
   return /\.(png|jpe?g|gif|webp|bmp)$/i.test(filename);
 }
 
+const NOTE_PALETTES = [
+  {
+    bubble: 'border-sky-300/20 bg-sky-300/[0.06]',
+    selected: 'border-sky-300/40 bg-sky-300/[0.14]',
+    number: 'bg-sky-300/20 text-sky-100',
+  },
+  {
+    bubble: 'border-violet-300/20 bg-violet-300/[0.06]',
+    selected: 'border-violet-300/40 bg-violet-300/[0.14]',
+    number: 'bg-violet-300/20 text-violet-100',
+  },
+  {
+    bubble: 'border-emerald-300/20 bg-emerald-300/[0.06]',
+    selected: 'border-emerald-300/40 bg-emerald-300/[0.14]',
+    number: 'bg-emerald-300/20 text-emerald-100',
+  },
+  {
+    bubble: 'border-rose-300/20 bg-rose-300/[0.06]',
+    selected: 'border-rose-300/40 bg-rose-300/[0.14]',
+    number: 'bg-rose-300/20 text-rose-100',
+  },
+  {
+    bubble: 'border-amber-300/20 bg-amber-300/[0.06]',
+    selected: 'border-amber-300/40 bg-amber-300/[0.14]',
+    number: 'bg-amber-300/20 text-amber-100',
+  },
+] as const;
+
+function getNotePalette(noteId: string) {
+  let hash = 0;
+  for (let index = 0; index < noteId.length; index += 1) {
+    hash = (hash * 31 + noteId.charCodeAt(index)) >>> 0;
+  }
+  return NOTE_PALETTES[hash % NOTE_PALETTES.length] || NOTE_PALETTES[0];
+}
+
 export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
   const room = useRoomContext();
   const [notes, setNotes] = useState<QuickNote[]>([]);
@@ -71,6 +107,8 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
   const [isDragOver, setIsDragOver] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const activeNote = notes.find((note) => note.id === selectedId);
+  const isVoiceDraftVisible = isCapturing || Boolean(quickDraft);
 
   const loadNotes = useCallback(async () => {
     try {
@@ -131,6 +169,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
         throw new Error(data.error || 'Não foi possível salvar a anotação.');
       setNotes((current) => [data.note, ...current]);
       setSelectedId(data.note.id);
+      setQuickDraft('');
     } catch (error) {
       console.error('Erro ao salvar anotação por voz:', error);
       setQuickDraft(noteContent);
@@ -155,10 +194,10 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
         if (packet.action === 'capture') {
           setQuickDraft(String(packet.content || ''));
           setIsCapturing(true);
+          setIsDragOver(false);
         } else if (packet.action === 'save') {
           setIsCapturing(false);
           const noteContent = String(packet.content || '').trim();
-          setQuickDraft('');
           if (noteContent) void saveVoiceNote(noteContent);
         }
       } catch (error) {
@@ -270,7 +309,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
   const handleDragOver = (event: React.DragEvent<HTMLElement>) => {
     if (!Array.from(event.dataTransfer.types).includes('Files')) return;
     event.preventDefault();
-    setIsDragOver(true);
+    if (!isVoiceDraftVisible) setIsDragOver(true);
   };
 
   const handleDragLeave = (event: React.DragEvent<HTMLElement>) => {
@@ -283,6 +322,10 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
     if (!Array.from(event.dataTransfer.types).includes('Files')) return;
     event.preventDefault();
     setIsDragOver(false);
+    if (isVoiceDraftVisible) {
+      setErrorMessage('Salve o rascunho por voz antes de anexar arquivos.');
+      return;
+    }
     void handleUpload(event.dataTransfer.files);
   };
 
@@ -309,7 +352,6 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
       .toLocaleLowerCase('pt-BR')
       .includes(search.toLocaleLowerCase('pt-BR'))
   );
-  const activeNote = notes.find((note) => note.id === selectedId);
 
   if (!isOpen) return null;
 
@@ -348,9 +390,10 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
             <button
               type="button"
               onClick={() => void handleCreateNote()}
+              disabled={isVoiceDraftVisible || isSaving}
               title="Criar anotação"
               aria-label="Criar anotação"
-              className="flex size-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/10 hover:text-white"
+              className="flex size-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Plus className="size-4" />
             </button>
@@ -361,35 +404,52 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
                 <LoaderCircle className="size-5 animate-spin" />
               </div>
             ) : filteredNotes.length ? (
-              filteredNotes.map((note) => (
-                <button
-                  type="button"
-                  key={note.id}
-                  onClick={() => setSelectedId(note.id)}
-                  className={cn(
-                    'w-full rounded-xl border p-3 text-left transition',
-                    selectedId === note.id
-                      ? 'border-amber-300/25 bg-amber-300/[0.08]'
-                      : 'border-transparent hover:bg-white/[0.04]'
-                  )}
-                >
-                  <p className="truncate text-sm font-medium text-slate-100">
-                    {note.title || 'Anotação sem título'}
-                  </p>
-                  <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-400">
-                    {note.content || 'Sem conteúdo'}
-                  </p>
-                  <div className="mt-2 flex items-center justify-between text-[10px] text-slate-500">
-                    <span>{formatDate(note.updatedAt)}</span>
-                    {note.attachments.length > 0 && (
-                      <span className="inline-flex items-center gap-1">
-                        <Paperclip className="size-3" />
-                        {note.attachments.length}
-                      </span>
+              filteredNotes.map((note) => {
+                const noteNumber = notes.findIndex((item) => item.id === note.id) + 1;
+                const palette = getNotePalette(note.id);
+                const isSelected = selectedId === note.id && !isVoiceDraftVisible;
+                return (
+                  <button
+                    type="button"
+                    key={note.id}
+                    onClick={() => setSelectedId(note.id)}
+                    disabled={isVoiceDraftVisible}
+                    aria-pressed={isSelected}
+                    className={cn(
+                      'w-full rounded-2xl rounded-bl-md border p-3 text-left transition hover:brightness-110 disabled:cursor-not-allowed',
+                      isSelected ? palette.selected : palette.bubble
                     )}
-                  </div>
-                </button>
-              ))
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <span
+                        className={cn(
+                          'flex size-7 shrink-0 items-center justify-center rounded-full text-[10px] font-bold',
+                          palette.number
+                        )}
+                      >
+                        {String(noteNumber).padStart(2, '0')}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium text-slate-100">
+                          {note.title || 'Anotação sem título'}
+                        </span>
+                        <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-slate-300/80">
+                          {note.content || 'Sem conteúdo'}
+                        </span>
+                        <span className="mt-2 flex items-center justify-between text-[10px] text-slate-400/80">
+                          <span>{formatDate(note.updatedAt)}</span>
+                          {note.attachments.length > 0 && (
+                            <span className="inline-flex items-center gap-1">
+                              <Paperclip className="size-3" />
+                              {note.attachments.length}
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                    </div>
+                  </button>
+                );
+              })
             ) : (
               <p className="px-3 py-8 text-center text-xs leading-relaxed text-slate-500">
                 {search ? 'Nenhuma anotação encontrada.' : 'Suas novas anotações aparecerão aqui.'}
@@ -407,7 +467,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         >
-          {isDragOver && (
+          {isDragOver && !isVoiceDraftVisible && (
             <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border-2 border-dashed border-amber-300 bg-[#111820]/95 text-center shadow-[0_0_40px_rgba(252,211,77,0.12)]">
               <div>
                 <Paperclip className="mx-auto mb-3 size-7 text-amber-300" />
@@ -425,12 +485,16 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
               </div>
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold">
-                  {activeNote?.title || 'Nova anotação'}
+                  {isVoiceDraftVisible ? 'Anotação por voz' : activeNote?.title || 'Nova anotação'}
                 </p>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  {activeNote
-                    ? `Editada ${formatDate(activeNote.updatedAt)}`
-                    : 'Captura rápida e segura'}
+                  {isVoiceDraftVisible
+                    ? isCapturing
+                      ? 'Capturando uma nova anotação'
+                      : 'Rascunho aguardando salvamento'
+                    : activeNote
+                      ? `Editada ${formatDate(activeNote.updatedAt)}`
+                      : 'Captura rápida e segura'}
                 </p>
               </div>
               {isCapturing && (
@@ -462,13 +526,14 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
                 <button
                   type="button"
                   onClick={() => void handleCreateNote()}
-                  className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-3 py-2 text-xs text-slate-200 transition hover:bg-white/[0.06] md:hidden"
+                  disabled={isVoiceDraftVisible || isSaving}
+                  className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-3 py-2 text-xs text-slate-200 transition hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-40 md:hidden"
                 >
                   <Plus className="size-3.5" /> Nova
                 </button>
               </div>
 
-              {quickDraft && (
+              {isVoiceDraftVisible ? (
                 <div className="mb-6 rounded-2xl border border-amber-300/20 bg-amber-300/[0.06] p-4 sm:p-5">
                   <div className="mb-3 flex items-center gap-2 text-xs font-medium text-amber-200">
                     <Mic className="size-3.5" />
@@ -478,12 +543,12 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
                     )}
                   </div>
                   <p className="text-sm leading-7 whitespace-pre-wrap text-slate-200">
-                    {quickDraft}
+                    {quickDraft || 'Aguardando suas palavras...'}
                   </p>
                   <button
                     type="button"
                     onClick={() => void saveVoiceNote(quickDraft)}
-                    disabled={isSaving}
+                    disabled={isSaving || isCapturing || !quickDraft.trim()}
                     className="mt-4 inline-flex items-center gap-2 rounded-lg bg-amber-300 px-3 py-2 text-xs font-semibold text-[#17130b] transition hover:bg-amber-200 disabled:opacity-50"
                   >
                     {isSaving ? (
@@ -494,9 +559,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
                     Salvar rascunho
                   </button>
                 </div>
-              )}
-
-              {activeNote ? (
+              ) : activeNote ? (
                 <>
                   <input
                     value={title}
@@ -555,7 +618,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
                     </p>
                   )}
                 </>
-              ) : !quickDraft ? (
+              ) : (
                 <div className="flex min-h-[330px] flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-white/[0.015] px-6 text-center">
                   <div className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-amber-300/10 text-amber-300">
                     <Sparkles className="size-6" />
@@ -575,7 +638,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
                     <Plus className="size-4" /> Criar anotação
                   </button>
                 </div>
-              ) : null}
+              )}
               {errorMessage && (
                 <p
                   role="alert"
@@ -589,7 +652,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
 
           <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] px-5 py-3.5 sm:px-7">
             <div className="flex items-center gap-2">
-              {activeNote && (
+              {activeNote && !isVoiceDraftVisible && (
                 <button
                   type="button"
                   onClick={() => void handleDeleteNote()}
@@ -599,7 +662,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
                   <Trash2 className="size-4" />
                 </button>
               )}
-              {activeNote && (
+              {activeNote && !isVoiceDraftVisible && (
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
@@ -626,7 +689,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
               <span className="hidden text-[10px] text-slate-500 sm:inline">
                 <Archive className="mr-1 inline size-3" /> Armazenamento local
               </span>
-              {activeNote && (
+              {activeNote && !isVoiceDraftVisible && (
                 <button
                   type="button"
                   onClick={() => void handleSave()}
