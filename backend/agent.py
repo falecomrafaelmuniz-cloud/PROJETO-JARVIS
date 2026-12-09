@@ -215,6 +215,12 @@ lk_google_realtime.RealtimeSession._main_task = _robust_gemini_main_task
 # --- FIM DO PATCH DE AUTO-RECUPERAÇÃO GEMINI ---
 
 from google_workspace import GoogleWorkspaceError, google_workspace
+from quick_notes_drive import (
+    delete_quick_note as delete_quick_note_from_drive,
+    get_quick_note as get_quick_note_from_drive,
+    list_quick_notes as list_quick_notes_from_drive,
+    update_quick_note as update_quick_note_in_drive,
+)
 from jarvis_automacoes import gerenciador_automacoes
 from jarvis_browser import JarvisBrowserError, jarvis_chrome
 import jarvis_web_agent
@@ -840,6 +846,11 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         self._quick_notes_start_command_pending: bool = False
         self._quick_note_draft: str = ""
         self._quick_notes_interrupt_pending: bool = False
+        self._quick_note_delete_pending_id: str = ""
+        self._quick_note_delete_pending_ts: float = 0.0
+        self._quick_notes_private_response_pending: bool = False
+        self._quick_notes_private_user_item_pending: bool = False
+        self._quick_notes_private_tool_calls: dict[str, bool] = {}
         self._ultima_fala_usuario: str = ""
         self._ultima_fala_usuario_ts: float = 0.0
         cfg_voz_inicial = _carregar_config_voz()
@@ -6515,6 +6526,163 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             return melhor_cand
 
         return None
+
+    async def _publicar_atualizacao_anotacoes_rapidas(self) -> None:
+        if not self.board_room or not self.board_room.local_participant:
+            return
+        try:
+            await self.board_room.local_participant.publish_data(
+                json.dumps(
+                    {"type": "jarvis_quick_notes_refresh"},
+                    ensure_ascii=False,
+                ).encode("utf-8"),
+                reliable=True,
+                topic="jarvis.workspace",
+            )
+        except Exception as error:
+            logger_memoria.warning(
+                "evento=anotacoes_refresh status=erro tipo=%s",
+                type(error).__name__,
+            )
+
+    @function_tool(
+        description=(
+            "Lista as anotações rápidas privadas do usuário salvas no Google Drive e retorna "
+            "número, título e ID. Use para localizar a anotação antes de ler, editar ou excluir. "
+            "Essas anotações são diferentes da memória de longo prazo e dos Cadernos."
+        )
+    )
+    async def listar_anotacoes_rapidas(self) -> str:
+        try:
+            notes = await asyncio.to_thread(list_quick_notes_from_drive)
+        except GoogleWorkspaceError as error:
+            return f"Não foi possível acessar as anotações do Google Drive: {error}"
+        if not notes:
+            return "Não há anotações rápidas salvas no Google Drive."
+        return "Anotações rápidas (mais recentes primeiro):\n" + "\n".join(
+            f"Nº {index}: {note['title']} | ID: {note['id']}"
+            for index, note in enumerate(notes, start=1)
+        )
+
+    @function_tool(
+        description=(
+            "Lê uma anotação rápida específica do Google Drive. Use o ID recebido ao listar "
+            "as anotações; não invente IDs."
+        )
+    )
+    async def ler_anotacao_rapida(self, id_anotacao: str) -> str:
+        try:
+            note = await asyncio.to_thread(get_quick_note_from_drive, id_anotacao)
+        except GoogleWorkspaceError as error:
+            return f"Não foi possível ler a anotação no Google Drive: {error}"
+        if not note:
+            return "Não encontrei essa anotação. Liste as anotações para confirmar o ID."
+        return (
+            f"Título: {note['title']}\n"
+            f"ID: {note['id']}\n"
+            f"Conteúdo:\n{note['content']}"
+        )
+
+    @function_tool(
+        description=(
+            "Edita o título e/ou conteúdo de uma anotação rápida privada. Use o ID obtido "
+            "na listagem; informe somente os campos que o usuário pediu para alterar."
+        )
+    )
+    async def editar_anotacao_rapida(
+        self,
+        id_anotacao: str,
+        novo_titulo: str = "",
+        novo_conteudo: str = "",
+    ) -> str:
+        updates: dict[str, str] = {}
+        if novo_titulo.strip():
+            updates["title"] = novo_titulo
+        if novo_conteudo.strip():
+            updates["content"] = novo_conteudo
+        if not updates:
+            return "Informe o novo título ou o novo conteúdo para editar a anotação."
+        try:
+            note = await asyncio.to_thread(
+                update_quick_note_in_drive,
+                id_anotacao,
+                updates,
+            )
+        except GoogleWorkspaceError as error:
+            return f"Não foi possível editar a anotação no Google Drive: {error}"
+        if not note:
+            return "Não encontrei essa anotação. Liste as anotações para confirmar o ID."
+        await self._publicar_atualizacao_anotacoes_rapidas()
+        return f"Anotação “{note['title']}” atualizada com sucesso no Google Drive."
+
+    @function_tool(
+        description=(
+            "Inicia a exclusão de uma anotação rápida, mas NÃO a exclui ainda. Primeiro "
+            "identifique o ID pela listagem, confirme o título com o usuário e peça que ele "
+            "diga exatamente “confirmo exclusão”. O item confirmado vai para a lixeira do Drive."
+        )
+    )
+    async def solicitar_exclusao_anotacao_rapida(self, id_anotacao: str) -> str:
+        try:
+            note = await asyncio.to_thread(get_quick_note_from_drive, id_anotacao)
+        except GoogleWorkspaceError as error:
+            return f"Não foi possível verificar a anotação no Google Drive: {error}"
+        if not note:
+            return "Não encontrei essa anotação. Liste as anotações para confirmar o ID."
+        self._quick_note_delete_pending_id = note["id"]
+        self._quick_note_delete_pending_ts = time.monotonic()
+        return (
+            f"Confirma excluir “{note['title']}”? Ela será movida para a lixeira do Google Drive. "
+            "Diga exatamente “confirmo exclusão” para continuar ou “cancela” para manter."
+        )
+
+    @function_tool(
+        description=(
+            "Conclui ou cancela uma exclusão de anotação que já foi solicitada. Só exclua quando "
+            "confirmar=True E a fala mais recente do usuário for exatamente uma confirmação "
+            "explícita, como “confirmo exclusão”. Nunca interprete um pedido inicial para apagar "
+            "como confirmação."
+        )
+    )
+    async def confirmar_exclusao_anotacao_rapida(self, confirmar: bool) -> str:
+        note_id = self._quick_note_delete_pending_id
+        if not note_id:
+            return "Não há nenhuma exclusão de anotação aguardando confirmação."
+        if time.monotonic() - self._quick_note_delete_pending_ts > 120:
+            self._quick_note_delete_pending_id = ""
+            self._quick_note_delete_pending_ts = 0.0
+            return "A confirmação expirou. Se ainda quiser, solicite a exclusão novamente."
+        if not confirmar:
+            self._quick_note_delete_pending_id = ""
+            self._quick_note_delete_pending_ts = 0.0
+            return "Exclusão cancelada; a anotação foi mantida."
+
+        fala_confirmacao = power_tools._normalizar_texto(
+            self._ultima_fala_usuario
+        ).strip(" .,!?:;")
+        confirmacoes_validas = {
+            "confirmo exclusao",
+            "confirmo a exclusao",
+            "confirmo apagar",
+            "sim confirmo exclusao",
+            "sim pode apagar",
+        }
+        if fala_confirmacao not in confirmacoes_validas:
+            return (
+                "Não excluí a anotação. Para confirmar, diga exatamente “confirmo exclusão”; "
+                "para cancelar, diga “cancela”."
+            )
+
+        try:
+            excluida = await asyncio.to_thread(delete_quick_note_from_drive, note_id)
+        except GoogleWorkspaceError as error:
+            return f"Não foi possível excluir a anotação no Google Drive: {error}"
+        if not excluida:
+            return "A anotação não foi encontrada no Google Drive; nada foi excluído."
+        self._quick_note_delete_pending_id = ""
+        self._quick_note_delete_pending_ts = 0.0
+        await self._publicar_atualizacao_anotacoes_rapidas()
+        return "Anotação movida para a lixeira do Google Drive com sucesso."
 
     @function_tool(
         description=(
@@ -13306,10 +13474,74 @@ async def entrypoint(ctx: agents.JobContext):
             )
         )
 
+    def _eh_pedido_gerenciar_anotacoes(texto: str) -> bool:
+        if _eh_comando_iniciar_anotacao(texto):
+            return False
+        comando = power_tools._normalizar_texto(texto)
+        menciona_anotacao = any(
+            termo in comando for termo in ("anotacao", "anotacoes", "nota", "notas")
+        )
+        pede_operacao = any(
+            termo in comando
+            for termo in (
+                "editar",
+                "edite",
+                "alterar",
+                "altere",
+                "mudar",
+                "mude",
+                "trocar",
+                "troque",
+                "apagar",
+                "apague",
+                "excluir",
+                "exclua",
+                "deletar",
+                "delete",
+                "ler",
+                "leia",
+                "listar",
+                "liste",
+                "mostrar",
+                "mostre",
+                "consultar",
+                "consulte",
+            )
+        )
+        return menciona_anotacao and pede_operacao
+
     def _on_user_transcribed(ev):
         texto = getattr(ev, "transcript", "") or ""
         is_final = bool(getattr(ev, "is_final", False))
-        logger_memoria.info("evento=user_input_transcribed texto=%s", texto)
+        captura_anotacao_ativa = (
+            assistant._quick_notes_active
+            or assistant._quick_notes_prompt_pending
+            or assistant._quick_notes_start_command_pending
+        )
+        pedido_privado_de_anotacoes = (
+            not captura_anotacao_ativa
+            and _eh_pedido_gerenciar_anotacoes(str(texto))
+        )
+        if pedido_privado_de_anotacoes:
+            assistant._quick_notes_private_response_pending = True
+            assistant._quick_notes_private_user_item_pending = True
+        private_followup = assistant._quick_notes_private_response_pending and not (
+            assistant._quick_notes_active or assistant._quick_notes_prompt_pending
+        )
+        if private_followup and not pedido_privado_de_anotacoes:
+            assistant._quick_notes_private_response_pending = False
+            assistant._quick_notes_private_user_item_pending = True
+        if (
+            captura_anotacao_ativa
+            or assistant._quick_notes_private_response_pending
+            or private_followup
+        ):
+            logger_memoria.info(
+                "evento=user_input_transcribed modo=anotacoes final=%s",
+                is_final,
+            )
+        else:
+            logger_memoria.info("evento=user_input_transcribed texto=%s", texto)
         if str(texto).strip():
             assistant._ultima_fala_usuario = str(texto).strip()
             assistant._ultima_fala_usuario_ts = time.monotonic()
@@ -13414,6 +13646,28 @@ async def entrypoint(ctx: agents.JobContext):
         if not texto and hasattr(item, "content"):
             partes = getattr(item, "content", []) or []
             texto = " ".join(str(p) for p in partes if isinstance(p, str))
+        is_private_notes_request = (
+            role == "user" and _eh_pedido_gerenciar_anotacoes(str(texto))
+        )
+        if role == "user" and (
+            assistant._quick_notes_private_user_item_pending
+            or is_private_notes_request
+        ):
+            if is_private_notes_request:
+                assistant._quick_notes_private_response_pending = True
+            elif not assistant._quick_notes_private_tool_calls:
+                assistant._quick_notes_private_response_pending = False
+            assistant._quick_notes_private_user_item_pending = False
+            logger_memoria.info("evento=conversation_item_added role=user modo=anotacoes")
+            return
+        if role == "user" and (
+            assistant._quick_notes_active or assistant._quick_notes_prompt_pending
+        ):
+            logger_memoria.info("evento=conversation_item_added role=user modo=anotacoes")
+            return
+        if role == "assistant" and assistant._quick_notes_private_response_pending:
+            logger_memoria.info("evento=conversation_item_added role=assistant modo=anotacoes")
+            return
         logger_memoria.info("evento=conversation_item_added role=%s texto=%s", role, texto)
         if role in ("user", "assistant"):
             txt_item = str(texto)
@@ -13437,10 +13691,31 @@ async def entrypoint(ctx: agents.JobContext):
             update = ev.update
             if isinstance(update, ToolCallStarted):
                 fc = update.function_call
+                private_tools = {
+                    "listar_anotacoes_rapidas",
+                    "ler_anotacao_rapida",
+                    "editar_anotacao_rapida",
+                    "solicitar_exclusao_anotacao_rapida",
+                    "confirmar_exclusao_anotacao_rapida",
+                }
+                if fc.name == "hub_arquivos_e_cadernos":
+                    assistant._quick_notes_private_tool_calls[fc.call_id] = False
+                    return
+                if fc.name in private_tools:
+                    assistant._quick_notes_private_tool_calls[fc.call_id] = True
+                    assistant._quick_notes_private_response_pending = True
+                    return
                 assistant._memoria_curta.registrar_inicio_ferramenta(
                     fc.call_id, fc.name, str(getattr(fc, "arguments", "") or "")
                 )
             elif isinstance(update, ToolCallEnded):
+                private_call = assistant._quick_notes_private_tool_calls.pop(
+                    update.call_id, None
+                )
+                if private_call is not None:
+                    if private_call:
+                        assistant._quick_notes_private_response_pending = True
+                    return
                 assistant._memoria_curta.registrar_fim_ferramenta(update.call_id, str(update.status))
         except Exception as erro_mem:
             logger_memoria.warning("evento=memoria_curta status=erro motivo=%s", erro_mem)

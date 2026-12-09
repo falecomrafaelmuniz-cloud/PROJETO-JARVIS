@@ -212,6 +212,10 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
       if (topic !== 'jarvis.workspace') return;
       try {
         const packet = JSON.parse(new TextDecoder().decode(payload));
+        if (packet?.type === 'jarvis_quick_notes_refresh') {
+          void loadNotes();
+          return;
+        }
         if (packet?.type !== 'jarvis_quick_note') return;
         if (packet.action === 'prepare') {
           setQuickDraft('');
@@ -244,7 +248,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
     return () => {
       room.off(RoomEvent.DataReceived, handleData);
     };
-  }, [room, saveVoiceNote]);
+  }, [room, loadNotes, saveVoiceNote]);
 
   const handleCreateNote = async () => {
     setIsSaving(true);

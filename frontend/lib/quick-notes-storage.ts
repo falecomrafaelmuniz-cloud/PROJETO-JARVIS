@@ -1,12 +1,15 @@
-import { randomUUID } from 'crypto';
+import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
+
+export const MAX_QUICK_NOTE_ATTACHMENT_BYTES = 50 * 1024 * 1024;
 
 export interface QuickNoteAttachment {
   id: string;
   name: string;
   size: number;
   uploadedAt: string;
+  mimeType?: string;
 }
 
 export interface QuickNote {
@@ -18,152 +21,158 @@ export interface QuickNote {
   attachments: QuickNoteAttachment[];
 }
 
-interface StoredQuickNote extends Omit<QuickNote, 'attachments'> {}
-
-export function getQuickNotesRootDir(): string {
-  const root = path.resolve(process.cwd(), '..', 'backend', 'workspace_arquivos', 'anotacoes');
-  fs.mkdirSync(root, { recursive: true });
-  return root;
+interface DriveBridgeResponse<T> {
+  ok: boolean;
+  data?: T;
+  error?: string;
 }
 
-function isSafeId(id: string): boolean {
-  return /^[a-zA-Z0-9-]+$/.test(id);
+interface DownloadedAttachment {
+  name: string;
+  mimeType: string;
+  contentBase64: string;
 }
 
-function getNoteDir(id: string): string | null {
-  if (!isSafeId(id)) return null;
-  const dir = path.join(getQuickNotesRootDir(), id);
-  return fs.existsSync(dir) && fs.statSync(dir).isDirectory() ? dir : null;
+function getBackendDir(): string {
+  return path.resolve(process.cwd(), '..', 'backend');
 }
 
-function readAttachments(dir: string): QuickNoteAttachment[] {
-  const attachmentsDir = path.join(dir, 'files');
-  if (!fs.existsSync(attachmentsDir)) return [];
+function runDriveBridge<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const backendDir = getBackendDir();
+    const rootDir = path.resolve(backendDir, '..');
+    const venvPython = path.join(rootDir, '.venv', 'Scripts', 'python.exe');
+    const pythonExe = fs.existsSync(venvPython) ? venvPython : 'python';
+    const scriptPath = path.join(backendDir, 'quick_notes_drive.py');
+    const child = spawn(pythonExe, [scriptPath, action], {
+      cwd: backendDir,
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+      windowsHide: true,
+    });
 
-  return fs.readdirSync(attachmentsDir).flatMap((id) => {
-    const filePath = path.join(attachmentsDir, id);
-    try {
-      const stats = fs.statSync(filePath);
-      if (!stats.isFile()) return [];
-      return [
-        {
-          id,
-          name: id.replace(/^[a-z0-9]{8}-/, ''),
-          size: stats.size,
-          uploadedAt: stats.mtime.toISOString(),
-        },
-      ];
-    } catch (error) {
-      console.error('Erro ao ler anexo de anotação:', error);
-      return [];
-    }
+    const stdoutChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stderr = '';
+    let settled = false;
+    const maxOutputBytes = 80 * 1024 * 1024;
+    const timer = setTimeout(() => {
+      child.kill();
+      finishWithError(new Error('A operação com o Google Drive excedeu o tempo limite.'));
+    }, 180000);
+
+    const finishWithError = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+    };
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdoutBytes += chunk.length;
+      if (stdoutBytes > maxOutputBytes) {
+        child.kill();
+        finishWithError(new Error('A resposta do Google Drive excedeu o limite de tamanho.'));
+        return;
+      }
+      stdoutChunks.push(chunk);
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString('utf-8')).slice(-4000);
+    });
+    child.stdin.on('error', (error) => finishWithError(error));
+    child.on('error', (error) => finishWithError(error));
+    child.on('close', (code) => {
+      if (settled) return;
+      clearTimeout(timer);
+      const stdout = Buffer.concat(stdoutChunks).toString('utf-8').trim();
+      let response: DriveBridgeResponse<T>;
+      try {
+        response = JSON.parse(stdout) as DriveBridgeResponse<T>;
+      } catch {
+        finishWithError(
+          new Error(stderr.trim() || 'O serviço de anotações retornou uma resposta inválida.')
+        );
+        return;
+      }
+      if (code !== 0 || !response.ok) {
+        finishWithError(
+          new Error(
+            response.error || stderr.trim() || 'Falha ao acessar as anotações no Google Drive.'
+          )
+        );
+        return;
+      }
+      if (response.data === undefined) {
+        finishWithError(new Error('O serviço de anotações retornou uma resposta incompleta.'));
+        return;
+      }
+      settled = true;
+      resolve(response.data);
+    });
+
+    child.stdin.end(JSON.stringify(payload));
   });
 }
 
-export function listQuickNotes(): QuickNote[] {
-  return fs
-    .readdirSync(getQuickNotesRootDir())
-    .flatMap((id) => {
-      const dir = getNoteDir(id);
-      if (!dir) return [];
-
-      try {
-        const note = JSON.parse(
-          fs.readFileSync(path.join(dir, 'note.json'), 'utf-8')
-        ) as StoredQuickNote;
-        return [{ ...note, attachments: readAttachments(dir) }];
-      } catch (error) {
-        console.error(`Erro ao ler anotação ${id}:`, error);
-        return [];
-      }
-    })
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+export function listQuickNotes(): Promise<QuickNote[]> {
+  return runDriveBridge<QuickNote[]>('list');
 }
 
-export function getQuickNote(id: string): QuickNote | null {
-  const dir = getNoteDir(id);
-  if (!dir) return null;
-  try {
-    const note = JSON.parse(
-      fs.readFileSync(path.join(dir, 'note.json'), 'utf-8')
-    ) as StoredQuickNote;
-    return { ...note, attachments: readAttachments(dir) };
-  } catch (error) {
-    console.error(`Erro ao ler anotação ${id}:`, error);
-    return null;
-  }
+export function getQuickNote(id: string): Promise<QuickNote | null> {
+  return runDriveBridge<QuickNote | null>('get', { id });
 }
 
-export function createQuickNote(title: string, content: string): QuickNote {
-  const id = randomUUID();
-  const now = new Date().toISOString();
-  const note: StoredQuickNote = {
-    id,
-    title: title.trim() || 'Anotação rápida',
-    content,
-    createdAt: now,
-    updatedAt: now,
-  };
-  const dir = path.join(getQuickNotesRootDir(), id);
-  fs.mkdirSync(path.join(dir, 'files'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'note.json'), JSON.stringify(note, null, 2), 'utf-8');
-  return { ...note, attachments: [] };
+export function createQuickNote(title: string, content: string): Promise<QuickNote> {
+  return runDriveBridge<QuickNote>('create', { title, content });
 }
 
 export function updateQuickNote(
   id: string,
   updates: { title?: string; content?: string }
-): QuickNote | null {
-  const dir = getNoteDir(id);
-  if (!dir) return null;
-
-  const filePath = path.join(dir, 'note.json');
-  const note = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as StoredQuickNote;
-  if (updates.title !== undefined) note.title = updates.title.trim() || 'Anotação rápida';
-  if (updates.content !== undefined) note.content = updates.content;
-  note.updatedAt = new Date().toISOString();
-  fs.writeFileSync(filePath, JSON.stringify(note, null, 2), 'utf-8');
-  return { ...note, attachments: readAttachments(dir) };
+): Promise<QuickNote | null> {
+  return runDriveBridge<QuickNote | null>('update', { id, updates });
 }
 
-export function deleteQuickNote(id: string): boolean {
-  const dir = getNoteDir(id);
-  if (!dir) return false;
-  fs.rmSync(dir, { recursive: true, force: true });
-  return true;
+export function deleteQuickNote(id: string): Promise<boolean> {
+  return runDriveBridge<boolean>('delete', { id });
 }
 
 export async function saveQuickNoteAttachments(
   id: string,
   files: File[]
 ): Promise<QuickNoteAttachment[] | null> {
-  const dir = getNoteDir(id);
-  if (!dir) return null;
-
-  const attachmentsDir = path.join(dir, 'files');
-  fs.mkdirSync(attachmentsDir, { recursive: true });
-  for (const file of files) {
-    const rawName = path.basename(file.name || 'arquivo').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
-    const savedName = `${randomUUID().slice(0, 8)}-${rawName}`;
-    fs.writeFileSync(path.join(attachmentsDir, savedName), Buffer.from(await file.arrayBuffer()));
+  const totalSize = files.reduce((total, file) => total + file.size, 0);
+  if (totalSize > MAX_QUICK_NOTE_ATTACHMENT_BYTES) {
+    throw new Error('O total de anexos por envio pode ter no máximo 50 MB.');
   }
-  updateQuickNote(id, {});
-  return readAttachments(dir);
+  const preparedFiles = await Promise.all(
+    files.map(async (file) => {
+      return {
+        name: file.name,
+        mimeType: file.type || 'application/octet-stream',
+        contentBase64: Buffer.from(await file.arrayBuffer()).toString('base64'),
+      };
+    })
+  );
+  return runDriveBridge<QuickNoteAttachment[] | null>('upload', { id, files: preparedFiles });
 }
 
-export function getQuickNoteAttachmentPath(id: string, fileId: string): string | null {
-  const dir = getNoteDir(id);
-  const safeFileId = path.basename(fileId);
-  if (!dir || !safeFileId || safeFileId !== fileId) return null;
-  const filePath = path.join(dir, 'files', safeFileId);
-  return fs.existsSync(filePath) && fs.statSync(filePath).isFile() ? filePath : null;
+export async function getQuickNoteAttachment(
+  id: string,
+  fileId: string
+): Promise<{ name: string; mimeType: string; content: Buffer } | null> {
+  const attachment = await runDriveBridge<DownloadedAttachment | null>('download', {
+    id,
+    fileId,
+  });
+  if (!attachment) return null;
+  return {
+    name: attachment.name,
+    mimeType: attachment.mimeType,
+    content: Buffer.from(attachment.contentBase64, 'base64'),
+  };
 }
 
-export function deleteQuickNoteAttachment(id: string, fileId: string): boolean {
-  const filePath = getQuickNoteAttachmentPath(id, fileId);
-  if (!filePath) return false;
-  fs.unlinkSync(filePath);
-  const note = getQuickNote(id);
-  if (note) updateQuickNote(id, {});
-  return true;
+export function deleteQuickNoteAttachment(id: string, fileId: string): Promise<boolean> {
+  return runDriveBridge<boolean>('delete_attachment', { id, fileId });
 }

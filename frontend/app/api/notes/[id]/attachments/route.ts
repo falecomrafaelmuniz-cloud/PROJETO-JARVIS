@@ -1,15 +1,21 @@
 import { NextResponse } from 'next/server';
-import fs from 'fs';
-import path from 'path';
+import { ensureLocalRequest } from '@/lib/local-api-guard';
 import {
+  MAX_QUICK_NOTE_ATTACHMENT_BYTES,
   deleteQuickNoteAttachment,
-  getQuickNoteAttachmentPath,
+  getQuickNoteAttachment,
   saveQuickNoteAttachments,
 } from '@/lib/quick-notes-storage';
 
 type RouteContext = { params: Promise<{ id: string }> };
+const NO_STORE_HEADERS = { 'Cache-Control': 'private, no-store, max-age=0' };
+
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 export async function POST(req: Request, { params }: RouteContext) {
+  const denied = ensureLocalRequest(req);
+  if (denied) return denied;
   try {
     const { id } = await params;
     const formData = await req.formData();
@@ -17,61 +23,94 @@ export async function POST(req: Request, { params }: RouteContext) {
     if (files.length === 0) {
       return NextResponse.json(
         { ok: false, error: 'Selecione pelo menos um arquivo.' },
-        { status: 400 }
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
+    const totalSize = files.reduce((total, file) => total + file.size, 0);
+    if (totalSize > MAX_QUICK_NOTE_ATTACHMENT_BYTES) {
+      return NextResponse.json(
+        { ok: false, error: 'O total de anexos por envio pode ter no máximo 50 MB.' },
+        { status: 413, headers: NO_STORE_HEADERS }
       );
     }
     const attachments = await saveQuickNoteAttachments(id, files);
     if (!attachments) {
-      return NextResponse.json({ ok: false, error: 'Anotação não encontrada.' }, { status: 404 });
+      return NextResponse.json(
+        { ok: false, error: 'Anotação não encontrada.' },
+        { status: 404, headers: NO_STORE_HEADERS }
+      );
     }
-    return NextResponse.json({ ok: true, attachments });
+    return NextResponse.json({ ok: true, attachments }, { headers: NO_STORE_HEADERS });
   } catch (error) {
     console.error('Erro ao salvar anexos da anotação:', error);
-    return NextResponse.json({ ok: false, error: 'Falha ao salvar anexos.' }, { status: 500 });
+    const message = error instanceof Error ? error.message : 'Falha ao salvar anexos.';
+    return NextResponse.json(
+      { ok: false, error: message },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
   }
 }
 
 export async function GET(req: Request, { params }: RouteContext) {
+  const denied = ensureLocalRequest(req);
+  if (denied) return denied;
   try {
     const { id } = await params;
     const fileId = new URL(req.url).searchParams.get('file') || '';
-    const filePath = getQuickNoteAttachmentPath(id, fileId);
-    if (!filePath) {
-      return NextResponse.json({ ok: false, error: 'Arquivo não encontrado.' }, { status: 404 });
+    const attachment = await getQuickNoteAttachment(id, fileId);
+    if (!attachment) {
+      return NextResponse.json(
+        { ok: false, error: 'Arquivo não encontrado.' },
+        { status: 404, headers: NO_STORE_HEADERS }
+      );
     }
-    const filename = path.basename(filePath).replace(/^[a-z0-9]{8}-/, '');
-    const inlineImageTypes: Record<string, string> = {
-      '.png': 'image/png',
-      '.jpg': 'image/jpeg',
-      '.jpeg': 'image/jpeg',
-      '.gif': 'image/gif',
-      '.webp': 'image/webp',
-      '.bmp': 'image/bmp',
-    };
-    const imageType = inlineImageTypes[path.extname(filename).toLowerCase()];
-    return new Response(fs.readFileSync(filePath), {
+    const inlineImageTypes = new Set([
+      'image/png',
+      'image/jpeg',
+      'image/gif',
+      'image/webp',
+      'image/bmp',
+    ]);
+    const isInlineImage = inlineImageTypes.has(attachment.mimeType.toLowerCase());
+    const body = new ArrayBuffer(attachment.content.byteLength);
+    new Uint8Array(body).set(attachment.content);
+    return new Response(body, {
       headers: {
-        'Content-Type': imageType || 'application/octet-stream',
-        'Content-Disposition': `${imageType ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(filename)}`,
+        'Content-Type': attachment.mimeType || 'application/octet-stream',
+        'Content-Disposition': `${isInlineImage ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(attachment.name)}`,
         'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'private, no-store, max-age=0',
       },
     });
   } catch (error) {
     console.error('Erro ao baixar anexo da anotação:', error);
-    return NextResponse.json({ ok: false, error: 'Falha ao baixar anexo.' }, { status: 500 });
+    const message = error instanceof Error ? error.message : 'Falha ao baixar anexo.';
+    return NextResponse.json(
+      { ok: false, error: message },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
   }
 }
 
 export async function DELETE(req: Request, { params }: RouteContext) {
+  const denied = ensureLocalRequest(req);
+  if (denied) return denied;
   try {
     const { id } = await params;
     const fileId = new URL(req.url).searchParams.get('file') || '';
-    if (!deleteQuickNoteAttachment(id, fileId)) {
-      return NextResponse.json({ ok: false, error: 'Arquivo não encontrado.' }, { status: 404 });
+    if (!(await deleteQuickNoteAttachment(id, fileId))) {
+      return NextResponse.json(
+        { ok: false, error: 'Arquivo não encontrado.' },
+        { status: 404, headers: NO_STORE_HEADERS }
+      );
     }
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true }, { headers: NO_STORE_HEADERS });
   } catch (error) {
     console.error('Erro ao excluir anexo da anotação:', error);
-    return NextResponse.json({ ok: false, error: 'Falha ao excluir anexo.' }, { status: 500 });
+    const message = error instanceof Error ? error.message : 'Falha ao excluir anexo.';
+    return NextResponse.json(
+      { ok: false, error: message },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
   }
 }

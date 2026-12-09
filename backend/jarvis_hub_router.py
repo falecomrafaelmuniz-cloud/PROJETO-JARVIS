@@ -26,6 +26,14 @@ from livekit.agents import function_tool
 
 logger = logging.getLogger("jarvis_hub_router")
 
+_PRIVATE_NOTE_TOOLS = {
+    "listar_anotacoes_rapidas",
+    "ler_anotacao_rapida",
+    "editar_anotacao_rapida",
+    "solicitar_exclusao_anotacao_rapida",
+    "confirmar_exclusao_anotacao_rapida",
+}
+
 _MODELOS_ROTEADOR = (
     "gemini-3.5-flash-lite",
     "gemini-3.8-flash",
@@ -215,9 +223,10 @@ DOMINIOS_HUB: dict[str, dict[str, Any]] = {
     },
     "hub_arquivos_e_cadernos": {
         "descricao": (
-            "Gerencia Cadernos e a Central de Arquivos (Workspace): abrir/selecionar/criar/renomear/excluir/listar "
-            "cadernos, definir especialista do caderno, consultar ou limpar histórico do caderno, mover arquivos "
-            "entre cadernos, listar arquivos do workspace e analisar/ler/resumir PDFs, contratos e documentos."
+            "Gerencia Cadernos, a Central de Arquivos (Workspace) e as Anotações privadas no Google Drive: "
+            "abrir/selecionar/criar/renomear/excluir/listar cadernos, definir especialista do caderno, consultar "
+            "ou limpar histórico, mover arquivos, analisar documentos, listar/ler/editar anotações rápidas e "
+            "solicitar sua exclusão com confirmação explícita."
         ),
         "tools": [
             "abrir_ou_selecionar_caderno",
@@ -232,6 +241,11 @@ DOMINIOS_HUB: dict[str, dict[str, Any]] = {
             "listar_arquivos_workspace",
             "analisar_ou_processar_arquivo_workspace",
             "ler_ou_resumir_documento_ou_pdf",
+            "listar_anotacoes_rapidas",
+            "ler_anotacao_rapida",
+            "editar_anotacao_rapida",
+            "solicitar_exclusao_anotacao_rapida",
+            "confirmar_exclusao_anotacao_rapida",
         ],
     },
     "hub_clinica_odonto": {
@@ -631,6 +645,9 @@ def instalar_hub_spoke(assistant: Any) -> dict[str, int]:
                     nome_escolhido,
                     list(args_tipados.keys()),
                 )
+
+                if nome_escolhido in _PRIVATE_NOTE_TOOLS:
+                    assistant._quick_notes_private_response_pending = True
 
                 try:
                     res = alvo_fn(**args_tipados)
