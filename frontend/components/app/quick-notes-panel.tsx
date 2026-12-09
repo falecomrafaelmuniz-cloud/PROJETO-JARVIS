@@ -100,6 +100,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
   const [content, setContent] = useState('');
   const [quickDraft, setQuickDraft] = useState('');
   const [isCapturing, setIsCapturing] = useState(false);
+  const [isCapturePromptPending, setIsCapturePromptPending] = useState(false);
   const [search, setSearch] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -108,7 +109,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
   const [errorMessage, setErrorMessage] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const activeNote = notes.find((note) => note.id === selectedId);
-  const isVoiceDraftVisible = isCapturing || Boolean(quickDraft);
+  const isVoiceDraftVisible = isCapturePromptPending || isCapturing || Boolean(quickDraft);
 
   const loadNotes = useCallback(async () => {
     try {
@@ -151,33 +152,54 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
       .catch((error) => console.warn('Falha ao sincronizar captura de anotações:', error));
   }, [isOpen, room]);
 
-  const saveVoiceNote = useCallback(async (noteContent: string) => {
-    setIsSaving(true);
-    setErrorMessage('');
+  const confirmVoiceNoteSaved = useCallback(async () => {
     try {
-      const firstLine = noteContent.split('\n').find((line) => line.trim()) || '';
-      const response = await fetch('/api/notes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: firstLine.slice(0, 72) || 'Anotação rápida',
-          content: noteContent,
-        }),
+      if (!room?.localParticipant) throw new Error('O JARVIS não está conectado à sala de voz.');
+      const payload = JSON.stringify({ type: 'jarvis_quick_note_saved' });
+      await room.localParticipant.publishData(new TextEncoder().encode(payload), {
+        reliable: true,
+        topic: 'jarvis.workspace',
       });
-      const data = await response.json();
-      if (!response.ok || !data.ok)
-        throw new Error(data.error || 'Não foi possível salvar a anotação.');
-      setNotes((current) => [data.note, ...current]);
-      setSelectedId(data.note.id);
-      setQuickDraft('');
     } catch (error) {
-      console.error('Erro ao salvar anotação por voz:', error);
-      setQuickDraft(noteContent);
-      setErrorMessage(error instanceof Error ? error.message : 'Erro ao salvar anotação.');
-    } finally {
-      setIsSaving(false);
+      console.error('Falha ao confirmar a anotação salva ao JARVIS:', error);
+      setErrorMessage('Anotação salva, mas não foi possível confirmar o salvamento por voz.');
     }
-  }, []);
+  }, [room]);
+
+  const saveVoiceNote = useCallback(
+    async (noteContent: string) => {
+      setIsSaving(true);
+      setErrorMessage('');
+      try {
+        const firstLine = noteContent.split('\n').find((line) => line.trim()) || '';
+        const response = await fetch('/api/notes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: firstLine.slice(0, 72) || 'Anotação rápida',
+            content: noteContent,
+          }),
+        });
+        const data = await response.json();
+        if (!response.ok || !data.ok)
+          throw new Error(data.error || 'Não foi possível salvar a anotação.');
+        setNotes((current) => [data.note, ...current]);
+        setSelectedId(data.note.id);
+        setQuickDraft('');
+        setIsCapturing(false);
+        setIsCapturePromptPending(false);
+        await confirmVoiceNoteSaved();
+      } catch (error) {
+        console.error('Erro ao salvar anotação por voz:', error);
+        setQuickDraft(noteContent);
+        setIsCapturePromptPending(false);
+        setErrorMessage(error instanceof Error ? error.message : 'Erro ao salvar anotação.');
+      } finally {
+        setIsSaving(false);
+      }
+    },
+    [confirmVoiceNoteSaved]
+  );
 
   useEffect(() => {
     if (!room) return;
@@ -191,14 +213,27 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
       try {
         const packet = JSON.parse(new TextDecoder().decode(payload));
         if (packet?.type !== 'jarvis_quick_note') return;
-        if (packet.action === 'capture') {
+        if (packet.action === 'prepare') {
+          setQuickDraft('');
+          setIsCapturing(false);
+          setIsCapturePromptPending(true);
+          setErrorMessage('');
+          setIsDragOver(false);
+        } else if (packet.action === 'capture') {
           setQuickDraft(String(packet.content || ''));
           setIsCapturing(true);
+          setIsCapturePromptPending(false);
           setIsDragOver(false);
         } else if (packet.action === 'save') {
           setIsCapturing(false);
+          setIsCapturePromptPending(false);
           const noteContent = String(packet.content || '').trim();
           if (noteContent) void saveVoiceNote(noteContent);
+        } else if (packet.action === 'cancel') {
+          setIsCapturing(false);
+          setIsCapturePromptPending(false);
+          setQuickDraft('');
+          if (packet.content) setErrorMessage(String(packet.content));
         }
       } catch (error) {
         console.warn('Falha ao processar atualização de anotação rápida:', error);
@@ -424,11 +459,11 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
                       <span
                         aria-label={`Número da anotação ${noteNumber}`}
                         className={cn(
-                          'flex h-7 min-w-10 shrink-0 items-center justify-center rounded-full px-2 text-[10px] font-bold',
+                          'flex size-9 shrink-0 items-center justify-center rounded-full text-xs font-extrabold',
                           palette.number
                         )}
                       >
-                        Nº {String(noteNumber).padStart(2, '0')}
+                        {String(noteNumber).padStart(2, '0')}
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-medium text-slate-100">
@@ -490,9 +525,11 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
                 </p>
                 <p className="mt-0.5 text-xs text-slate-500">
                   {isVoiceDraftVisible
-                    ? isCapturing
-                      ? 'Capturando uma nova anotação'
-                      : 'Rascunho aguardando salvamento'
+                    ? isCapturePromptPending
+                      ? 'Preparando a captura por voz'
+                      : isCapturing
+                        ? 'Capturando uma nova anotação'
+                        : 'Rascunho aguardando salvamento'
                     : activeNote
                       ? `Editada ${formatDate(activeNote.updatedAt)}`
                       : 'Captura rápida e segura'}
@@ -520,8 +557,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
                 <div>
                   <p className="text-xs font-medium text-amber-300/90">CAPTURA RÁPIDA</p>
                   <p className="mt-1 text-xs text-slate-500">
-                    Diga “abre as anotações”, fale naturalmente e finalize com “pronto” ou “pode
-                    salvar”.
+                    Diga “faça uma anotação”, fale naturalmente e finalize com “pronto”.
                   </p>
                 </div>
                 <button
@@ -538,13 +574,29 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
                 <div className="mb-6 rounded-2xl border border-amber-300/20 bg-amber-300/[0.06] p-4 sm:p-5">
                   <div className="mb-3 flex items-center gap-2 text-xs font-medium text-amber-200">
                     <Mic className="size-3.5" />
-                    Rascunho por voz
-                    {isCapturing && (
+                    {isCapturePromptPending ? 'Preparando anotação' : 'Rascunho por voz'}
+                    {(isCapturing || isCapturePromptPending) && (
                       <span className="ml-auto text-[10px] text-amber-200/60">em andamento</span>
                     )}
                   </div>
                   <p className="text-sm leading-7 whitespace-pre-wrap text-slate-200">
-                    {quickDraft || 'Aguardando suas palavras...'}
+                    {quickDraft ? (
+                      <>
+                        {quickDraft}
+                        {isCapturing && (
+                          <span
+                            aria-hidden="true"
+                            className="ml-1 inline-block h-4 w-0.5 animate-pulse bg-amber-300 align-middle"
+                          />
+                        )}
+                      </>
+                    ) : (
+                      <span className={cn(isCapturing && 'animate-pulse')}>
+                        {isCapturePromptPending
+                          ? 'O JARVIS está falando...'
+                          : 'Pode falar, diga “pronto” quando acabar.'}
+                      </span>
+                    )}
                   </p>
                   <button
                     type="button"

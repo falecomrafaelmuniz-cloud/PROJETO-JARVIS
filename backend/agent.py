@@ -836,6 +836,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         self._workspace_panel_open: bool = False
         self._ultimo_texto_notebook_transcrito: str = ""
         self._quick_notes_active: bool = False
+        self._quick_notes_prompt_pending: bool = False
         self._quick_note_draft: str = ""
         self._quick_notes_interrupt_pending: bool = False
         self._quick_notes_original_instructions: str | None = None
@@ -1532,9 +1533,14 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
                 type(erro).__name__,
             )
 
-    async def _publicar_anotacao_rapida(self, action: str, content: str | None = None):
+    async def _publicar_anotacao_rapida(
+        self, action: str, content: str | None = None
+    ) -> bool:
         if not self.board_room or not self.board_room.local_participant:
-            return
+            logger_memoria.error(
+                "evento=anotacao_rapida status=erro motivo=sala_indisponivel"
+            )
+            return False
         payload = {
             "type": "jarvis_quick_note",
             "action": action,
@@ -1546,11 +1552,13 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
                 reliable=True,
                 topic="jarvis.workspace",
             )
+            return True
         except Exception as erro:
             logger_memoria.error(
                 "evento=anotacao_rapida status=erro tipo=%s",
                 type(erro).__name__,
             )
+            return False
 
     async def _atualizar_modo_anotacoes_rapidas(self, ativo: bool) -> None:
         if ativo:
@@ -1586,6 +1594,29 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         else:
             if not ativo:
                 self._quick_notes_original_instructions = None
+
+    async def _anunciar_anotacao_rapida_salva(self) -> None:
+        session = self._active_agent_session
+        if session is None:
+            logger_memoria.error(
+                "evento=anotacao_rapida_salva status=erro motivo=sessao_indisponivel"
+            )
+            return
+
+        try:
+            await self._atualizar_modo_anotacoes_rapidas(False)
+            fala = session.generate_reply(
+                user_input=(
+                    "[SISTEMA INTERNO] Diga exatamente: "
+                    "\"Anotação salva com sucesso.\" Não acrescente nenhuma outra frase."
+                )
+            )
+            await fala.wait_for_playout()
+        except Exception as erro:
+            logger_memoria.error(
+                "evento=anotacao_rapida_salva status=erro tipo=%s",
+                type(erro).__name__,
+            )
 
     def _silenciar_resposta_anotacoes(
         self, *, limpar_turno: bool = False, interromper: bool = True
@@ -7460,14 +7491,6 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             self._workspace_panel_open = not self._workspace_panel_open
             if not self._workspace_panel_open:
                 self._ultimo_texto_notebook_transcrito = ""
-        if target_id == "notes":
-            if acao_cmd == "open":
-                self._quick_notes_active = True
-            elif acao_cmd == "close":
-                self._quick_notes_active = False
-            elif acao_cmd == "toggle":
-                self._quick_notes_active = not self._quick_notes_active
-
         payload = {
             "type": "jarvis_hud_control",
             "panel": target_id,
@@ -12422,6 +12445,14 @@ def _handle_room_data(
                     agent._ultimo_texto_notebook_transcrito = ""
         elif payload.get("type") == "jarvis_quick_notes_sync":
             ativado = payload.get("isOpen") is True
+            if ativado and agent._quick_notes_prompt_pending:
+                return
+            if not ativado and agent._quick_notes_prompt_pending:
+                agent._quick_notes_prompt_pending = False
+                agent._quick_notes_interrupt_pending = False
+                agent._silenciar_resposta_anotacoes(limpar_turno=True)
+                asyncio.create_task(agent._publicar_anotacao_rapida("cancel"))
+                return
             estava_ativo = agent._quick_notes_active
             agent._quick_notes_active = ativado
             if ativado and not estava_ativo:
@@ -12432,6 +12463,8 @@ def _handle_room_data(
             elif estava_ativo and not ativado:
                 agent._quick_notes_interrupt_pending = False
                 asyncio.create_task(agent._atualizar_modo_anotacoes_rapidas(False))
+        elif payload.get("type") == "jarvis_quick_note_saved":
+            asyncio.create_task(agent._anunciar_anotacao_rapida_salva())
         return
     if data_packet.topic == "jarvis.antigravity":
         try:
@@ -13248,6 +13281,57 @@ async def entrypoint(ctx: agents.JobContext):
 
         assistant._wa_debounce_task = asyncio.create_task(_disparar())
 
+    async def _iniciar_anotacao_rapida_por_voz() -> None:
+        try:
+            await session.interrupt(force=True)
+            session.clear_user_turn()
+            if not await assistant._publicar_anotacao_rapida("prepare", ""):
+                raise RuntimeError("Não foi possível preparar o painel de anotações.")
+            if not await assistant._publicar_hud(
+                {
+                    "type": "jarvis_hud_control",
+                    "panel": "notes",
+                    "action": "open",
+                }
+            ):
+                raise RuntimeError("Não foi possível abrir o painel de anotações.")
+            if not assistant._quick_notes_prompt_pending:
+                return
+
+            fala = session.generate_reply(
+                user_input=(
+                    "[SISTEMA INTERNO] Diga exatamente: "
+                    "\"Pode falar, diga pronto quando acabar.\" "
+                    "Não acrescente nenhuma outra frase."
+                )
+            )
+            await fala.wait_for_playout()
+            if not assistant._quick_notes_prompt_pending:
+                return
+
+            assistant._quick_notes_prompt_pending = False
+            assistant._quick_notes_active = True
+            assistant._quick_notes_interrupt_pending = False
+            await assistant._atualizar_modo_anotacoes_rapidas(True)
+            if not await assistant._publicar_anotacao_rapida("capture", ""):
+                raise RuntimeError("Não foi possível iniciar a captura da anotação.")
+        except Exception as erro:
+            foi_cancelada = (
+                not assistant._quick_notes_prompt_pending
+                and not assistant._quick_notes_active
+            )
+            assistant._quick_notes_prompt_pending = False
+            assistant._quick_notes_active = False
+            await assistant._atualizar_modo_anotacoes_rapidas(False)
+            if not foi_cancelada:
+                await assistant._publicar_anotacao_rapida(
+                    "cancel", "Não foi possível iniciar a anotação por voz."
+                )
+                logger_memoria.error(
+                    "evento=iniciar_anotacao_rapida status=erro tipo=%s",
+                    type(erro).__name__,
+                )
+
     def _on_user_transcribed(ev):
         texto = getattr(ev, "transcript", "") or ""
         is_final = bool(getattr(ev, "is_final", False))
@@ -13255,6 +13339,28 @@ async def entrypoint(ctx: agents.JobContext):
         if str(texto).strip():
             assistant._ultima_fala_usuario = str(texto).strip()
             assistant._ultima_fala_usuario_ts = time.monotonic()
+        if (
+            is_final
+            and not assistant._quick_notes_active
+            and not assistant._quick_notes_prompt_pending
+        ):
+            comando_anotacao = power_tools._normalizar_texto(str(texto)).strip(
+                " .,!?:;"
+            )
+            if comando_anotacao.startswith("jarvis "):
+                comando_anotacao = comando_anotacao[len("jarvis ") :].strip()
+            if comando_anotacao in {
+                "faca uma anotacao",
+                "faco uma anotacao",
+                "faz uma anotacao",
+                "quero fazer uma anotacao",
+                "quero anotar",
+            }:
+                assistant._quick_notes_prompt_pending = True
+                assistant._quick_note_draft = ""
+                assistant._quick_notes_interrupt_pending = False
+                asyncio.create_task(_iniciar_anotacao_rapida_por_voz())
+                return
         if assistant._quick_notes_active:
             texto_limpo = str(texto).strip()
             if texto_limpo and not assistant._quick_notes_interrupt_pending:
