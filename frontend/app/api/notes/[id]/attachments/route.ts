@@ -40,10 +40,20 @@ export async function GET(req: Request, { params }: RouteContext) {
       return NextResponse.json({ ok: false, error: 'Arquivo não encontrado.' }, { status: 404 });
     }
     const filename = path.basename(filePath).replace(/^[a-z0-9]{8}-/, '');
+    const inlineImageTypes: Record<string, string> = {
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.gif': 'image/gif',
+      '.webp': 'image/webp',
+      '.bmp': 'image/bmp',
+    };
+    const imageType = inlineImageTypes[path.extname(filename).toLowerCase()];
     return new Response(fs.readFileSync(filePath), {
       headers: {
-        'Content-Type': 'application/octet-stream',
-        'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
+        'Content-Type': imageType || 'application/octet-stream',
+        'Content-Disposition': `${imageType ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(filename)}`,
+        'X-Content-Type-Options': 'nosniff',
       },
     });
   } catch (error) {

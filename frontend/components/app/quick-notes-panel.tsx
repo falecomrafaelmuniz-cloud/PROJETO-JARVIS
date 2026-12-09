@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
 import { RoomEvent } from 'livekit-client';
 import {
   Archive,
@@ -51,6 +52,10 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function isPreviewableImage(filename: string): boolean {
+  return /\.(png|jpe?g|gif|webp|bmp)$/i.test(filename);
+}
+
 export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
   const room = useRoomContext();
   const [notes, setNotes] = useState<QuickNote[]>([]);
@@ -63,6 +68,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -214,7 +220,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
   };
 
   const handleUpload = async (fileList: FileList | null) => {
-    if (!fileList?.length) return;
+    if (!fileList?.length || isUploading || isSaving) return;
     let noteId = selectedId;
     if (!noteId) {
       setIsSaving(true);
@@ -259,6 +265,25 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
       setIsUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
+  };
+
+  const handleDragOver = (event: React.DragEvent<HTMLElement>) => {
+    if (!Array.from(event.dataTransfer.types).includes('Files')) return;
+    event.preventDefault();
+    setIsDragOver(true);
+  };
+
+  const handleDragLeave = (event: React.DragEvent<HTMLElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setIsDragOver(false);
+    }
+  };
+
+  const handleDrop = (event: React.DragEvent<HTMLElement>) => {
+    if (!Array.from(event.dataTransfer.types).includes('Files')) return;
+    event.preventDefault();
+    setIsDragOver(false);
+    void handleUpload(event.dataTransfer.files);
   };
 
   const handleDeleteNote = async () => {
@@ -376,7 +401,23 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
           </div>
         </aside>
 
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div
+          className="relative flex min-w-0 flex-1 flex-col"
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+        >
+          {isDragOver && (
+            <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border-2 border-dashed border-amber-300 bg-[#111820]/95 text-center shadow-[0_0_40px_rgba(252,211,77,0.12)]">
+              <div>
+                <Paperclip className="mx-auto mb-3 size-7 text-amber-300" />
+                <p className="text-sm font-semibold text-amber-100">Solte para anexar à anotação</p>
+                <p className="mt-1 text-xs text-slate-400">
+                  Os arquivos serão salvos automaticamente
+                </p>
+              </div>
+            </div>
+          )}
           <header className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4 sm:px-7">
             <div className="flex min-w-0 items-center gap-3">
               <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-400/15 text-amber-300 md:hidden">
@@ -479,19 +520,39 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
                           <a
                             key={file.id}
                             href={`/api/notes/${encodeURIComponent(activeNote.id)}/attachments?file=${encodeURIComponent(file.id)}`}
+                            target={isPreviewableImage(file.name) ? '_blank' : undefined}
+                            rel={isPreviewableImage(file.name) ? 'noreferrer' : undefined}
                             className="flex min-w-0 items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 transition hover:bg-white/[0.06]"
                           >
-                            <Paperclip className="size-4 shrink-0 text-amber-300" />
-                            <span className="min-w-0 flex-1 truncate text-xs text-slate-200">
-                              {file.name}
-                            </span>
-                            <span className="shrink-0 text-[10px] text-slate-500">
-                              {formatSize(file.size)}
+                            {isPreviewableImage(file.name) ? (
+                              <Image
+                                src={`/api/notes/${encodeURIComponent(activeNote.id)}/attachments?file=${encodeURIComponent(file.id)}`}
+                                alt={file.name}
+                                width={112}
+                                height={72}
+                                unoptimized
+                                className="size-[72px] shrink-0 rounded-lg bg-black/30 object-cover"
+                              />
+                            ) : (
+                              <Paperclip className="size-4 shrink-0 text-amber-300" />
+                            )}
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-xs text-slate-200">
+                                {file.name}
+                              </span>
+                              <span className="mt-1 block text-[10px] text-slate-500">
+                                {formatSize(file.size)}
+                              </span>
                             </span>
                           </a>
                         ))}
                       </div>
                     </div>
+                  )}
+                  {activeNote && (
+                    <p className="mt-5 text-center text-[11px] text-slate-500">
+                      Arraste arquivos para esta anotação ou use “Anexar arquivos”.
+                    </p>
                   )}
                 </>
               ) : !quickDraft ? (
