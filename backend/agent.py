@@ -844,6 +844,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         self._quick_notes_active: bool = False
         self._quick_notes_prompt_pending: bool = False
         self._quick_notes_start_command_pending: bool = False
+        self._quick_notes_panel_open: bool = False
         self._quick_note_draft: str = ""
         self._quick_notes_interrupt_pending: bool = False
         self._quick_note_delete_pending_id: str = ""
@@ -12581,23 +12582,26 @@ def _handle_room_data(
                 if not payload["isOpen"]:
                     agent._ultimo_texto_notebook_transcrito = ""
         elif payload.get("type") == "jarvis_quick_notes_sync":
-            ativado = payload.get("isOpen") is True
-            if ativado and agent._quick_notes_prompt_pending:
+            panel_open = payload.get("isOpen") is True
+            was_panel_open = agent._quick_notes_panel_open
+            agent._quick_notes_panel_open = panel_open
+            if panel_open or not was_panel_open:
                 return
-            if not ativado and agent._quick_notes_prompt_pending:
+            if agent._quick_notes_prompt_pending:
                 agent._quick_notes_prompt_pending = False
                 agent._quick_notes_interrupt_pending = False
                 agent._silenciar_resposta_anotacoes(limpar_turno=True)
                 asyncio.create_task(agent._publicar_anotacao_rapida("cancel"))
                 return
-            estava_ativo = agent._quick_notes_active
-            agent._quick_notes_active = ativado
-            if ativado and not estava_ativo:
+            if agent._quick_notes_active:
+                agent._quick_notes_active = False
                 agent._quick_notes_interrupt_pending = False
-                agent._silenciar_resposta_anotacoes(limpar_turno=True)
-                asyncio.create_task(agent._publicar_anotacao_rapida("capture"))
-            elif estava_ativo and not ativado:
-                agent._quick_notes_interrupt_pending = False
+                agent._quick_note_draft = ""
+                asyncio.create_task(
+                    agent._publicar_anotacao_rapida(
+                        "cancel", "Captura cancelada porque o painel foi fechado."
+                    )
+                )
         elif payload.get("type") == "jarvis_quick_note_saved":
             asyncio.create_task(agent._anunciar_anotacao_rapida_salva())
         return
@@ -13474,6 +13478,13 @@ async def entrypoint(ctx: agents.JobContext):
                 "faco uma anotacao",
                 "faz uma anotacao",
                 "quero fazer uma anotacao",
+                "criar uma anotacao",
+                "criar anotacao",
+                "crie uma anotacao",
+                "quero criar uma anotacao",
+                "nova anotacao",
+                "adicionar anotacao",
+                "adicione uma anotacao",
                 "quero anotar",
             )
         )

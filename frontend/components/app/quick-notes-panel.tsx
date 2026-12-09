@@ -12,7 +12,6 @@ import {
   Paperclip,
   Plus,
   Search,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -119,9 +118,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
         throw new Error(data.error || 'Não foi possível carregar as anotações.');
       setNotes(data.notes);
       setSelectedId((current) =>
-        data.notes.some((note: QuickNote) => note.id === current)
-          ? current
-          : data.notes[0]?.id || ''
+        data.notes.some((note: QuickNote) => note.id === current) ? current : ''
       );
     } catch (error) {
       console.error('Erro ao carregar anotações:', error);
@@ -131,6 +128,8 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
 
   useEffect(() => {
     if (!isOpen) return;
+    setSelectedId('');
+    setErrorMessage('');
     setIsLoading(true);
     void loadNotes().finally(() => setIsLoading(false));
   }, [isOpen, loadNotes]);
@@ -384,7 +383,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
         throw new Error(data.error || 'Não foi possível excluir a anotação.');
       const remaining = notes.filter((note) => note.id !== selectedId);
       setNotes(remaining);
-      setSelectedId(remaining[0]?.id || '');
+      setSelectedId('');
     } catch (error) {
       console.error('Erro ao excluir anotação:', error);
       setErrorMessage(error instanceof Error ? error.message : 'Erro ao excluir anotação.');
@@ -502,7 +501,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
             )}
           </div>
           <div className="border-t border-white/[0.07] p-4 text-[11px] text-slate-500">
-            Salvas localmente neste computador
+            Sincronizadas no Google Drive privado
           </div>
         </aside>
 
@@ -530,19 +529,23 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
               </div>
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold">
-                  {isVoiceDraftVisible ? 'Anotação por voz' : activeNote?.title || 'Nova anotação'}
-                </p>
-                <p className="mt-0.5 text-xs text-slate-500">
                   {isVoiceDraftVisible
-                    ? isCapturePromptPending
-                      ? 'Preparando a captura por voz'
-                      : isCapturing
-                        ? 'Capturando uma nova anotação'
-                        : 'Rascunho aguardando salvamento'
-                    : activeNote
-                      ? `Editada ${formatDate(activeNote.updatedAt)}`
-                      : 'Captura rápida e segura'}
+                    ? 'Anotação por voz'
+                    : activeNote?.title || 'Nenhuma anotação aberta'}
                 </p>
+                {(isVoiceDraftVisible || activeNote) && (
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    {isVoiceDraftVisible
+                      ? isCapturePromptPending
+                        ? 'Preparando a captura por voz'
+                        : isCapturing
+                          ? 'Capturando uma nova anotação'
+                          : 'Rascunho aguardando salvamento'
+                      : activeNote
+                        ? `Editada ${formatDate(activeNote.updatedAt)}`
+                        : ''}
+                  </p>
+                )}
               </div>
               {isCapturing && (
                 <span className="hidden items-center gap-1.5 rounded-full border border-rose-400/20 bg-rose-400/10 px-2.5 py-1 text-[10px] font-medium text-rose-300 sm:inline-flex">
@@ -681,23 +684,16 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
                   )}
                 </>
               ) : (
-                <div className="flex min-h-[330px] flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-white/[0.015] px-6 text-center">
-                  <div className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-amber-300/10 text-amber-300">
-                    <Sparkles className="size-6" />
-                  </div>
-                  <p className="text-sm font-medium text-slate-200">
-                    Pronto para capturar suas ideias
-                  </p>
-                  <p className="mt-2 max-w-sm text-xs leading-relaxed text-slate-500">
-                    Fale com o JARVIS para registrar uma anotação ou crie uma nova para escrever e
-                    anexar arquivos.
-                  </p>
+                <div className="flex min-h-[330px] items-center justify-center">
                   <button
                     type="button"
                     onClick={() => void handleCreateNote()}
-                    className="mt-5 inline-flex items-center gap-2 rounded-xl bg-amber-300 px-4 py-2.5 text-xs font-semibold text-[#17130b] transition hover:bg-amber-200"
+                    disabled={isSaving}
+                    title="Criar anotação"
+                    aria-label="Criar anotação"
+                    className="flex size-14 items-center justify-center rounded-2xl bg-amber-300/10 text-amber-300 transition hover:bg-amber-300/20 disabled:opacity-50"
                   >
-                    <Plus className="size-4" /> Criar anotação
+                    <Plus className="size-7" />
                   </button>
                 </div>
               )}
@@ -749,7 +745,7 @@ export function QuickNotesPanel({ isOpen, onClose }: QuickNotesPanelProps) {
             </div>
             <div className="flex items-center gap-3">
               <span className="hidden text-[10px] text-slate-500 sm:inline">
-                <Archive className="mr-1 inline size-3" /> Armazenamento local
+                <Archive className="mr-1 inline size-3" /> Google Drive privado
               </span>
               {activeNote && !isVoiceDraftVisible && (
                 <button
