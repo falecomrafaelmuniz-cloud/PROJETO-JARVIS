@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRight,
   ArrowUpRight,
   BookOpen,
   ExternalLink,
@@ -15,6 +16,7 @@ import {
 import type { ReceivedMessage } from '@livekit/components-react';
 import { useRoomContext } from '@livekit/components-react';
 import { MessageResponse } from '@/components/ai-elements/message';
+import type { LearningImage } from '@/lib/learning-images';
 import { cn } from '@/lib/shadcn/utils';
 
 interface LearningPanelProps {
@@ -30,6 +32,9 @@ export function LearningPanel({ isOpen, messages, onClose }: LearningPanelProps)
   const [requestStartedAt, setRequestStartedAt] = useState<number | null>(null);
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState('');
+  const [images, setImages] = useState<LearningImage[]>([]);
+  const [imagesLoading, setImagesLoading] = useState(false);
+  const [imagesError, setImagesError] = useState('');
 
   const explanationMessages = useMemo(
     () =>
@@ -45,6 +50,58 @@ export function LearningPanel({ isOpen, messages, onClose }: LearningPanelProps)
   useEffect(() => {
     if (explanationMessages.length > 0) setIsSending(false);
   }, [explanationMessages.length]);
+
+  const visualSteps = useMemo(
+    () =>
+      explanationMessages
+        .flatMap((message) =>
+          Array.from(message.message.matchAll(/^#{1,3}\s+(.+?)\s*#*\s*$/gm), (match) =>
+            match[1].replace(/\*\*/g, '').trim()
+          )
+        )
+        .filter(Boolean)
+        .slice(0, 5),
+    [explanationMessages]
+  );
+
+  useEffect(() => {
+    if (!activeTopic) {
+      setImages([]);
+      setImagesError('');
+      return;
+    }
+
+    const controller = new AbortController();
+    setImages([]);
+    setImagesError('');
+    setImagesLoading(true);
+
+    fetch(`/api/learning/images?topic=${encodeURIComponent(activeTopic)}`, {
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const result = (await response.json()) as {
+          ok?: boolean;
+          error?: string;
+          images?: LearningImage[];
+        };
+        if (!response.ok || !result.ok || !Array.isArray(result.images)) {
+          throw new Error(result.error || 'Não foi possível carregar as imagens.');
+        }
+        setImages(result.images);
+      })
+      .catch((imageError: unknown) => {
+        if (controller.signal.aborted) return;
+        console.error('Falha ao carregar imagens da aula:', imageError);
+        setImagesError('Não foi possível carregar imagens para este assunto.');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setImagesLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [activeTopic]);
 
   const searchTerm = encodeURIComponent(activeTopic);
   const resources = [
@@ -77,7 +134,7 @@ export function LearningPanel({ isOpen, messages, onClose }: LearningPanelProps)
       `Quero aprender sobre: ${trimmedTopic}.`,
       'Explique em português brasileiro, de forma brilhante, clara e envolvente, como uma narrativa visual contínua.',
       'Cubra o essencial com precisão e rapidez: comece com uma ideia surpreendente, explique como funciona em etapas conectadas, use uma analogia concreta e mostre por que isso importa no mundo real.',
-      'Organize em no máximo 5 seções curtas com títulos. Prefira frases diretas e exemplos visuais que eu consiga imaginar.',
+      'Organize em no máximo 5 seções curtas, cada uma com título Markdown começando por ##. Faça os títulos seguirem a progressão lógica da explicação. Prefira frases diretas e exemplos visuais que eu consiga imaginar.',
       'Não faça perguntas, não inclua pausas interativas, exercícios, desafios ou quiz. Não peça que eu responda nada.',
       'Conclua com uma síntese curta. Se o assunto for amplo, priorize os conceitos fundamentais sem fingir que esgotou o tema.',
     ].join(' ');
@@ -192,6 +249,25 @@ export function LearningPanel({ isOpen, messages, onClose }: LearningPanelProps)
 
               {explanationMessages.length > 0 ? (
                 <div className="space-y-5 border-l border-cyan-300/20 pl-5 sm:pl-7">
+                  {visualSteps.length > 1 && (
+                    <section className="mb-6 rounded-2xl border border-cyan-300/15 bg-cyan-300/[0.04] p-4">
+                      <p className="mb-3 text-[10px] font-bold tracking-[0.18em] text-cyan-200 uppercase">
+                        Mapa da explicação
+                      </p>
+                      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                        {visualSteps.map((step, index) => (
+                          <React.Fragment key={`${step}-${index}`}>
+                            <span className="shrink-0 rounded-xl border border-cyan-200/20 bg-slate-950/70 px-3 py-2 text-xs font-medium text-zinc-100">
+                              {step}
+                            </span>
+                            {index < visualSteps.length - 1 && (
+                              <ArrowRight className="size-4 shrink-0 text-cyan-300" />
+                            )}
+                          </React.Fragment>
+                        ))}
+                      </div>
+                    </section>
+                  )}
                   {explanationMessages.map((message, index) => (
                     <article
                       key={message.id}
@@ -235,10 +311,65 @@ export function LearningPanel({ isOpen, messages, onClose }: LearningPanelProps)
 
           <aside className="border-t border-white/10 bg-white/[0.025] p-5 sm:p-6 lg:border-t-0 lg:border-l">
             <p className="text-[11px] font-bold tracking-[0.18em] text-zinc-400 uppercase">
-              Continue explorando
+              Imagens da aula
             </p>
             <p className="mt-2 text-xs leading-5 text-zinc-500">
-              Abra imagens, vídeos e outras fontes sobre o assunto quando quiser.
+              Referências visuais relacionadas ao assunto, com autoria e licença na fonte.
+            </p>
+            {imagesLoading && (
+              <div className="mt-4 flex items-center gap-2 rounded-xl border border-white/[0.08] bg-black/20 p-3 text-xs text-zinc-400">
+                <LoaderCircle className="size-4 animate-spin text-cyan-200" />
+                Buscando imagens…
+              </div>
+            )}
+            {imagesError && (
+              <p
+                role="status"
+                className="mt-4 rounded-xl border border-amber-300/15 bg-amber-300/[0.06] p-3 text-xs leading-5 text-amber-100/80"
+              >
+                {imagesError} Você ainda pode abrir a busca de imagens abaixo.
+              </p>
+            )}
+            {!imagesLoading && !imagesError && activeTopic && images.length === 0 && (
+              <p className="mt-4 rounded-xl border border-white/[0.08] bg-black/20 p-3 text-xs leading-5 text-zinc-400">
+                Nenhuma imagem encontrada para este assunto.
+              </p>
+            )}
+            {images.length > 0 && (
+              <div className="mt-4 grid gap-3">
+                {images.map((image) => (
+                  <a
+                    key={image.id}
+                    href={image.pageUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="group overflow-hidden rounded-2xl border border-white/[0.08] bg-black/25 transition hover:border-cyan-300/25"
+                  >
+                    <img
+                      src={image.thumbnailUrl}
+                      alt={image.title}
+                      loading="lazy"
+                      decoding="async"
+                      className="h-28 w-full bg-black/40 object-cover transition duration-500 group-hover:scale-[1.03]"
+                    />
+                    <span className="block p-3">
+                      <span className="line-clamp-2 block text-xs font-semibold text-zinc-200">
+                        {image.title}
+                      </span>
+                      <span className="mt-1 block truncate text-[10px] text-zinc-500">
+                        {image.artist} · {image.license}
+                      </span>
+                      <span className="mt-2 flex items-center gap-1 text-[10px] font-medium text-cyan-200">
+                        Ver fonte e licença <ExternalLink className="size-3" />
+                      </span>
+                    </span>
+                  </a>
+                ))}
+              </div>
+            )}
+
+            <p className="mt-6 border-t border-white/[0.08] pt-5 text-[11px] font-bold tracking-[0.18em] text-zinc-400 uppercase">
+              Continue explorando
             </p>
             {activeTopic ? (
               <div className="mt-5 space-y-2">
