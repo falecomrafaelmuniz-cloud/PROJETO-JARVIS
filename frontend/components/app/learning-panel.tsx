@@ -1,0 +1,288 @@
+'use client';
+
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowUpRight,
+  BookOpen,
+  ExternalLink,
+  Image,
+  LoaderCircle,
+  Search,
+  Sparkles,
+  Video,
+  X,
+} from 'lucide-react';
+import type { ReceivedMessage } from '@livekit/components-react';
+import { useRoomContext } from '@livekit/components-react';
+import { MessageResponse } from '@/components/ai-elements/message';
+import { cn } from '@/lib/shadcn/utils';
+
+interface LearningPanelProps {
+  isOpen: boolean;
+  messages: ReceivedMessage[];
+  onClose: () => void;
+}
+
+export function LearningPanel({ isOpen, messages, onClose }: LearningPanelProps) {
+  const room = useRoomContext();
+  const [topic, setTopic] = useState('');
+  const [activeTopic, setActiveTopic] = useState('');
+  const [requestStartedAt, setRequestStartedAt] = useState<number | null>(null);
+  const [isSending, setIsSending] = useState(false);
+  const [error, setError] = useState('');
+
+  const explanationMessages = useMemo(
+    () =>
+      messages.filter(
+        (message) =>
+          !message.from?.isLocal &&
+          requestStartedAt !== null &&
+          new Date(message.timestamp).getTime() >= requestStartedAt
+      ),
+    [messages, requestStartedAt]
+  );
+
+  useEffect(() => {
+    if (explanationMessages.length > 0) setIsSending(false);
+  }, [explanationMessages.length]);
+
+  const searchTerm = encodeURIComponent(activeTopic);
+  const resources = [
+    {
+      label: 'Imagens',
+      description: 'Veja fotos e diagramas',
+      href: `https://www.google.com/search?tbm=isch&q=${searchTerm}`,
+      icon: Image,
+    },
+    {
+      label: 'Vídeos',
+      description: 'Explore animações e documentários',
+      href: `https://www.youtube.com/results?search_query=${searchTerm}`,
+      icon: Video,
+    },
+    {
+      label: 'Fontes',
+      description: 'Encontre outras explicações',
+      href: `https://www.google.com/search?q=${searchTerm}`,
+      icon: Search,
+    },
+  ];
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmedTopic = topic.trim();
+    if (!trimmedTopic || isSending) return;
+
+    const prompt = [
+      `Quero aprender sobre: ${trimmedTopic}.`,
+      'Explique em português brasileiro, de forma brilhante, clara e envolvente, como uma narrativa visual contínua.',
+      'Cubra o essencial com precisão e rapidez: comece com uma ideia surpreendente, explique como funciona em etapas conectadas, use uma analogia concreta e mostre por que isso importa no mundo real.',
+      'Organize em no máximo 5 seções curtas com títulos. Prefira frases diretas e exemplos visuais que eu consiga imaginar.',
+      'Não faça perguntas, não inclua pausas interativas, exercícios, desafios ou quiz. Não peça que eu responda nada.',
+      'Conclua com uma síntese curta. Se o assunto for amplo, priorize os conceitos fundamentais sem fingir que esgotou o tema.',
+    ].join(' ');
+
+    setActiveTopic(trimmedTopic);
+    setRequestStartedAt(Date.now());
+    setError('');
+    setIsSending(true);
+
+    try {
+      await room.localParticipant.sendText(prompt, { topic: 'lk.chat' });
+    } catch (sendError) {
+      console.error('Falha ao iniciar explicação do JARVIS:', sendError);
+      setIsSending(false);
+      setError('Não consegui enviar o assunto ao JARVIS. Verifique a conexão e tente novamente.');
+    }
+  }
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="pointer-events-auto fixed inset-2 z-[1100] flex items-center justify-center sm:inset-5">
+      <button
+        type="button"
+        aria-label="Fechar área Aprender"
+        className="absolute inset-0 bg-black/75 backdrop-blur-md"
+        onClick={onClose}
+      />
+      <section
+        aria-label="Aprender com o JARVIS"
+        className="relative flex h-full max-h-[900px] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-cyan-400/20 bg-[#080d18] text-zinc-100 shadow-[0_30px_120px_rgba(0,0,0,0.8)]"
+      >
+        <header className="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-5 py-4 sm:px-7">
+          <div className="flex items-center gap-3">
+            <div className="flex size-10 items-center justify-center rounded-2xl border border-cyan-300/25 bg-cyan-400/10 text-cyan-200">
+              <BookOpen className="size-5" />
+            </div>
+            <div>
+              <p className="text-sm font-bold tracking-wide">JARVIS / APRENDER</p>
+              <p className="text-xs text-zinc-400">
+                Uma explicação contínua, visual e sem interrupções
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar"
+            className="rounded-xl border border-white/10 p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white"
+          >
+            <X className="size-4" />
+          </button>
+        </header>
+
+        <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_290px]">
+          <main className="flex min-h-0 flex-col overflow-y-auto">
+            <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-5 py-8 sm:px-9 sm:py-10">
+              <div className="mb-7">
+                <p className="mb-3 flex items-center gap-2 text-[11px] font-bold tracking-[0.22em] text-cyan-300 uppercase">
+                  <Sparkles className="size-4" />
+                  Curiosidade em movimento
+                </p>
+                <h1 className="max-w-2xl text-3xl leading-tight font-semibold tracking-tight sm:text-4xl">
+                  Um assunto. Uma explicação que fica.
+                </h1>
+                <p className="mt-3 max-w-xl text-sm leading-6 text-zinc-400">
+                  Diga o que quer entender. O JARVIS conecta as ideias e conta a história sem
+                  testes, pausas ou desvios.
+                </p>
+              </div>
+
+              <form onSubmit={handleSubmit} className="mb-8 flex gap-2">
+                <input
+                  value={topic}
+                  onChange={(event) => setTopic(event.target.value)}
+                  placeholder="Ex.: como funciona um buraco negro?"
+                  aria-label="Assunto que deseja aprender"
+                  className="min-w-0 flex-1 rounded-2xl border border-white/10 bg-white/[0.05] px-4 py-3.5 text-sm text-white transition outline-none placeholder:text-zinc-500 focus:border-cyan-300/50 focus:bg-white/[0.08]"
+                />
+                <button
+                  type="submit"
+                  disabled={!topic.trim() || isSending}
+                  className={cn(
+                    'flex shrink-0 items-center gap-2 rounded-2xl bg-cyan-300 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-200 disabled:cursor-not-allowed disabled:opacity-50'
+                  )}
+                >
+                  {isSending ? (
+                    <LoaderCircle className="size-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="size-4" />
+                  )}
+                  <span className="hidden sm:inline">Explicar</span>
+                </button>
+              </form>
+
+              {error && (
+                <p
+                  role="alert"
+                  className="mb-5 rounded-xl border border-rose-400/20 bg-rose-400/10 px-4 py-3 text-sm text-rose-200"
+                >
+                  {error}
+                </p>
+              )}
+
+              {activeTopic && (
+                <div className="mb-5 flex items-center gap-2 text-xs font-medium tracking-wider text-zinc-400 uppercase">
+                  <span className="size-1.5 rounded-full bg-cyan-300 shadow-[0_0_10px_#67e8f9]" />
+                  Explicando:{' '}
+                  <span className="tracking-normal text-zinc-200 normal-case">{activeTopic}</span>
+                </div>
+              )}
+
+              {explanationMessages.length > 0 ? (
+                <div className="space-y-5 border-l border-cyan-300/20 pl-5 sm:pl-7">
+                  {explanationMessages.map((message, index) => (
+                    <article
+                      key={message.id}
+                      className="animate-in fade-in slide-in-from-bottom-2 duration-500"
+                    >
+                      {index === 0 && (
+                        <p className="mb-3 text-[10px] font-bold tracking-[0.2em] text-cyan-300 uppercase">
+                          A explicação
+                        </p>
+                      )}
+                      <div className="prose prose-invert prose-headings:mb-3 prose-headings:mt-7 prose-headings:text-white prose-strong:text-cyan-100 prose-a:text-cyan-200 max-w-none text-[15px] leading-7 text-zinc-200">
+                        <MessageResponse>{message.message}</MessageResponse>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex min-h-52 flex-1 flex-col items-center justify-center rounded-3xl border border-dashed border-white/10 bg-[radial-gradient(ellipse_at_center,rgba(34,211,238,0.08),transparent_70%)] px-6 text-center">
+                  <div className="relative mb-5 flex size-16 items-center justify-center rounded-full border border-cyan-300/20 bg-cyan-300/[0.06]">
+                    <span className="absolute inset-0 animate-ping rounded-full border border-cyan-300/20" />
+                    {isSending ? (
+                      <LoaderCircle className="size-6 animate-spin text-cyan-200" />
+                    ) : (
+                      <Sparkles className="size-6 text-cyan-200" />
+                    )}
+                  </div>
+                  <p className="text-sm font-semibold text-zinc-200">
+                    {isSending
+                      ? 'Preparando sua explicação…'
+                      : 'Sua próxima descoberta começa aqui'}
+                  </p>
+                  <p className="mt-2 max-w-sm text-xs leading-5 text-zinc-500">
+                    {isSending
+                      ? 'O JARVIS está organizando as ideias para explicar com clareza.'
+                      : 'A resposta aparece nesta tela e também é narrada pelo JARVIS.'}
+                  </p>
+                </div>
+              )}
+            </div>
+          </main>
+
+          <aside className="border-t border-white/10 bg-white/[0.025] p-5 sm:p-6 lg:border-t-0 lg:border-l">
+            <p className="text-[11px] font-bold tracking-[0.18em] text-zinc-400 uppercase">
+              Continue explorando
+            </p>
+            <p className="mt-2 text-xs leading-5 text-zinc-500">
+              Abra imagens, vídeos e outras fontes sobre o assunto quando quiser.
+            </p>
+            {activeTopic ? (
+              <div className="mt-5 space-y-2">
+                {resources.map(({ label, description, href, icon: Icon }) => (
+                  <a
+                    key={label}
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="group flex items-center gap-3 rounded-2xl border border-white/[0.08] bg-black/20 p-3 transition hover:border-cyan-300/25 hover:bg-cyan-300/[0.06]"
+                  >
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-cyan-200">
+                      <Icon className="size-4" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold text-zinc-200">{label}</span>
+                      <span className="block truncate text-[11px] text-zinc-500">
+                        {description}
+                      </span>
+                    </span>
+                    <ExternalLink className="size-3.5 text-zinc-600 transition group-hover:text-cyan-200" />
+                  </a>
+                ))}
+              </div>
+            ) : (
+              <div className="mt-5 rounded-2xl border border-white/[0.08] bg-black/20 p-4">
+                <ArrowUpRight className="mb-3 size-4 text-cyan-200" />
+                <p className="text-xs leading-5 text-zinc-400">
+                  Os atalhos para fotos, vídeos e pesquisa aparecem aqui junto com o assunto da
+                  aula.
+                </p>
+              </div>
+            )}
+            <div className="mt-6 border-t border-white/[0.08] pt-5">
+              <p className="text-[10px] font-bold tracking-[0.18em] text-zinc-500 uppercase">
+                O ritmo
+              </p>
+              <p className="mt-2 text-xs leading-5 text-zinc-400">
+                Ideia central, funcionamento, exemplo e contexto — costurados numa única explicação.
+              </p>
+            </div>
+          </aside>
+        </div>
+      </section>
+    </div>
+  );
+}

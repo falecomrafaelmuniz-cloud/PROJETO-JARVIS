@@ -47,6 +47,7 @@ import { BriefingPanel } from '@/components/app/briefing-panel';
 import { AcoesPanel } from '@/components/app/acoes-panel';
 import { SpecialistsPanel } from '@/components/app/specialists-panel';
 import { QuickNotesPanel } from '@/components/app/quick-notes-panel';
+import { LearningPanel } from '@/components/app/learning-panel';
 import { VoiceSettingsModal } from '@/components/app/voice-selector';
 import type { JarvisVoiceConfig } from '@/lib/jarvis-voices';
 import { useDraggableFloating } from '@/hooks/use-draggable-floating';
@@ -317,6 +318,7 @@ export const SessionView = ({
   const { state: agentState } = useVoiceAssistant();
   const { messages } = useSessionMessages(session);
   const [chatOpen, setChatOpen] = useState(false);
+  const [learningOpen, setLearningOpen] = useState(false);
   const [quickNotesOpen, setQuickNotesOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [dataSourcesOpen, setDataSourcesOpen] = useState(false);
@@ -1111,6 +1113,9 @@ export const SessionView = ({
         case 'chat':
           setChatOpen((prev) => !prev);
           break;
+        case 'learning':
+          setLearningOpen((prev) => !prev);
+          break;
         case 'notes':
           setQuickNotesOpen((prev) => !prev);
           break;
@@ -1556,6 +1561,11 @@ export const SessionView = ({
         isOpen={!isOrbMode && hudPanels.specialists}
         onClose={() => toggleHudPanel('specialists')}
       />
+      <LearningPanel
+        isOpen={!isOrbMode && learningOpen}
+        messages={messages}
+        onClose={() => setLearningOpen(false)}
+      />
 
       {/* Menu Lateral Único de Navegação */}
       <JarvisSidebar
@@ -1566,6 +1576,7 @@ export const SessionView = ({
         dataSourcesOpen={dataSourcesOpen}
         memoriesOpen={memoriesOpen}
         chatOpen={chatOpen}
+        learningOpen={learningOpen}
         notesOpen={quickNotesOpen}
         isOrbMode={isOrbMode}
         themeHex={themeHex}

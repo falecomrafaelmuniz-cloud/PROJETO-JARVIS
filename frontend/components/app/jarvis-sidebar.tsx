@@ -5,6 +5,7 @@ import {
   Activity,
   BarChart3,
   Bell,
+  BookOpen,
   Bot,
   Brain,
   ChevronLeft,
@@ -46,6 +47,7 @@ export interface JarvisSidebarProps {
   dataSourcesOpen?: boolean;
   memoriesOpen?: boolean;
   chatOpen?: boolean;
+  learningOpen?: boolean;
   notesOpen?: boolean;
   isOrbMode?: boolean;
   themeHex?: string;
@@ -106,6 +108,7 @@ export function JarvisSidebar({
   dataSourcesOpen = false,
   memoriesOpen = false,
   chatOpen = false,
+  learningOpen = false,
   notesOpen = false,
   isOrbMode = false,
   themeHex = DEFAULT_JARVIS_THEME_HEX,
@@ -195,6 +198,13 @@ export function JarvisSidebar({
               subtitle="Conversar e enviar comandos"
               active={chatOpen}
               onClick={() => onSelectAction('chat')}
+            />
+            <SidebarItem
+              icon={BookOpen}
+              label="Aprender"
+              subtitle="Explicações visuais e contínuas"
+              active={learningOpen}
+              onClick={() => onSelectAction('learning')}
             />
             <SidebarItem
               icon={StickyNote}
