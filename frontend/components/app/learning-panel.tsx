@@ -237,7 +237,8 @@ export function LearningPanel({ isOpen, messages, isAgentBusy, onClose }: Learni
       {...dragHandlers}
       title="Arraste pela barra superior para mover · Puxe qualquer borda ou canto para redimensionar"
       className={cn(
-        'pointer-events-auto fixed top-10 left-1/2 z-40 flex h-[calc(100vh-96px)] max-h-[900px] w-[96vw] max-w-6xl -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-cyan-500/35 bg-zinc-950/95 text-zinc-100 shadow-[0_24px_70px_rgba(0,0,0,0.92)] backdrop-blur-xl transition-shadow',
+        'pointer-events-auto fixed top-10 left-1/2 z-40 flex w-[96vw] max-w-6xl -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-cyan-500/35 bg-zinc-950/95 text-zinc-100 shadow-[0_24px_70px_rgba(0,0,0,0.92)] backdrop-blur-xl transition-shadow',
+        !minimized && 'h-[calc(100vh-96px)] max-h-[900px]',
         (isDragging || isResizingEdge) && 'border-cyan-300/75 ring-2 ring-cyan-400/75'
       )}
     >
