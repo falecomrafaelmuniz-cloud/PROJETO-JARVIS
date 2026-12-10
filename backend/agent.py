@@ -7323,6 +7323,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         description=(
             "Abre, fecha ou alterna QUALQUER painel visual, superfície interna ou controle do HUD do JARVIS na tela. "
             "Use OBRIGATORIAMENTE sempre que o usuário pedir para abrir/fechar/alternar qualquer parte do sistema do JARVIS: "
+            "'aprender' (painel de aulas contínuas narradas com imagens e mapa visual), "
             "'whatsapp', 'clinica', 'especialistas' (Painel de Especialistas, Aprendizado e Sites), 'powerhub', 'videos', "
             "'antigravity', 'arquivos' (Central de Arquivos / Notebooks), 'lembretes', 'automacoes', 'email', 'sistema', "
             "'anotações' (captura rápida de ideias por voz), "
@@ -7400,6 +7401,11 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             return f"Caderno '{nb_nome}' aberto na tela com sucesso."
 
         mapa = {
+            "aprender": ("learning", "Painel Aprender"),
+            "aprendizado": ("learning", "Painel Aprender"),
+            "aprendizagem": ("learning", "Painel Aprender"),
+            "aula": ("learning", "Painel Aprender"),
+            "learning": ("learning", "Painel Aprender"),
             "anotacoes": ("notes", "Painel de Anotações"),
             "anotações": ("notes", "Painel de Anotações"),
             "anotação": ("notes", "Painel de Anotações"),

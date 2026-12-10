@@ -202,7 +202,7 @@ export function JarvisSidebar({
             <SidebarItem
               icon={BookOpen}
               label="Aprender"
-              subtitle="Explicações visuais e contínuas"
+              subtitle="Aulas com voz, imagens e mapa visual"
               active={learningOpen}
               onClick={() => onSelectAction('learning')}
             />

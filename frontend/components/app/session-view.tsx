@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { LayoutGrid, MessageCircle, Sparkles } from 'lucide-react';
+import { BookOpen, LayoutGrid, MessageCircle, Sparkles } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   useRemoteParticipants,
@@ -66,7 +66,6 @@ import {
   saveJarvisThemeHex,
 } from '@/lib/jarvis-theme';
 import { cn } from '@/lib/shadcn/utils';
-import { X } from 'lucide-react';
 import { Shimmer } from '../ai-elements/shimmer';
 
 const MotionBottom = motion.create('div');
@@ -767,6 +766,14 @@ export const SessionView = ({
           if (['sidebar', 'menu', 'menu_lateral', 'navegacao', 'navegação'].includes(target)) {
             exitOrbForPanel();
             setSidebarOpen((prev) => (action === 'open' ? true : action === 'close' ? false : !prev));
+            return;
+          }
+
+          if (['learning', 'aprender', 'aprendizado', 'aprendizagem', 'aula'].includes(target)) {
+            exitOrbForPanel();
+            setLearningOpen((prev) =>
+              action === 'open' ? true : action === 'close' ? false : !prev
+            );
             return;
           }
 
@@ -1762,6 +1769,22 @@ export const SessionView = ({
               onIsChatOpenChange={setChatOpen}
               extraControls={
                 <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-no-drag="true"
+                    title="Abrir/Fechar painel Aprender"
+                    aria-label="Aprender"
+                    onClick={() => setLearningOpen((prev) => !prev)}
+                    className={cn(
+                      'inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition cursor-pointer',
+                      learningOpen
+                        ? 'border-cyan-300/70 bg-cyan-400/20 text-cyan-100 shadow-[0_0_16px_rgba(34,211,238,0.2)]'
+                        : 'border-cyan-400/30 bg-cyan-400/10 text-cyan-200 hover:border-cyan-300/60 hover:bg-cyan-400/20'
+                    )}
+                  >
+                    <BookOpen className="size-3.5" />
+                    <span className="hidden sm:inline">Aprender</span>
+                  </button>
                   <button
                     type="button"
                     data-no-drag="true"
