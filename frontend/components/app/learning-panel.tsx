@@ -83,7 +83,10 @@ function resolveImageSearchTopic(topic: string, explanation: string) {
 
 export function LearningPanel({ isOpen, messages, isAgentBusy, onClose }: LearningPanelProps) {
   const room = useRoomContext();
-  const [minimized, toggleMinimized] = usePanelMinimized('jarvis-panel-min-learning-v1', false);
+  const [minimized, toggleMinimized, setMinimized] = usePanelMinimized(
+    'jarvis-panel-min-learning-v1',
+    false
+  );
   const {
     style: dragStyle,
     isDragging,
@@ -118,6 +121,10 @@ export function LearningPanel({ isOpen, messages, isAgentBusy, onClose }: Learni
     () => resolveImageSearchTopic(activeTopic, explanationText),
     [activeTopic, explanationText]
   );
+
+  useEffect(() => {
+    if (isOpen) setMinimized(false);
+  }, [isOpen, setMinimized]);
 
   useEffect(() => {
     if (explanationMessages.length > 0) setIsSending(false);
