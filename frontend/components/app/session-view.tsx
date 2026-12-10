@@ -1571,6 +1571,7 @@ export const SessionView = ({
       <LearningPanel
         isOpen={!isOrbMode && learningOpen}
         messages={messages}
+        isAgentBusy={agentState === 'thinking' || agentState === 'speaking'}
         onClose={() => setLearningOpen(false)}
       />
 

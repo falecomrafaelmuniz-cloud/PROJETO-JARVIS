@@ -11,22 +11,85 @@ import {
   Search,
   Sparkles,
   Video,
-  X,
 } from 'lucide-react';
 import type { ReceivedMessage } from '@livekit/components-react';
 import { useRoomContext } from '@livekit/components-react';
 import { MessageResponse } from '@/components/ai-elements/message';
+import { PanelHeaderControls, usePanelMinimized } from '@/components/app/panel-header-controls';
+import { useDraggableFloating } from '@/hooks/use-draggable-floating';
 import type { LearningImage } from '@/lib/learning-images';
 import { cn } from '@/lib/shadcn/utils';
 
 interface LearningPanelProps {
   isOpen: boolean;
   messages: ReceivedMessage[];
+  isAgentBusy: boolean;
   onClose: () => void;
 }
 
-export function LearningPanel({ isOpen, messages, onClose }: LearningPanelProps) {
+function normalizeSearchWord(word: string) {
+  return word
+    .toLocaleLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function isOneEditApart(first: string, second: string) {
+  if (Math.abs(first.length - second.length) > 1 || first === second) return false;
+
+  let firstIndex = 0;
+  let secondIndex = 0;
+  let edits = 0;
+  while (firstIndex < first.length && secondIndex < second.length) {
+    if (first[firstIndex] === second[secondIndex]) {
+      firstIndex += 1;
+      secondIndex += 1;
+      continue;
+    }
+
+    edits += 1;
+    if (edits > 1) return false;
+    if (first.length === second.length) {
+      firstIndex += 1;
+      secondIndex += 1;
+    } else if (first.length > second.length) {
+      firstIndex += 1;
+    } else {
+      secondIndex += 1;
+    }
+  }
+
+  return edits + Number(firstIndex < first.length || secondIndex < second.length) === 1;
+}
+
+function resolveImageSearchTopic(topic: string, explanation: string) {
+  const responseWords = explanation.match(/[A-Za-z0-9À-ÿ]+/g) ?? [];
+  return topic.replace(/[A-Za-z0-9À-ÿ]+/g, (word) => {
+    const normalizedWord = normalizeSearchWord(word);
+    if (normalizedWord.length < 6) return word;
+
+    const correction = responseWords.find((candidate) => {
+      const normalizedCandidate = normalizeSearchWord(candidate);
+      return (
+        normalizedCandidate.length >= 6 &&
+        normalizedCandidate[0] === normalizedWord[0] &&
+        candidate[0] === candidate[0].toLocaleUpperCase() &&
+        isOneEditApart(normalizedWord, normalizedCandidate)
+      );
+    });
+    return correction ?? word;
+  });
+}
+
+export function LearningPanel({ isOpen, messages, isAgentBusy, onClose }: LearningPanelProps) {
   const room = useRoomContext();
+  const [minimized, toggleMinimized] = usePanelMinimized('jarvis-panel-min-learning-v1', false);
+  const {
+    style: dragStyle,
+    isDragging,
+    isResizingEdge,
+    dragHandlers,
+  } = useDraggableFloating('jarvis-pos-learning-v1');
   const [topic, setTopic] = useState('');
   const [activeTopic, setActiveTopic] = useState('');
   const [requestStartedAt, setRequestStartedAt] = useState<number | null>(null);
@@ -45,6 +108,15 @@ export function LearningPanel({ isOpen, messages, onClose }: LearningPanelProps)
           new Date(message.timestamp).getTime() >= requestStartedAt
       ),
     [messages, requestStartedAt]
+  );
+
+  const explanationText = useMemo(
+    () => explanationMessages.map((message) => message.message).join('\n'),
+    [explanationMessages]
+  );
+  const imageSearchTopic = useMemo(
+    () => resolveImageSearchTopic(activeTopic, explanationText),
+    [activeTopic, explanationText]
   );
 
   useEffect(() => {
@@ -68,15 +140,17 @@ export function LearningPanel({ isOpen, messages, onClose }: LearningPanelProps)
     if (!activeTopic) {
       setImages([]);
       setImagesError('');
+      setImagesLoading(false);
       return;
     }
+    if (!explanationText.trim() || isAgentBusy) return;
 
     const controller = new AbortController();
     setImages([]);
     setImagesError('');
     setImagesLoading(true);
 
-    fetch(`/api/learning/images?topic=${encodeURIComponent(activeTopic)}`, {
+    fetch(`/api/learning/images?topic=${encodeURIComponent(imageSearchTopic)}`, {
       cache: 'no-store',
       signal: controller.signal,
     })
@@ -101,9 +175,9 @@ export function LearningPanel({ isOpen, messages, onClose }: LearningPanelProps)
       });
 
     return () => controller.abort();
-  }, [activeTopic]);
+  }, [activeTopic, explanationText, imageSearchTopic, isAgentBusy]);
 
-  const searchTerm = encodeURIComponent(activeTopic);
+  const searchTerm = encodeURIComponent(imageSearchTopic || activeTopic);
   const resources = [
     {
       label: 'Imagens',
@@ -156,57 +230,68 @@ export function LearningPanel({ isOpen, messages, onClose }: LearningPanelProps)
   if (!isOpen) return null;
 
   return (
-    <div className="pointer-events-auto fixed inset-2 z-[1100] flex items-center justify-center sm:inset-5">
-      <button
-        type="button"
-        aria-label="Fechar área Aprender"
-        className="absolute inset-0 bg-black/75 backdrop-blur-md"
-        onClick={onClose}
-      />
-      <section
-        aria-label="Aprender com o JARVIS"
-        className="relative flex h-full max-h-[900px] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-cyan-400/20 bg-[#080d18] text-zinc-100 shadow-[0_30px_120px_rgba(0,0,0,0.8)]"
-      >
-        <header className="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-5 py-4 sm:px-7">
-          <div className="flex items-center gap-3">
-            <div className="flex size-10 items-center justify-center rounded-2xl border border-cyan-300/25 bg-cyan-400/10 text-cyan-200">
-              <BookOpen className="size-5" />
+    <section
+      aria-label="Aprender com o JARVIS"
+      style={dragStyle}
+      data-hud-panel="learning"
+      {...dragHandlers}
+      title="Arraste pela barra superior para mover · Puxe qualquer borda ou canto para redimensionar"
+      className={cn(
+        'pointer-events-auto fixed top-10 left-1/2 z-40 flex h-[calc(100vh-96px)] max-h-[900px] w-[96vw] max-w-6xl -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-cyan-500/35 bg-zinc-950/95 text-zinc-100 shadow-[0_24px_70px_rgba(0,0,0,0.92)] backdrop-blur-xl transition-shadow',
+        (isDragging || isResizingEdge) && 'border-cyan-300/75 ring-2 ring-cyan-400/75'
+      )}
+    >
+      <header className="border-b border-cyan-500/20 px-4 py-2.5" data-drag-handle="true">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-cyan-400/45 bg-cyan-500/15 text-cyan-300">
+              <BookOpen className="size-4" />
             </div>
-            <div>
-              <p className="text-sm font-bold tracking-wide">JARVIS / APRENDER</p>
-              <p className="text-xs text-zinc-400">
+            <div className="min-w-0">
+              <p className="text-xs font-bold tracking-wider text-cyan-300 uppercase">
+                JARVIS / APRENDER
+              </p>
+              <p className="truncate text-[11px] text-zinc-400">
                 Uma explicação contínua, visual e sem interrupções
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar"
-            className="rounded-xl border border-white/10 p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white"
+          <PanelHeaderControls
+            minimized={minimized}
+            onToggleMinimize={toggleMinimized}
+            onClose={onClose}
+          />
+        </div>
+      </header>
+
+      {!minimized && (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:grid lg:grid-cols-[minmax(0,1fr)_290px]">
+          <main
+            className="min-h-0 flex-1 overflow-y-auto lg:flex-none"
+            data-no-drag="true"
+            data-scrollable="true"
           >
-            <X className="size-4" />
-          </button>
-        </header>
+            <div className="mx-auto w-full max-w-3xl px-5 py-5 sm:px-7 sm:py-6">
+              {!activeTopic && (
+                <div className="mb-6">
+                  <p className="mb-3 flex items-center gap-2 text-[11px] font-bold tracking-[0.22em] text-cyan-300 uppercase">
+                    <Sparkles className="size-4" />
+                    Curiosidade em movimento
+                  </p>
+                  <h1 className="max-w-2xl text-3xl leading-tight font-semibold tracking-tight sm:text-4xl">
+                    Um assunto. Uma explicação que fica.
+                  </h1>
+                  <p className="mt-3 max-w-xl text-sm leading-6 text-zinc-400">
+                    Diga o que quer entender. O JARVIS conecta as ideias e conta a história sem
+                    testes, pausas ou desvios.
+                  </p>
+                </div>
+              )}
 
-        <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_290px]">
-          <main className="flex min-h-0 flex-col overflow-y-auto">
-            <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-5 py-8 sm:px-9 sm:py-10">
-              <div className="mb-7">
-                <p className="mb-3 flex items-center gap-2 text-[11px] font-bold tracking-[0.22em] text-cyan-300 uppercase">
-                  <Sparkles className="size-4" />
-                  Curiosidade em movimento
-                </p>
-                <h1 className="max-w-2xl text-3xl leading-tight font-semibold tracking-tight sm:text-4xl">
-                  Um assunto. Uma explicação que fica.
-                </h1>
-                <p className="mt-3 max-w-xl text-sm leading-6 text-zinc-400">
-                  Diga o que quer entender. O JARVIS conecta as ideias e conta a história sem
-                  testes, pausas ou desvios.
-                </p>
-              </div>
-
-              <form onSubmit={handleSubmit} className="mb-8 flex gap-2">
+              <form
+                onSubmit={handleSubmit}
+                className="sticky top-0 z-10 mb-5 flex gap-2 border-b border-white/[0.06] bg-zinc-950/95 py-2 backdrop-blur-xl"
+              >
                 <input
                   value={topic}
                   onChange={(event) => setTopic(event.target.value)}
@@ -240,7 +325,7 @@ export function LearningPanel({ isOpen, messages, onClose }: LearningPanelProps)
               )}
 
               {activeTopic && (
-                <div className="mb-5 flex items-center gap-2 text-xs font-medium tracking-wider text-zinc-400 uppercase">
+                <div className="mb-4 flex items-center gap-2 text-xs font-medium tracking-wider text-zinc-400 uppercase">
                   <span className="size-1.5 rounded-full bg-cyan-300 shadow-[0_0_10px_#67e8f9]" />
                   Explicando:{' '}
                   <span className="tracking-normal text-zinc-200 normal-case">{activeTopic}</span>
@@ -248,7 +333,10 @@ export function LearningPanel({ isOpen, messages, onClose }: LearningPanelProps)
               )}
 
               {explanationMessages.length > 0 ? (
-                <div className="space-y-5 border-l border-cyan-300/20 pl-5 sm:pl-7">
+                <div
+                  className="space-y-5 border-l border-cyan-300/20 pl-5 sm:pl-7"
+                  aria-live="polite"
+                >
                   {visualSteps.length > 1 && (
                     <section className="mb-6 rounded-2xl border border-cyan-300/15 bg-cyan-300/[0.04] p-4">
                       <p className="mb-3 text-[10px] font-bold tracking-[0.18em] text-cyan-200 uppercase">
@@ -285,7 +373,7 @@ export function LearningPanel({ isOpen, messages, onClose }: LearningPanelProps)
                   ))}
                 </div>
               ) : (
-                <div className="flex min-h-52 flex-1 flex-col items-center justify-center rounded-3xl border border-dashed border-white/10 bg-[radial-gradient(ellipse_at_center,rgba(34,211,238,0.08),transparent_70%)] px-6 text-center">
+                <div className="flex min-h-52 flex-col items-center justify-center rounded-3xl border border-dashed border-white/10 bg-[radial-gradient(ellipse_at_center,rgba(34,211,238,0.08),transparent_70%)] px-6 text-center">
                   <div className="relative mb-5 flex size-16 items-center justify-center rounded-full border border-cyan-300/20 bg-cyan-300/[0.06]">
                     <span className="absolute inset-0 animate-ping rounded-full border border-cyan-300/20" />
                     {isSending ? (
@@ -309,7 +397,11 @@ export function LearningPanel({ isOpen, messages, onClose }: LearningPanelProps)
             </div>
           </main>
 
-          <aside className="border-t border-white/10 bg-white/[0.025] p-5 sm:p-6 lg:border-t-0 lg:border-l">
+          <aside
+            className="max-h-60 shrink-0 overflow-y-auto border-t border-white/10 bg-white/[0.025] p-4 sm:p-5 lg:max-h-none lg:border-t-0 lg:border-l"
+            data-no-drag="true"
+            data-scrollable="true"
+          >
             <p className="text-[11px] font-bold tracking-[0.18em] text-zinc-400 uppercase">
               Imagens da aula
             </p>
@@ -322,6 +414,21 @@ export function LearningPanel({ isOpen, messages, onClose }: LearningPanelProps)
                 Buscando imagens…
               </div>
             )}
+            {activeTopic && explanationMessages.length === 0 && !imagesLoading && !imagesError && (
+              <p className="mt-4 rounded-xl border border-white/[0.08] bg-black/20 p-3 text-xs leading-5 text-zinc-400">
+                Assim que a explicação chegar, vou buscar imagens relacionadas a ela.
+              </p>
+            )}
+            {activeTopic &&
+              explanationMessages.length > 0 &&
+              isAgentBusy &&
+              !imagesLoading &&
+              !imagesError &&
+              images.length === 0 && (
+                <p className="mt-4 rounded-xl border border-white/[0.08] bg-black/20 p-3 text-xs leading-5 text-zinc-400">
+                  Selecionando imagens com base no que o JARVIS está explicando…
+                </p>
+              )}
             {imagesError && (
               <p
                 role="status"
@@ -330,11 +437,16 @@ export function LearningPanel({ isOpen, messages, onClose }: LearningPanelProps)
                 {imagesError} Você ainda pode abrir a busca de imagens abaixo.
               </p>
             )}
-            {!imagesLoading && !imagesError && activeTopic && images.length === 0 && (
-              <p className="mt-4 rounded-xl border border-white/[0.08] bg-black/20 p-3 text-xs leading-5 text-zinc-400">
-                Nenhuma imagem encontrada para este assunto.
-              </p>
-            )}
+            {!imagesLoading &&
+              !imagesError &&
+              activeTopic &&
+              explanationMessages.length > 0 &&
+              !isAgentBusy &&
+              images.length === 0 && (
+                <p className="mt-4 rounded-xl border border-white/[0.08] bg-black/20 p-3 text-xs leading-5 text-zinc-400">
+                  Nenhuma imagem encontrada para este assunto.
+                </p>
+              )}
             {images.length > 0 && (
               <div className="mt-4 grid gap-3">
                 {images.map((image) => (
@@ -413,7 +525,7 @@ export function LearningPanel({ isOpen, messages, onClose }: LearningPanelProps)
             </div>
           </aside>
         </div>
-      </section>
-    </div>
+      )}
+    </section>
   );
 }
