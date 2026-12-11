@@ -324,18 +324,28 @@ export const SessionView = ({
   const [memoriesOpen, setMemoriesOpen] = useState(false);
   const [hudPanels, setHudPanels] = useState<HudPanelsState>(DEFAULT_HUD_PANELS);
   const hudPanelsRef = useRef<HudPanelsState>(DEFAULT_HUD_PANELS);
-  const [detachedPanelId, setDetachedPanelId] = useState<string | null>(null);
+  const [detachedPanelId, setDetachedPanelId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const id = new URLSearchParams(window.location.search).get('panel')?.trim();
+    if (!id) return null;
+    const supportedStandaloneIds = new Set([
+      'learning',
+      'notes',
+      'data-sources',
+      'memories',
+      'voice',
+    ]);
+    if (
+      !Object.prototype.hasOwnProperty.call(DEFAULT_HUD_PANELS, id) &&
+      !supportedStandaloneIds.has(id)
+    ) return null;
+    return id;
+  });
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const match = window.location.hash.match(/^#panel=([^&]+)/);
-    if (!match) return;
-    let panelId = '';
-    try {
-      panelId = decodeURIComponent(match[1]);
-    } catch {
-      panelId = match[1];
-    }
+    const panelId = new URLSearchParams(window.location.search).get('panel')?.trim();
+    if (!panelId) return;
     const supportedStandaloneIds = new Set([
       'learning',
       'notes',
@@ -351,6 +361,14 @@ export const SessionView = ({
     setDetachedPanelId(id);
     setIsOrbMode(false);
     setSidebarOpen(false);
+    const standaloneTitles: Record<string, string> = {
+      learning: 'Aprender',
+      notes: 'Anotações',
+      'data-sources': 'Central de Integrações',
+      memories: 'Memórias',
+      voice: 'Voz & Estilo',
+    };
+    document.title = `JARVIS - ${standaloneTitles[id] || id}`;
     switch (id) {
       case 'learning':
         setLearningOpen(true);

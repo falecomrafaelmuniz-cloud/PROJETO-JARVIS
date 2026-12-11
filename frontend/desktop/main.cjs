@@ -294,6 +294,12 @@ async function createWindow() {
       title: payload.title ? `JARVIS - ${payload.title}` : 'JARVIS',
       icon: iconPath,
       resizable: true,
+      minimizable: true,
+      maximizable: true,
+      fullscreenable: true,
+      alwaysOnTop: false,
+      transparent: false,
+      frame: true,
       autoHideMenuBar: true,
       webPreferences: {
         nodeIntegration: false,
@@ -312,7 +318,7 @@ async function createWindow() {
       return { action: 'deny' };
     });
 
-    panelWindow.loadURL(`http://localhost:3000/#panel=${encodeURIComponent(panelId)}`);
+    panelWindow.loadURL(`http://localhost:3000/panel?panel=${encodeURIComponent(panelId)}`);
     panelWindow.once('ready-to-show', () => {
       panelWindow.show();
       panelWindow.focus();

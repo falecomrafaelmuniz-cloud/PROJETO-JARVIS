@@ -111,6 +111,7 @@ export function PanelHeaderControls({
     if (!panelEl || !panelId) return;
     const title =
       panelEl.querySelector('[data-panel-title]')?.textContent?.trim() ||
+      panelEl.getAttribute('aria-label')?.trim() ||
       panelId;
     const desktop = (
       window as unknown as {
@@ -145,18 +146,16 @@ export function PanelHeaderControls({
       >
         {maximized ? <Copy className="h-3 w-3" /> : <Square className="h-3 w-3" />}
       </button>
-      {getPanelEl() ? (
-        <button
-          type="button"
-          data-no-drag="true"
-          onClick={handleDetach}
-          title="Abrir em janela livre"
-          aria-label="Abrir em janela livre"
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-300/85 transition hover:bg-cyan-600/30 hover:text-cyan-200 cursor-pointer"
-        >
-          <ExternalLink className="h-3.5 w-3.5" />
-        </button>
-      ) : null}
+      <button
+        type="button"
+        data-no-drag="true"
+        onClick={handleDetach}
+        title="Abrir em janela livre"
+        aria-label="Abrir em janela livre"
+        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-300/85 transition hover:bg-cyan-600/30 hover:text-cyan-200 cursor-pointer"
+      >
+        <ExternalLink className="h-3.5 w-3.5" />
+      </button>
       {onClose ? (
         <button
           type="button"
