@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Copy, ExternalLink, Minus, Square, X } from 'lucide-react';
+import { Copy, Minus, Square, X } from 'lucide-react';
 
 export function usePanelMinimized(storageKey: string, defaultMinimized = false) {
   const [minimized, setMinimized] = useState(defaultMinimized);
@@ -105,25 +105,6 @@ export function PanelHeaderControls({
     onClose?.();
   };
 
-  const handleDetach = () => {
-    const panelEl = getPanelEl();
-    const panelId = panelEl?.dataset.hudPanel;
-    if (!panelEl || !panelId) return;
-    const title =
-      panelEl.querySelector('[data-panel-title]')?.textContent?.trim() ||
-      panelEl.getAttribute('aria-label')?.trim() ||
-      panelId;
-    const desktop = (
-      window as unknown as {
-        jarvisDesktop?: {
-          detachPanel?: (panelId: string, title: string) => Promise<boolean>;
-        };
-      }
-    ).jarvisDesktop;
-    void desktop?.detachPanel?.(panelId, title);
-    handleClose();
-  };
-
   return (
     <div ref={controlsRef} data-no-drag="true" className="ml-auto flex shrink-0 items-center gap-0.5 self-start">
       <button
@@ -145,16 +126,6 @@ export function PanelHeaderControls({
         className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-300/85 transition hover:bg-white/10 hover:text-white cursor-pointer"
       >
         {maximized ? <Copy className="h-3 w-3" /> : <Square className="h-3 w-3" />}
-      </button>
-      <button
-        type="button"
-        data-no-drag="true"
-        onClick={handleDetach}
-        title="Abrir em janela livre"
-        aria-label="Abrir em janela livre"
-        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-300/85 transition hover:bg-cyan-600/30 hover:text-cyan-200 cursor-pointer"
-      >
-        <ExternalLink className="h-3.5 w-3.5" />
       </button>
       {onClose ? (
         <button

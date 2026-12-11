@@ -13,7 +13,6 @@ contextBridge.exposeInMainWorld('jarvisDesktop', {
   moveToMonitor: (target = 'next') => ipcRenderer.invoke('jarvis:move-to-monitor', target),
   getWindowPos: () => ipcRenderer.invoke('jarvis:get-window-pos'),
   moveWindow: (x, y) => ipcRenderer.send('jarvis:move-window', { x, y }),
-  detachPanel: (panelId, title) => ipcRenderer.invoke('jarvis:detach-panel', { panelId, title }),
   onToggleOrbMode: (callback) => {
     const handler = () => callback();
     ipcRenderer.on('jarvis:toggle-orb-mode', handler);
