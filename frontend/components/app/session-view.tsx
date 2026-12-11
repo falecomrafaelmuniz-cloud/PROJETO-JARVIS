@@ -324,7 +324,7 @@ export const SessionView = ({
   const [memoriesOpen, setMemoriesOpen] = useState(false);
   const [hudPanels, setHudPanels] = useState<HudPanelsState>(DEFAULT_HUD_PANELS);
   const hudPanelsRef = useRef<HudPanelsState>(DEFAULT_HUD_PANELS);
-  const [detachedPanelId, setDetachedPanelId] = useState<HudPanelId | null>(null);
+  const [detachedPanelId, setDetachedPanelId] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -336,15 +336,44 @@ export const SessionView = ({
     } catch {
       panelId = match[1];
     }
-    if (!Object.prototype.hasOwnProperty.call(DEFAULT_HUD_PANELS, panelId)) return;
-    const id = panelId as HudPanelId;
+    const supportedStandaloneIds = new Set([
+      'learning',
+      'notes',
+      'data-sources',
+      'memories',
+      'voice',
+    ]);
+    if (
+      !Object.prototype.hasOwnProperty.call(DEFAULT_HUD_PANELS, panelId) &&
+      !supportedStandaloneIds.has(panelId)
+    ) return;
+    const id = panelId;
     setDetachedPanelId(id);
     setIsOrbMode(false);
     setSidebarOpen(false);
-    setHudPanels(() => ({
-      ...DEFAULT_HUD_PANELS,
-      [id]: true,
-    }));
+    switch (id) {
+      case 'learning':
+        setLearningOpen(true);
+        break;
+      case 'notes':
+        setQuickNotesOpen(true);
+        break;
+      case 'data-sources':
+        setDataSourcesOpen(true);
+        break;
+      case 'memories':
+        setMemoriesOpen(true);
+        break;
+      case 'voice':
+        setVoiceModalOpen(true);
+        break;
+      default:
+        setHudPanels(() => ({
+          ...DEFAULT_HUD_PANELS,
+          [id as HudPanelId]: true,
+        }));
+        break;
+    }
   }, []);
   useEffect(() => {
     hudPanelsRef.current = hudPanels;
