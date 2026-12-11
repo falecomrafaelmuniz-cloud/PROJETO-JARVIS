@@ -445,7 +445,9 @@ export const SessionView = ({
         }
       ).jarvisDesktop;
       desktop?.setOrbMode?.(false);
-      void desktop?.setMaximizeWindow?.(true);
+      window.setTimeout(() => {
+        void desktop?.setMaximizeWindow?.(true);
+      }, 80);
     } catch {}
   }, []);
 
