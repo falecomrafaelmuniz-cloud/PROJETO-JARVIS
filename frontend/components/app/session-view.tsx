@@ -324,6 +324,28 @@ export const SessionView = ({
   const [memoriesOpen, setMemoriesOpen] = useState(false);
   const [hudPanels, setHudPanels] = useState<HudPanelsState>(DEFAULT_HUD_PANELS);
   const hudPanelsRef = useRef<HudPanelsState>(DEFAULT_HUD_PANELS);
+  const [detachedPanelId, setDetachedPanelId] = useState<HudPanelId | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const match = window.location.hash.match(/^#panel=([^&]+)/);
+    if (!match) return;
+    let panelId = '';
+    try {
+      panelId = decodeURIComponent(match[1]);
+    } catch {
+      panelId = match[1];
+    }
+    if (!Object.prototype.hasOwnProperty.call(DEFAULT_HUD_PANELS, panelId)) return;
+    const id = panelId as HudPanelId;
+    setDetachedPanelId(id);
+    setIsOrbMode(false);
+    setSidebarOpen(false);
+    setHudPanels(() => ({
+      ...DEFAULT_HUD_PANELS,
+      [id]: true,
+    }));
+  }, []);
   useEffect(() => {
     hudPanelsRef.current = hudPanels;
   }, [hudPanels]);
@@ -1578,20 +1600,22 @@ export const SessionView = ({
       />
 
       {/* Menu Lateral Único de Navegação */}
-      <JarvisSidebar
-        isOpen={sidebarOpen}
-        onToggleOpen={() => setSidebarOpen((prev) => !prev)}
-        onSelectAction={handleSidebarAction}
-        panels={hudPanels}
-        dataSourcesOpen={dataSourcesOpen}
-        memoriesOpen={memoriesOpen}
-        chatOpen={chatOpen}
-        learningOpen={learningOpen}
-        notesOpen={quickNotesOpen}
-        isOrbMode={isOrbMode}
-        themeHex={themeHex}
-        onChangeThemeHex={handleChangeThemeHex}
-      />
+      {!detachedPanelId && (
+        <JarvisSidebar
+          isOpen={sidebarOpen}
+          onToggleOpen={() => setSidebarOpen((prev) => !prev)}
+          onSelectAction={handleSidebarAction}
+          panels={hudPanels}
+          dataSourcesOpen={dataSourcesOpen}
+          memoriesOpen={memoriesOpen}
+          chatOpen={chatOpen}
+          learningOpen={learningOpen}
+          notesOpen={quickNotesOpen}
+          isOrbMode={isOrbMode}
+          themeHex={themeHex}
+          onChangeThemeHex={handleChangeThemeHex}
+        />
+      )}
 
       {/* Central de Fontes de Dados & Integrações Locais */}
       <DataSourcesPanel
@@ -1692,7 +1716,7 @@ export const SessionView = ({
                     </div>
                   )}
                   {/* Status Cyberpunk Neural - visível apenas no modo completo */}
-                  {!isOrbMode && (
+                  {!isOrbMode && !detachedPanelId && (
                     <div className="mt-1 flex flex-col items-center justify-center text-center pointer-events-none select-none">
                       <div className="flex items-center gap-2 text-[10px] font-mono tracking-[0.25em] uppercase text-cyan-400 font-semibold drop-shadow-[0_0_8px_rgba(255,85,0,0.6)]">
                         <span className="inline-block size-1.5 rounded-xs bg-cyan-500 animate-pulse" />
@@ -1715,7 +1739,7 @@ export const SessionView = ({
           </AnimatePresence>
         </div>
 
-        {!isOrbMode && (
+        {!isOrbMode && !detachedPanelId && (
           <div className="relative z-10">
             <TileLayout chatOpen={chatOpen} />
           </div>
@@ -1724,7 +1748,7 @@ export const SessionView = ({
 
       <div className="pointer-events-none flex-1" />
 
-      {!isOrbMode && (
+      {!isOrbMode && !detachedPanelId && (
         <MotionBottom
           {...BOTTOM_VIEW_MOTION_PROPS}
           className="relative z-10 mx-auto mb-4 w-full max-w-4xl px-3 pb-3 md:pb-12"

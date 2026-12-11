@@ -123,6 +123,7 @@ let savedMaxBounds = null;
 let boundsBeforeMinimize = null;
 let isWindowPseudoMaximized = false;
 let wasFullScreenBeforeMinimize = false;
+const detachedPanelWindows = new Map();
 
 async function createWindow() {
   mainWindow = new BrowserWindow({
@@ -268,6 +269,55 @@ async function createWindow() {
   mainWindow.on('maximize', () => {
     mainWindow.unmaximize();
     mainWindow.webContents.send('jarvis:toggle-orb-mode');
+  });
+
+  ipcMain.removeHandler('jarvis:detach-panel');
+  ipcMain.handle('jarvis:detach-panel', (_event, payload = {}) => {
+    const panelId = String(payload.panelId || '').trim();
+    if (!panelId) return false;
+
+    const existing = detachedPanelWindows.get(panelId);
+    if (existing && !existing.isDestroyed()) {
+      existing.show();
+      existing.focus();
+      return true;
+    }
+
+    const display = screen.getDisplayMatching(mainWindow.getBounds());
+    const width = Math.min(920, display.workArea.width);
+    const height = Math.min(720, display.workArea.height);
+    const panelWindow = new BrowserWindow({
+      width,
+      height,
+      minWidth: 320,
+      minHeight: 220,
+      title: payload.title ? `JARVIS - ${payload.title}` : 'JARVIS',
+      icon: iconPath,
+      resizable: true,
+      autoHideMenuBar: true,
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        preload: path.join(__dirname, 'preload.cjs'),
+        devTools: false,
+      },
+    });
+
+    detachedPanelWindows.set(panelId, panelWindow);
+    panelWindow.on('closed', () => {
+      detachedPanelWindows.delete(panelId);
+    });
+    panelWindow.webContents.setWindowOpenHandler(({ url }) => {
+      shell.openExternal(url);
+      return { action: 'deny' };
+    });
+
+    panelWindow.loadURL(`http://localhost:3000/#panel=${encodeURIComponent(panelId)}`);
+    panelWindow.once('ready-to-show', () => {
+      panelWindow.show();
+      panelWindow.focus();
+    });
+    return true;
   });
 
   ipcMain.removeHandler('jarvis:get-window-pos');
