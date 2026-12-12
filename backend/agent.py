@@ -37,6 +37,9 @@ load_dotenv(os.path.join(os.path.dirname(_backend_dir), ".env"), override=True)
 
 import shutil
 import asyncio
+import atexit
+import threading
+import weakref
 import subprocess
 import uuid
 import json
@@ -389,6 +392,23 @@ cliente_pesquisa = genai.Client(
         retry_options=genai_types.HttpRetryOptions(attempts=1),
     ),
 )
+
+_genai_client_compartilhado: genai.Client | None = None
+_genai_client_lock = threading.Lock()
+
+
+def _obter_cliente_genai() -> genai.Client:
+    """Cliente Gemini único das ferramentas, criado no primeiro uso e reaproveitado entre threads."""
+    global _genai_client_compartilhado
+    with _genai_client_lock:
+        if _genai_client_compartilhado is None:
+            _genai_client_compartilhado = genai.Client(api_key=CHAVE_API)
+        return _genai_client_compartilhado
+
+
+_lock_memorias_txt = threading.Lock()
+
+
 class MemoriaGemini:
     def __init__(self, chave):
         self.cliente = genai.Client(api_key=chave)
@@ -479,6 +499,11 @@ def _update_session_location(
 class MemoriaCurtoPrazo:
     """Buffer persistente de contexto e curto prazo (falas, ações, chat e análises de anexos)."""
 
+    _ATRASO_GRAVACAO_S = 1.5
+    # Compartilhado entre instâncias: todas podem escrever no mesmo arquivo .tmp
+    _lock_escrita = threading.Lock()
+    _instancias: "weakref.WeakSet[MemoriaCurtoPrazo]" = weakref.WeakSet()
+
     def __init__(
         self,
         capacidade: int = 60,
@@ -494,7 +519,11 @@ class MemoriaCurtoPrazo:
         self._eventos: deque[dict] = deque(maxlen=self._capacidade)
         self._anexos: deque[dict] = deque(maxlen=5)
         self._chamadas: dict[str, str] = {}
+        self._lock = threading.Lock()
+        self._timer: threading.Timer | None = None
+        self._pendente = False
         self._carregar_estado()
+        self._instancias.add(self)
 
     @staticmethod
     def _eh_ruido_boot(texto: str) -> bool:
@@ -552,15 +581,41 @@ class MemoriaCurtoPrazo:
         except Exception as erro:
             logger_memoria.warning("evento=carregar_memoria_curta status=erro motivo=%s", erro)
 
-    def _salvar_estado(self) -> None:
+    def _agendar_gravacao(self) -> None:
+        """Agrupa as alterações dos próximos segundos numa única escrita, fora do event loop."""
+        with self._lock:
+            self._pendente = True
+            if self._timer is None:
+                self._timer = threading.Timer(self._ATRASO_GRAVACAO_S, self.flush)
+                self._timer.daemon = True
+                self._timer.start()
+
+    def flush(self) -> None:
+        """Grava imediatamente o que estiver pendente."""
+        with self._lock_escrita:
+            with self._lock:
+                if self._timer is not None:
+                    self._timer.cancel()
+                    self._timer = None
+                if not self._pendente:
+                    return
+                self._pendente = False
+                payload = {
+                    "eventos": list(self._eventos),
+                    "anexos": list(self._anexos),
+                }
+            self._salvar_estado(payload)
+
+    @classmethod
+    def flush_todas(cls) -> None:
+        for memoria in list(cls._instancias):
+            memoria.flush()
+
+    def _salvar_estado(self, payload: dict) -> None:
         try:
             pasta = os.path.dirname(os.path.abspath(self._arquivo_estado))
             if pasta:
                 os.makedirs(pasta, exist_ok=True)
-            payload = {
-                "eventos": list(self._eventos),
-                "anexos": list(self._anexos),
-            }
             tmp_path = f"{self._arquivo_estado}.tmp"
             with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(payload, f, ensure_ascii=False, indent=2)
@@ -584,8 +639,9 @@ class MemoriaCurtoPrazo:
                 and abs(agora - float(ultimo.get("ts") or 0.0)) < 15.0
             ):
                 return
-        self._eventos.append({"ts": agora, "tipo": tipo, "texto": texto})
-        self._salvar_estado()
+        with self._lock:
+            self._eventos.append({"ts": agora, "tipo": tipo, "texto": texto})
+        self._agendar_gravacao()
 
     def registrar_anexo(
         self,
@@ -611,7 +667,7 @@ class MemoriaCurtoPrazo:
                     }
                 )
         agora = time.time()
-        self._anexos.append(
+        novo_anexo = (
             {
                 "ts": agora,
                 "nomes": nomes_limpos,
@@ -625,8 +681,11 @@ class MemoriaCurtoPrazo:
             f"Pergunta: {msg_limpa or '(sem texto)'} | "
             f"Conteúdo: {analise_limpa}"
         )[:4000]
-        self._eventos.append({"ts": agora, "tipo": "ANEXO", "texto": resumo_ev})
-        self._salvar_estado()
+        with self._lock:
+            self._anexos.append(novo_anexo)
+            self._eventos.append({"ts": agora, "tipo": "ANEXO", "texto": resumo_ev})
+            self._pendente = True
+        self.flush()
 
     def obter_ultimos_anexos_meta(self) -> list[dict]:
         for ax in reversed(self._anexos):
@@ -789,6 +848,9 @@ class MemoriaCurtoPrazo:
         corpo_turnos = "[ÚLTIMOS TURNOS DA CONVERSA]\n" + "\n".join(linhas_turnos) if linhas_turnos else ""
         resultado = f"{cabecalho}{corpo_turnos}{bloco_anexos}".strip()
         return resultado[:max_chars]
+
+
+atexit.register(MemoriaCurtoPrazo.flush_todas)
 
 
 class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, Agent):
@@ -2560,11 +2622,10 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             f'{{"encontrado": false, "motivo": "não localizado visualmente na tela atual"}}'
         )
 
-        api_key = os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")
-        if not api_key:
+        if not CHAVE_API:
             return {"encontrado": False, "motivo": "GOOGLE_API_KEY não configurada"}
 
-        client = genai.Client(api_key=api_key)
+        client = _obter_cliente_genai()
         resp_json = None
         for m in MODELOS_TEXTO_RAPIDO[:2]:
             try:
@@ -2694,10 +2755,9 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         return True, msg
 
     def _chamar_gemini_visao(self, imagem_pil: Image.Image, prompt: str) -> str:
-        api_key = os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")
-        if not api_key:
+        if not CHAVE_API:
             return "Aviso: Chave de API do Gemini não configurada no ambiente."
-        client = genai.Client(api_key=api_key)
+        client = _obter_cliente_genai()
 
         img_otimizada = imagem_pil.copy()
         if img_otimizada.width > 1280 or img_otimizada.height > 720:
@@ -2724,8 +2784,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         return f"Aviso: Não foi possível analisar visualmente a tela no momento ({ultimo_erro})."
 
     def _analisar_pdf_multimodal_gemini(self, caminho: str, prompt: str) -> str:
-        api_key = os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")
-        if not api_key:
+        if not CHAVE_API:
             return "Aviso: Chave de API do Gemini não configurada no ambiente."
         try:
             tamanho = os.path.getsize(caminho)
@@ -2736,7 +2795,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         except Exception as erro:
             return f"Aviso: Não foi possível ler o PDF '{os.path.basename(caminho)}': {erro}"
 
-        client = genai.Client(api_key=api_key)
+        client = _obter_cliente_genai()
         part_pdf = genai_types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf")
         modelos = list(MODELOS_VISAO)
         ultimo_erro = None
@@ -3013,7 +3072,8 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         logger_memoria.info("evento=salvar status=iniciado")
         id_unico = str(uuid.uuid4())
         try:
-            colecao_memoria.add(
+            await asyncio.to_thread(
+                colecao_memoria.add,
                 documents=[informacao_detalhada],
                 ids=[id_unico],
                 metadatas=[{"drive_archive_status": "pendente"}],
@@ -3049,7 +3109,8 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             )
 
         try:
-            registro = colecao_memoria.get(
+            registro = await asyncio.to_thread(
+                colecao_memoria.get,
                 ids=[id_unico],
                 include=["metadatas"],
             )
@@ -3061,7 +3122,8 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
                     "drive_archive_name": arquivo_drive["nome"],
                 }
             )
-            colecao_memoria.update(
+            await asyncio.to_thread(
+                colecao_memoria.update,
                 ids=[id_unico],
                 metadatas=[metadados],
             )
@@ -3086,15 +3148,19 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
                 f"{informacao_detalhada}\n\n"
                 f"----------------------------------------"
             )
-            with open(caminho_local_txt, "a", encoding="utf-8") as f_local:
-                f_local.write(bloco_local)
-            try:
-                import sync_memoria_chroma
-                raiz_mem = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-                with open(caminho_local_txt, "r", encoding="utf-8") as f_read:
-                    sync_memoria_chroma._save_sync_state(raiz_mem, sync_memoria_chroma._sha256(f_read.read()))
-            except Exception:
-                pass
+            def _gravar_txt_local() -> None:
+                with _lock_memorias_txt:
+                    with open(caminho_local_txt, "a", encoding="utf-8") as f_local:
+                        f_local.write(bloco_local)
+                    try:
+                        import sync_memoria_chroma
+                        raiz_mem = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                        with open(caminho_local_txt, "r", encoding="utf-8") as f_read:
+                            sync_memoria_chroma._save_sync_state(raiz_mem, sync_memoria_chroma._sha256(f_read.read()))
+                    except Exception:
+                        pass
+
+            await asyncio.to_thread(_gravar_txt_local)
         except Exception as erro_txt:
             logger_memoria.warning("evento=salvar_local_txt status=erro motivo=%s", erro_txt)
 
@@ -4085,7 +4151,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
                 user32 = ctypes.windll.user32
                 user32.keybd_event(0x5B, 0, 0, 0)       # Win down
                 user32.keybd_event(ord('D'), 0, 0, 0)   # D down
-                time.sleep(0.05)
+                await asyncio.sleep(0.05)
                 user32.keybd_event(ord('D'), 0, 2, 0)   # D up
                 user32.keybd_event(0x5B, 0, 2, 0)       # Win up
                 return "Área de trabalho exibida (todas as janelas minimizadas)."
@@ -4720,7 +4786,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
                 Write-Output "NAO_ENCONTRADO"
             }}
             """
-            result = subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_command], capture_output=True, text=True, timeout=5)
+            result = await asyncio.to_thread(subprocess.run, ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_command], capture_output=True, text=True, timeout=5)
             await asyncio.sleep(0.3)
             saida = (result.stdout or "").strip()
             if "SUCESSO" in saida:
@@ -4734,13 +4800,28 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
     @function_tool(description="Executa comandos no terminal do Windows.")
     async def executar_comando_terminal(self, comando: str):
         print(f"[AÇÃO MASTER] O Jarvis está executando no terminal o comando: '{comando}'")
+        def _rodar() -> tuple[int, str]:
+            # stderr vai para arquivo temporário (stdout não é usado): com pipes, um programa filho
+            # que continue aberto seguraria o retorno mesmo depois do timeout.
+            with tempfile.TemporaryFile("w+", errors="replace") as saida_erro:
+                result = subprocess.run(
+                    comando, shell=True, stdout=subprocess.DEVNULL, stderr=saida_erro, timeout=30
+                )
+                saida_erro.seek(0)
+                return result.returncode, saida_erro.read()
+
         try:
-            result = subprocess.run(comando, shell=True, capture_output=True, text=True)
+            codigo, erro = await asyncio.to_thread(_rodar)
             await asyncio.sleep(0.5)
-            if result.returncode == 0:
+            if codigo == 0:
                 return f"Ação executada com SUCESSO."
             else:
-                return f"Ação concluída, mas com aviso: {result.stderr}."
+                return f"Ação concluída, mas com aviso: {erro}."
+        except subprocess.TimeoutExpired:
+            return (
+                "Aviso: o comando passou de 30 segundos e o terminal foi interrompido. "
+                "Programas que ele tenha aberto podem continuar em execução."
+            )
         except Exception as e:
             return f"Aviso: Houve um erro de execução: {str(e)}"
 
@@ -4781,7 +4862,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
     async def organizar_mover_item(self, origem: str, destino: str):
         print(f"[AÇÃO] O Jarvis está movendo de: {origem} para: {destino}")
         try:
-            shutil.move(origem, destino)
+            await asyncio.to_thread(shutil.move, origem, destino)
             await asyncio.sleep(0.5)
             return f"Ação executada com SUCESSO."
         except Exception as e:
@@ -4793,11 +4874,11 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         
         caminho_final = nome_ou_caminho
         if not os.path.exists(caminho_final):
-            caminho_final = self.buscar_pasta(nome_ou_caminho)
+            caminho_final = await asyncio.to_thread(self.buscar_pasta, nome_ou_caminho)
 
         if caminho_final and os.path.exists(caminho_final):
             try:
-                shutil.rmtree(caminho_final)
+                await asyncio.to_thread(shutil.rmtree, caminho_final)
                 await asyncio.sleep(0.5)
                 return f"Ação executada com SUCESSO."
             except Exception as e:
@@ -4843,7 +4924,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
                 Write-Output "FALHA_AO_FECHAR"
             }}
             """
-            result = subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_command], capture_output=True, text=True, timeout=5)
+            result = await asyncio.to_thread(subprocess.run, ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_command], capture_output=True, text=True, timeout=5)
             await asyncio.sleep(0.5)
             
             if "SUCESSO" in (result.stdout or ""):
@@ -6053,7 +6134,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         if not img:
             return "Aviso: Não foi possível capturar a imagem da tela no momento."
 
-        aba = self._obter_aba_ativa_navegador()
+        aba = await asyncio.to_thread(self._obter_aba_ativa_navegador)
         contexto_janela = ""
         if aba.get("title") or aba.get("url"):
             contexto_janela = f"\nJanela/Aba ativa detectada: {aba.get('title', '')} ({aba.get('url', '')})"
@@ -6845,7 +6926,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         pasta_dir = os.path.join(_backend_dir, "workspace_arquivos", "notebooks", nb_id)
         if os.path.isdir(pasta_dir):
             try:
-                shutil.rmtree(pasta_dir, ignore_errors=True)
+                await asyncio.to_thread(shutil.rmtree, pasta_dir, ignore_errors=True)
             except Exception as e:
                 return f"Não foi possível excluir o caderno '{nb_nome}' ({e})."
 
@@ -7296,7 +7377,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
 
         caminho_destino_final = os.path.join(pasta_root, id_dest, nome_salvo_origem)
         try:
-            shutil.move(caminho_origem, caminho_destino_final)
+            await asyncio.to_thread(shutil.move, caminho_origem, caminho_destino_final)
         except Exception as e:
             return f"Erro ao mover arquivo ({e})."
 
@@ -8031,8 +8112,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             # Analisa todos os arquivos do painel em conjunto!
             alvos = [(nome_salvo, cam) for _, nome_salvo, cam in arquivos_candidatos]
 
-        api_key = os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")
-        client = genai.Client(api_key=api_key)
+        client = _obter_cliente_genai()
 
         cmd_lower = (comando or "analisar").lower()
         quer_copiar = any(w in cmd_lower for w in ["copiar", "copia", "clipboard", "área de transferência", "transcrever", "ocr"])
@@ -8072,9 +8152,11 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
                 extraiu_texto = False
                 try:
                     if pypdf:
-                        reader = pypdf.PdfReader(caminho_arquivo)
-                        paginas = [p.extract_text() or "" for p in reader.pages[:10]]
-                        txt_pdf = "\n".join(paginas).strip()
+                        def _extrair_paginas(caminho: str) -> str:
+                            reader = pypdf.PdfReader(caminho)
+                            return "\n".join(p.extract_text() or "" for p in reader.pages[:10]).strip()
+
+                        txt_pdf = await asyncio.to_thread(_extrair_paginas, caminho_arquivo)
                         if txt_pdf:
                             contents_gemini.append(f"Conteúdo do PDF:\n{txt_pdf[:40000]}")
                             extraiu_texto = True
@@ -8439,12 +8521,12 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         # 1. Se for 'atual', tenta achar o arquivo que o usuário está vendo ou selecionou
         if alvo.lower() in {"atual", "esse", "este", "aberto", "selecionado", ""}:
             # Verifica Explorador de Arquivos
-            sel = self._obter_selecao_explorador_arquivos()
+            sel = await asyncio.to_thread(self._obter_selecao_explorador_arquivos)
             if sel:
                 caminho_final = sel[0]
             else:
                 # Verifica aba do navegador (se abriu um arquivo local ou Drive)
-                aba = self._obter_aba_ativa_navegador()
+                aba = await asyncio.to_thread(self._obter_aba_ativa_navegador)
                 url = aba.get("url", "")
                 if url.startswith("file:///"):
                     from urllib.parse import unquote
@@ -8456,22 +8538,26 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
 
             # Se ainda não encontrou, busca o PDF ou DOCX mais recente nos Downloads ou Desktop
             if not caminho_final or not os.path.exists(caminho_final):
-                pasta_usuario = os.path.expanduser("~")
-                pastas_busca = [
-                    os.path.join(pasta_usuario, "Downloads"),
-                    os.path.join(pasta_usuario, "Desktop"),
-                    os.path.join(pasta_usuario, "Documents"),
-                ]
-                recentes: list[tuple[float, str]] = []
-                for p in pastas_busca:
-                    if os.path.isdir(p):
-                        try:
-                            for it in os.listdir(p):
-                                cp = os.path.join(p, it)
-                                if os.path.isfile(cp) and cp.lower().endswith((".pdf", ".docx", ".txt", ".csv")):
-                                    recentes.append((os.path.getmtime(cp), cp))
-                        except Exception:
-                            pass
+                def _listar_recentes() -> list[tuple[float, str]]:
+                    pasta_usuario = os.path.expanduser("~")
+                    pastas_busca = [
+                        os.path.join(pasta_usuario, "Downloads"),
+                        os.path.join(pasta_usuario, "Desktop"),
+                        os.path.join(pasta_usuario, "Documents"),
+                    ]
+                    recentes: list[tuple[float, str]] = []
+                    for p in pastas_busca:
+                        if os.path.isdir(p):
+                            try:
+                                for it in os.listdir(p):
+                                    cp = os.path.join(p, it)
+                                    if os.path.isfile(cp) and cp.lower().endswith((".pdf", ".docx", ".txt", ".csv")):
+                                        recentes.append((os.path.getmtime(cp), cp))
+                            except Exception:
+                                pass
+                    return recentes
+
+                recentes = await asyncio.to_thread(_listar_recentes)
                 if recentes:
                     recentes.sort(key=lambda x: x[0], reverse=True)
                     caminho_final = recentes[0][1]
@@ -8479,7 +8565,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             if os.path.exists(alvo):
                 caminho_final = os.path.abspath(alvo)
             else:
-                caminho_final = self.buscar_arquivo_local(alvo) or alvo
+                caminho_final = await asyncio.to_thread(self.buscar_arquivo_local, alvo) or alvo
 
         if not caminho_final:
             return f"Aviso: Não consegui localizar o documento '{alvo}'. Deixe-o selecionado no Explorador de Arquivos ou informe o nome exato."
@@ -8501,7 +8587,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         foco = (pergunta_ou_foco or "").strip()
         api_key = os.environ.get("GOOGLE_API_KEY")
         if api_key:
-            client = genai.Client(api_key=api_key)
+            client = _obter_cliente_genai()
             if foco:
                 prompt = (
                     f"Você é o assistente inteligente Jarvis. Com base no documento '{nome_doc}'{info_pag}, responda à solicitação com clareza, precisão e objetividade.\n"
@@ -8568,7 +8654,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
                 f"Dúvida: '{pergunta}'\n\n"
                 f"Dados da Planilha ({len(linhas)} linhas):\n{tabela_texto[:30000]}"
             )
-            client = genai.Client(api_key=os.environ.get("GOOGLE_API_KEY"))
+            client = _obter_cliente_genai()
             for m in (MODELO_PESQUISA_FALLBACK, *MODELOS_TEXTO_RAPIDO[:2]):
                 try:
                     resp = await asyncio.to_thread(client.models.generate_content, model=m, contents=prompt)
@@ -10513,17 +10599,20 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         alvo = os.path.join(raiz, subpasta) if subpasta else raiz
         if not os.path.isdir(alvo):
             return f"Aviso: Pasta '{subpasta}' não encontrada no projeto."
-        itens = []
-        for root, dirs, files in os.walk(alvo):
-            dirs[:] = [d for d in dirs if d not in {".git", ".venv", "venv", "node_modules", "__pycache__", ".next"}]
-            rel = os.path.relpath(root, raiz)
-            prefix = "" if rel == "." else rel + "/"
-            for f in files:
-                if not f.endswith((".pyc", ".png", ".jpg", ".exe", ".zip", ".ico")):
-                    itens.append(prefix + f)
-            if len(itens) >= 60:
-                break
-        return "Arquivos do projeto Jarvis:\n" + "\n".join(itens[:60])
+        def _executar() -> str:
+            itens = []
+            for root, dirs, files in os.walk(alvo):
+                dirs[:] = [d for d in dirs if d not in {".git", ".venv", "venv", "node_modules", "__pycache__", ".next"}]
+                rel = os.path.relpath(root, raiz)
+                prefix = "" if rel == "." else rel + "/"
+                for f in files:
+                    if not f.endswith((".pyc", ".png", ".jpg", ".exe", ".zip", ".ico")):
+                        itens.append(prefix + f)
+                if len(itens) >= 60:
+                    break
+            return "Arquivos do projeto Jarvis:\n" + "\n".join(itens[:60])
+
+        return await asyncio.to_thread(_executar)
 
     @function_tool(
         description=(
@@ -10542,35 +10631,38 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         if not os.path.isdir(pasta_base):
             pasta_base = raiz
 
-        resultados = []
-        extensoes_validas = {".py", ".tsx", ".ts", ".js", ".json", ".css", ".html", ".md", ".txt"}
-        ignorar_dirs = {".git", ".venv", "venv", "node_modules", "__pycache__", ".next", "dist", "bin"}
+        def _executar() -> str:
+            resultados = []
+            extensoes_validas = {".py", ".tsx", ".ts", ".js", ".json", ".css", ".html", ".md", ".txt"}
+            ignorar_dirs = {".git", ".venv", "venv", "node_modules", "__pycache__", ".next", "dist", "bin"}
 
-        for root, dirs, files in os.walk(pasta_base):
-            dirs[:] = [d for d in dirs if d not in ignorar_dirs]
-            for file in files:
-                ext = os.path.splitext(file)[1].lower()
-                if ext in extensoes_validas:
-                    caminho_completo = os.path.join(root, file)
-                    rel = os.path.relpath(caminho_completo, raiz)
-                    try:
-                        with open(caminho_completo, "r", encoding="utf-8", errors="ignore") as f:
-                            for num_linha, linha in enumerate(f, start=1):
-                                if termo_limpo in linha.lower():
-                                    trecho = linha.strip()[:90]
-                                    resultados.append(f"- {rel} (linha {num_linha}): {trecho}")
-                                    if len(resultados) >= 20:
-                                        break
-                    except Exception:
-                        pass
+            for root, dirs, files in os.walk(pasta_base):
+                dirs[:] = [d for d in dirs if d not in ignorar_dirs]
+                for file in files:
+                    ext = os.path.splitext(file)[1].lower()
+                    if ext in extensoes_validas:
+                        caminho_completo = os.path.join(root, file)
+                        rel = os.path.relpath(caminho_completo, raiz)
+                        try:
+                            with open(caminho_completo, "r", encoding="utf-8", errors="ignore") as f:
+                                for num_linha, linha in enumerate(f, start=1):
+                                    if termo_limpo in linha.lower():
+                                        trecho = linha.strip()[:90]
+                                        resultados.append(f"- {rel} (linha {num_linha}): {trecho}")
+                                        if len(resultados) >= 20:
+                                            break
+                        except Exception:
+                            pass
+                    if len(resultados) >= 20:
+                        break
                 if len(resultados) >= 20:
                     break
-            if len(resultados) >= 20:
-                break
 
-        if not resultados:
-            return f"Nenhum resultado encontrado para '{termo}' no código do projeto."
-        return f"Resultados encontrados no código para '{termo}':\n" + "\n".join(resultados)
+            if not resultados:
+                return f"Nenhum resultado encontrado para '{termo}' no código do projeto."
+            return f"Resultados encontrados no código para '{termo}':\n" + "\n".join(resultados)
+
+        return await asyncio.to_thread(_executar)
 
     @function_tool(
         description=(
@@ -10591,28 +10683,31 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         if not os.path.isfile(caminho):
             return f"Aviso: Arquivo de código '{caminho_arquivo}' não foi encontrado no projeto."
 
-        try:
-            with open(caminho, "r", encoding="utf-8", errors="replace") as f:
-                linhas = f.readlines()
-            total = len(linhas)
+        def _executar() -> str:
+            try:
+                with open(caminho, "r", encoding="utf-8", errors="replace") as f:
+                    linhas = f.readlines()
+                total = len(linhas)
 
-            inicio = max(1, linha_inicio)
-            if buscar_termo_no_arquivo.strip():
-                t = buscar_termo_no_arquivo.strip().lower()
-                for num, l in enumerate(linhas, start=1):
-                    if t in l.lower():
-                        inicio = max(1, num - 15)
-                        break
+                inicio = max(1, linha_inicio)
+                if buscar_termo_no_arquivo.strip():
+                    t = buscar_termo_no_arquivo.strip().lower()
+                    for num, l in enumerate(linhas, start=1):
+                        if t in l.lower():
+                            inicio = max(1, num - 15)
+                            break
 
-            fim = min(total, inicio + max(1, min(250, quantidade_linhas)) - 1)
-            trecho = [f"{i}: {linhas[i-1]}" for i in range(inicio, fim + 1)]
-            nome_rel = os.path.relpath(caminho, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-            return (
-                f"=== Arquivo: {nome_rel} (Linhas {inicio} a {fim} de {total}) ===\n"
-                + "".join(trecho)
-            )
-        except Exception as e:
-            return f"Aviso: Erro ao ler código de '{caminho_arquivo}': {e}"
+                fim = min(total, inicio + max(1, min(250, quantidade_linhas)) - 1)
+                trecho = [f"{i}: {linhas[i-1]}" for i in range(inicio, fim + 1)]
+                nome_rel = os.path.relpath(caminho, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+                return (
+                    f"=== Arquivo: {nome_rel} (Linhas {inicio} a {fim} de {total}) ===\n"
+                    + "".join(trecho)
+                )
+            except Exception as e:
+                return f"Aviso: Erro ao ler código de '{caminho_arquivo}': {e}"
+
+        return await asyncio.to_thread(_executar)
 
     @function_tool(
         description=(
@@ -10712,7 +10807,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
                 except Exception:
                     pass
             try:
-                self._maximizar_ou_restaurar_windows_nativo("vscode")
+                await asyncio.to_thread(self._maximizar_ou_restaurar_windows_nativo, "vscode")
             except Exception:
                 pass
 
@@ -10907,7 +11002,8 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             else:
                 cmd = ["git", "checkout", "--", "."]
 
-            res = subprocess.run(
+            res = await asyncio.to_thread(
+                subprocess.run,
                 cmd,
                 cwd=raiz_projeto,
                 capture_output=True,
@@ -13819,9 +13915,7 @@ async def entrypoint(ctx: agents.JobContext):
             return await assistant.executar_acao_power_pc("buscar_arquivo", texto_cmd[9:].strip())
         try:
             resp = await asyncio.to_thread(
-                lambda: genai.Client(
-                    api_key=os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")
-                ).models.generate_content(
+                lambda: _obter_cliente_genai().models.generate_content(
                     model=MODELO_TELEFONE_TELEGRAM,
                     contents=f"Responda de forma direta em Português do Brasil ao comando remoto enviado pelo usuário ao Jarvis: {texto_cmd}",
                 ).text
@@ -13838,6 +13932,7 @@ async def entrypoint(ctx: agents.JobContext):
     session.on(
         "close",
         lambda _: (
+            assistant._memoria_curta.flush(),
             metrics_task.cancel(),
             email_watch_task.cancel(),
             wa_vip_watch_task.cancel(),
