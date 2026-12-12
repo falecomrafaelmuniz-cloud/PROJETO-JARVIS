@@ -51,3 +51,6 @@ backend/historico_chat_jarvis.json
 backend/memoria_curto_prazo.json
 backend/.dados_drive_sync_state.json
 solicitacoes_antigravity.json
+
+# Logs rotacionados (contem transcricoes de conversas)
+*.log.*
