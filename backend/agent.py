@@ -38,6 +38,7 @@ load_dotenv(os.path.join(os.path.dirname(_backend_dir), ".env"), override=True)
 import shutil
 import asyncio
 import atexit
+from collections import OrderedDict
 import threading
 import weakref
 import subprocess
@@ -853,6 +854,81 @@ class MemoriaCurtoPrazo:
 atexit.register(MemoriaCurtoPrazo.flush_todas)
 
 
+class CacheLimitado:
+    """Conjunto de IDs já vistos com capacidade máxima: ao passar do limite, descarta os mais antigos."""
+
+    def __init__(self, capacidade: int = 1500) -> None:
+        self.capacidade = capacidade
+        self._itens: OrderedDict[str, None] = OrderedDict()
+
+    def add(self, item: str) -> None:
+        self._itens[item] = None
+        self._itens.move_to_end(item)
+        while len(self._itens) > self.capacidade:
+            self._itens.popitem(last=False)
+
+    def __contains__(self, item: object) -> bool:
+        return item in self._itens
+
+    def __len__(self) -> int:
+        return len(self._itens)
+
+
+# Trava contra acionamento acidental por voz (não é uma sandbox de segurança).
+_PADRAO_COMANDO_DESTRUTIVO = re.compile(
+    r"(?<![\w.-])(?:rm|del|erase|rd|format)(?:\.exe|\.com)?(?=\s|/)"
+    r"|(?<![\w.-])(?:rmdir|remove-item|diskpart|shutdown)(?![\w-])"
+    r"|\bgit(?:\.exe)?\b[^&|;\n]*?\sreset\b[^&|;\n]*?--hard\b"
+    r"|\bgit(?:\.exe)?\b[^&|;\n]*?\sclean(?![\w-])"
+    r"|\btaskkill(?:\.exe)?\b[^&|;\n]*?\s[/-]f(?![\w])",
+    re.IGNORECASE,
+)
+
+
+def _comando_eh_destrutivo(comando: str) -> bool:
+    limpo = (comando or "").replace("^", "").replace("`", "")
+    return bool(_PADRAO_COMANDO_DESTRUTIVO.search(limpo))
+
+
+def _enviar_para_lixeira_windows(caminho: str) -> None:
+    """Move uma pasta para a Lixeira do Windows via SHFileOperationW (bloqueante: usar em thread)."""
+    caminho = os.path.abspath(caminho)
+    if os.path.dirname(caminho) == caminho:
+        raise OSError("Não é permitido apagar a raiz de um disco.")
+    # Só discos fixos têm Lixeira: em rede ou pendrive a exclusão seria permanente.
+    unidade = os.path.splitdrive(caminho)[0] + "\\"
+    if ctypes.windll.kernel32.GetDriveTypeW(unidade) != 3:
+        raise OSError("Este local não tem Lixeira (rede ou mídia removível); nada foi apagado.")
+
+    class SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [
+            ("hwnd", wintypes.HWND),
+            ("wFunc", wintypes.UINT),
+            ("pFrom", ctypes.c_void_p),
+            ("pTo", ctypes.c_void_p),
+            ("fFlags", ctypes.c_uint16),
+            ("fAnyOperationsAborted", wintypes.BOOL),
+            ("hNameMappings", ctypes.c_void_p),
+            ("lpszProgressTitle", wintypes.LPCWSTR),
+        ]
+
+    FO_DELETE = 0x0003
+    FOF_SILENT = 0x0004
+    FOF_NOCONFIRMATION = 0x0010
+    FOF_ALLOWUNDO = 0x0040
+    FOF_NOERRORUI = 0x0400
+    FOF_WANTNUKEWARNING = 0x4000  # avisa na tela se o item não couber na Lixeira
+
+    origem = ctypes.create_unicode_buffer(caminho + "\0")  # lista terminada em nulo duplo
+    op = SHFILEOPSTRUCTW()
+    op.wFunc = FO_DELETE
+    op.pFrom = ctypes.addressof(origem)
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING
+    codigo = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    if codigo != 0 or op.fAnyOperationsAborted or os.path.exists(caminho):
+        raise OSError(f"O Windows não moveu a pasta para a Lixeira (código {codigo}).")
+
+
 class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMixin, TikTokToolsMixin, Agent):
     def __init__(self, location_state: dict[str, float | str], room: rtc.Room) -> None:
         self.location_state = location_state
@@ -893,7 +969,8 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             "alertas_email_jarvis.json",
         )
         self._alertas_email: list[dict] = self._carregar_alertas_email()
-        self._ids_emails_ja_vistos: set[str] = set()
+        self._ids_emails_ja_vistos = CacheLimitado(1500)
+        self._bg_tasks: set[asyncio.Task] = set()
         self._gmail_lock = asyncio.Lock()
         self._ultimo_destino_gmail: str = ""
         self._ultimo_tempo_gmail: float = 0.0
@@ -1117,7 +1194,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             finally:
                 self._trocando_agente_voz = False
 
-        asyncio.create_task(_executar_hotswap_voz())
+        self._rodar_em_segundo_plano(_executar_hotswap_voz())
         return f"Conectado ao agente {nome_exib} com a voz {nova_voz}."
 
     async def aplicar_config_voz(
@@ -1207,7 +1284,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
                     except Exception as erro_fala:
                         logger_memoria.warning("evento=confirmacao_voz status=erro motivo=%s", erro_fala)
 
-                asyncio.create_task(_confirmar_troca())
+                self._rodar_em_segundo_plano(_confirmar_troca())
 
             return f"Voz do sistema alterada para {nova_voz} ({self._estilo_voz})."
 
@@ -1379,7 +1456,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
     ) -> str:
         if contato.strip() and getattr(self, "board_room", None):
             try:
-                asyncio.create_task(self.abrir_conversa_whatsapp(contato))
+                self._rodar_em_segundo_plano(self.abrir_conversa_whatsapp(contato))
             except Exception:
                 pass
         return await asyncio.to_thread(
@@ -4797,8 +4874,41 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         except Exception as e:
             return f"Aviso: Houve um erro ao tentar fechar o programa: {str(e)}"
 
-    @function_tool(description="Executa comandos no terminal do Windows.")
-    async def executar_comando_terminal(self, comando: str):
+    def _rodar_em_segundo_plano(self, coro, nome: str = "") -> asyncio.Task:
+        """Cria uma task guardando referência (evita coleta pelo GC) e registra erros inesperados."""
+        tarefas = getattr(self, "_bg_tasks", None)
+        if tarefas is None:
+            tarefas = self._bg_tasks = set()
+        rotulo = nome or getattr(coro, "__name__", "") or "tarefa"
+        tarefa = asyncio.create_task(coro)
+        tarefas.add(tarefa)
+
+        def _ao_terminar(concluida: asyncio.Task) -> None:
+            tarefas.discard(concluida)
+            if concluida.cancelled():
+                return
+            erro = concluida.exception()
+            if erro is not None:
+                logger_memoria.error(
+                    "evento=task_segundo_plano status=erro nome=%s motivo=%s", rotulo, erro, exc_info=erro
+                )
+
+        tarefa.add_done_callback(_ao_terminar)
+        return tarefa
+
+    @function_tool(
+        description=(
+            "Executa comando no terminal do Windows. Comando destrutivo: chame com confirmado=False, "
+            "peça confirmação ao usuário citando o comando e só então use confirmado=True."
+        )
+    )
+    async def executar_comando_terminal(self, comando: str, confirmado: bool = False):
+        if not confirmado and _comando_eh_destrutivo(comando):
+            return (
+                f"BLOQUEADO, nada foi executado. O comando é destrutivo: `{comando}`. "
+                "Leia o comando ao usuário e peça confirmação. Somente se ele confirmar, chame novamente "
+                "informando que o usuário CONFIRMOU, com este mesmo comando e confirmado=True."
+            )
         print(f"[AÇÃO MASTER] O Jarvis está executando no terminal o comando: '{comando}'")
         def _rodar() -> tuple[int, str]:
             # stderr vai para arquivo temporário (stdout não é usado): com pipes, um programa filho
@@ -4868,23 +4978,41 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         except Exception as e:
             return f"Aviso: Houve um erro ao mover: {str(e)}"
 
-    @function_tool(description="Apaga uma pasta inteira.")
-    async def apagar_pasta(self, nome_ou_caminho: str):
-        print(f"[AÇÃO] O Jarvis está tentando apagar: {nome_ou_caminho}")
-        
-        caminho_final = nome_ou_caminho
-        if not os.path.exists(caminho_final):
-            caminho_final = await asyncio.to_thread(self.buscar_pasta, nome_ou_caminho)
+    @function_tool(
+        description=(
+            "Apaga uma pasta (vai para a Lixeira). Chame com confirmado=False, peça confirmação ao usuário "
+            "citando o caminho e só então use confirmado=True com o caminho completo."
+        )
+    )
+    async def apagar_pasta(self, nome_ou_caminho: str, confirmado: bool = False):
+        print(f"[AÇÃO] Pedido para apagar: {nome_ou_caminho} (confirmado={confirmado})")
 
-        if caminho_final and os.path.exists(caminho_final):
-            try:
-                await asyncio.to_thread(shutil.rmtree, caminho_final)
-                await asyncio.sleep(0.5)
-                return f"Ação executada com SUCESSO."
-            except Exception as e:
-                return f"Aviso: Houve um erro ao apagar: {str(e)}"
-        else:
-            return f"Aviso: A pasta não foi encontrada."
+        def _localizar() -> tuple[str | None, bool]:
+            alvo = (nome_ou_caminho or "").strip().strip('"')
+            if not alvo:
+                return None, False
+            # Só o caminho completo pode ser apagado: nome solto passa de novo pela confirmação.
+            exato = os.path.isabs(alvo) and os.path.isdir(alvo)
+            if not os.path.isdir(alvo):
+                alvo = self.buscar_pasta(alvo)
+            if not alvo or not os.path.isdir(alvo):
+                return None, False
+            return os.path.abspath(alvo), exato
+
+        caminho_final, exato = await asyncio.to_thread(_localizar)
+        if not caminho_final:
+            return "Aviso: A pasta não foi encontrada."
+        if not confirmado or not exato:
+            return (
+                f"NADA foi apagado. Pasta encontrada: '{caminho_final}'. "
+                "Informe esse caminho ao usuário e pergunte se ele confirma. Somente se ele confirmar, chame "
+                "novamente informando que o usuário CONFIRMOU, com esse caminho completo e confirmado=True."
+            )
+        try:
+            await asyncio.to_thread(_enviar_para_lixeira_windows, caminho_final)
+            return f"Pasta '{caminho_final}' enviada para a Lixeira com SUCESSO."
+        except Exception as e:
+            return f"Aviso: Houve um erro ao apagar: {str(e)}"
 
     @function_tool(description="Fecha uma pasta ou janela do Explorador de Arquivos aberta no Windows (ex.: 'Downloads', 'Desktop', 'Documentos').")
     async def fechar_pasta(self, nome_pasta: str):
@@ -8338,14 +8466,14 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             return f"Não foi possível extrair dados dos arquivos do painel."
 
         # Salva o turno na memória persistente do caderno e atualiza o painel
-        asyncio.create_task(
+        self._rodar_em_segundo_plano(
             self._adicionar_mensagem_chat_notebook(
                 role="user",
                 content=comando or "Análise das fontes",
                 sources=nomes_processados,
             )
         )
-        asyncio.create_task(
+        self._rodar_em_segundo_plano(
             self._adicionar_mensagem_chat_notebook(
                 role="assistant",
                 content=resultado_texto,
@@ -9848,7 +9976,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
                 self._rascunho_email["aberto"] = False
                 await self._publicar_rascunho_email()
 
-        asyncio.create_task(_fechar_apos_envio())
+        self._rodar_em_segundo_plano(_fechar_apos_envio())
         return json.dumps(resultado, ensure_ascii=False)
 
     @function_tool(description="Fecha/cancela a janela de rascunho de e-mail na tela.")
@@ -10988,20 +11116,48 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
 
     @function_tool(
         description=(
-            "Reverte alterações de código não salvas usando o Git como botão de emergência. "
-            "Use se alguma tela ou código apresentar erro e o usuário pedir para desfazer ou reverter."
+            "Reverte (git) alterações de código não salvas, a pedido do usuário. "
+            "Chame com confirmado=False para listar o que será perdido, peça confirmação e só então "
+            "use confirmado=True."
         )
     )
-    async def reverter_ultima_alteracao_codigo(self, caminho_arquivo: str = "") -> str:
+    async def reverter_ultima_alteracao_codigo(self, caminho_arquivo: str = "", confirmado: bool = False) -> str:
         try:
             raiz_projeto = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            rel = "."
             if caminho_arquivo:
                 alvo = self._resolver_caminho_projeto(caminho_arquivo)
                 rel = os.path.relpath(alvo, raiz_projeto)
-                cmd = ["git", "checkout", "--", rel]
-            else:
-                cmd = ["git", "checkout", "--", "."]
 
+            if not confirmado:
+                status = await asyncio.to_thread(
+                    subprocess.run,
+                    ["git", "-c", "core.quotepath=false", "status", "--short", "--", rel],
+                    cwd=raiz_projeto,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=10,
+                )
+                if status.returncode != 0:
+                    return f"Aviso ao consultar o Git: {status.stderr or status.stdout}"
+                # 2ª coluna = alteração ainda não salva no Git (o que o checkout descarta).
+                pendentes = [
+                    linha for linha in status.stdout.splitlines()
+                    if len(linha) > 3 and linha[1] != " " and not linha.startswith("??")
+                ]
+                if not pendentes:
+                    return "Não há alterações não salvas para reverter."
+                lista = "\n".join(pendentes[:30])
+                if len(pendentes) > 30:
+                    lista += f"\n... e mais {len(pendentes) - 30} arquivo(s)"
+                return (
+                    f"NADA foi revertido. {len(pendentes)} arquivo(s) perderiam as alterações:\n{lista}\n"
+                    "Peça confirmação ao usuário. Somente se ele confirmar, chame novamente informando que o "
+                    "usuário CONFIRMOU, com o mesmo alvo e confirmado=True."
+                )
+
+            cmd = ["git", "checkout", "--", rel]
             res = await asyncio.to_thread(
                 subprocess.run,
                 cmd,
@@ -12519,7 +12675,7 @@ def _handle_room_data(
         except Exception:
             return
         if payload.get("type") in ("jarvis_set_voice_config", "jarvis_set_voice_style"):
-            asyncio.create_task(
+            agent._rodar_em_segundo_plano(
                 agent.aplicar_config_voz(
                     voice=payload.get("voice"),
                     style=payload.get("style"),
@@ -12531,10 +12687,10 @@ def _handle_room_data(
             agent._power_config = power_tools.carregar_power_config()
         elif payload.get("type") == "jarvis_run_routine":
             nome_rot = str(payload.get("nome") or payload.get("id") or "Modo Trabalho")
-            asyncio.create_task(agent.executar_rotina_jarvis(nome_rot))
+            agent._rodar_em_segundo_plano(agent.executar_rotina_jarvis(nome_rot))
         elif payload.get("type") == "jarvis_selection_action":
             modo = str(payload.get("modo") or "resumir")
-            asyncio.create_task(agent.processar_selecao_pelo_painel(modo))
+            agent._rodar_em_segundo_plano(agent.processar_selecao_pelo_painel(modo))
         return
     if data_packet.topic == "jarvis.email":
         try:
@@ -12560,15 +12716,15 @@ def _handle_room_data(
                             }
                         )
                 agent._rascunho_email["anexos"] = atuais
-                asyncio.create_task(agent._publicar_rascunho_email())
+                agent._rodar_em_segundo_plano(agent._publicar_rascunho_email())
             if isinstance(payload.get("remover_anexo_id"), str):
                 rem_id = payload["remover_anexo_id"]
                 agent._rascunho_email["anexos"] = [
                     a for a in agent._rascunho_email.get("anexos", []) if a.get("id") != rem_id
                 ]
-                asyncio.create_task(agent._publicar_rascunho_email())
+                agent._rodar_em_segundo_plano(agent._publicar_rascunho_email())
             if payload.get("action") == "send_now":
-                asyncio.create_task(agent.confirmar_e_enviar_email())
+                agent._rodar_em_segundo_plano(agent.confirmar_e_enviar_email())
         return
     if data_packet.topic == "jarvis.automations":
         try:
@@ -12578,7 +12734,7 @@ def _handle_room_data(
         if payload.get("type") == "jarvis_automation_run_now":
             id_tarefa = str(payload.get("id") or "").strip()
             if id_tarefa:
-                asyncio.create_task(agent.executar_automacao_agendada_agora(id_tarefa))
+                agent._rodar_em_segundo_plano(agent.executar_automacao_agendada_agora(id_tarefa))
         return
     if data_packet.topic == "jarvis.favorites":
         try:
@@ -12606,17 +12762,17 @@ def _handle_room_data(
                                 agent._salvar_favoritos(lista_fav)
                             except Exception:
                                 pass
-                    asyncio.create_task(agent.abrir_pasta(caminho_abrir))
+                    agent._rodar_em_segundo_plano(agent.abrir_pasta(caminho_abrir))
                 elif tipo == "arquivo":
-                    asyncio.create_task(asyncio.to_thread(jarvis_chrome._spawn_on_interactive_desktop, f'cmd.exe /c start "" "{alvo}"', show_window=0))
+                    agent._rodar_em_segundo_plano(asyncio.to_thread(jarvis_chrome._spawn_on_interactive_desktop, f'cmd.exe /c start "" "{alvo}"', show_window=0))
                 elif tipo == "sistema":
-                    asyncio.create_task(asyncio.to_thread(jarvis_chrome._spawn_on_interactive_desktop, f'cmd.exe /c start "" {alvo}', show_window=1))
+                    agent._rodar_em_segundo_plano(asyncio.to_thread(jarvis_chrome._spawn_on_interactive_desktop, f'cmd.exe /c start "" {alvo}', show_window=1))
                 elif tipo == "script":
-                    asyncio.create_task(asyncio.to_thread(jarvis_chrome._spawn_on_interactive_desktop, f'cmd.exe /c start "" "{alvo}"', show_window=1))
+                    agent._rodar_em_segundo_plano(asyncio.to_thread(jarvis_chrome._spawn_on_interactive_desktop, f'cmd.exe /c start "" "{alvo}"', show_window=1))
                 elif tipo == "site" or alvo.startswith(("http://", "https://")) or ("." in alvo and " " not in alvo and not alvo.lower().endswith(".exe")):
-                    asyncio.create_task(agent.abrir_site(alvo, nome_site=payload.get("nome", "")))
+                    agent._rodar_em_segundo_plano(agent.abrir_site(alvo, nome_site=payload.get("nome", "")))
                 else:
-                    asyncio.create_task(agent.abrir_programa(alvo))
+                    agent._rodar_em_segundo_plano(agent.abrir_programa(alvo))
         except Exception:
             pass
         return
@@ -12644,19 +12800,19 @@ def _handle_room_data(
                 agent._quick_notes_prompt_pending = False
                 agent._quick_notes_interrupt_pending = False
                 agent._silenciar_resposta_anotacoes(limpar_turno=True)
-                asyncio.create_task(agent._publicar_anotacao_rapida("cancel"))
+                agent._rodar_em_segundo_plano(agent._publicar_anotacao_rapida("cancel"))
                 return
             if agent._quick_notes_active:
                 agent._quick_notes_active = False
                 agent._quick_notes_interrupt_pending = False
                 agent._quick_note_draft = ""
-                asyncio.create_task(
+                agent._rodar_em_segundo_plano(
                     agent._publicar_anotacao_rapida(
                         "cancel", "Captura cancelada porque o painel foi fechado."
                     )
                 )
         elif payload.get("type") == "jarvis_quick_note_saved":
-            asyncio.create_task(agent._anunciar_anotacao_rapida_salva())
+            agent._rodar_em_segundo_plano(agent._anunciar_anotacao_rapida_salva())
         return
     if data_packet.topic == "jarvis.antigravity":
         try:
@@ -12667,9 +12823,9 @@ def _handle_room_data(
                 alvo = payload.get("arquivo_alvo") or ""
                 id_sol = int(payload.get("id_solicitacao") or 0)
                 if tarefa:
-                    asyncio.create_task(agent.executar_tarefa_antigravity(tarefa, alvo, id_sol))
+                    agent._rodar_em_segundo_plano(agent.executar_tarefa_antigravity(tarefa, alvo, id_sol))
             elif action == "run_next":
-                asyncio.create_task(agent.executar_proxima_solicitacao_antigravity())
+                agent._rodar_em_segundo_plano(agent.executar_proxima_solicitacao_antigravity())
         except Exception as e:
             logger_memoria.warning(f"Erro ao processar pacote jarvis.antigravity: {e}")
         return
@@ -12684,7 +12840,7 @@ def _handle_room_data(
             agente = str(payload.get("agente") or "geral").strip().lower()
             modo_modelo = str(payload.get("modo_modelo") or "auto").strip().lower()
             if agente and agente != "geral":
-                asyncio.create_task(
+                agent._rodar_em_segundo_plano(
                     agent.processar_mensagem_chat_especialista(
                         agente_id=agente,
                         modo_modelo=modo_modelo,
@@ -12693,7 +12849,7 @@ def _handle_room_data(
                     )
                 )
             elif isinstance(anexos, list) and anexos:
-                asyncio.create_task(agent.analisar_anexos_chat(anexos=anexos, mensagem=mensagem))
+                agent._rodar_em_segundo_plano(agent.analisar_anexos_chat(anexos=anexos, mensagem=mensagem))
         return
     if data_packet.topic == "jarvis.active_agent":
         try:
@@ -12702,7 +12858,7 @@ def _handle_room_data(
             return
         if payload.get("type") == "jarvis_set_active_agent":
             agente_id = str(payload.get("agente_id") or "geral").strip().lower()
-            asyncio.create_task(agent.ativar_agente_voz(agente_id, falar_confirmacao=True))
+            agent._rodar_em_segundo_plano(agent.ativar_agente_voz(agente_id, falar_confirmacao=True))
         return
     if data_packet.topic == "jarvis.chat_specialist":
         try:
@@ -12715,7 +12871,7 @@ def _handle_room_data(
             mensagem = str(payload.get("mensagem") or "").strip()
             anexos = payload.get("anexos") or []
             if agente and agente != "geral":
-                asyncio.create_task(
+                agent._rodar_em_segundo_plano(
                     agent.processar_mensagem_chat_especialista(
                         agente_id=agente,
                         modo_modelo=modo_modelo,
@@ -12724,7 +12880,7 @@ def _handle_room_data(
                     )
                 )
             elif isinstance(anexos, list) and anexos:
-                asyncio.create_task(agent.analisar_anexos_chat(anexos=anexos, mensagem=mensagem))
+                agent._rodar_em_segundo_plano(agent.analisar_anexos_chat(anexos=anexos, mensagem=mensagem))
         return
     if data_packet.topic == "jarvis.kb_updated":
         try:
@@ -12735,7 +12891,7 @@ def _handle_room_data(
             agente_id = str(payload.get("agente_id") or "").strip().lower()
             ativo_atual = str(getattr(agent, "_agente_ativo", "geral") or "geral").strip().lower()
             if ativo_atual != "geral" and (not agente_id or agente_id == ativo_atual):
-                asyncio.create_task(
+                agent._rodar_em_segundo_plano(
                     agent.ativar_agente_voz(ativo_atual, falar_confirmacao=False, forcar_recarga=True)
                 )
         return
@@ -12743,7 +12899,7 @@ def _handle_room_data(
 
 async def _monitorar_whatsapp_vip(session: AgentSession, assistant: Assistant):
     """Monitora mensagens/áudios VIP recebidos no WhatsApp e avisa por voz quando bater com alertas_whatsapp_vip.json."""
-    vistos_ids: set[str] = set()
+    vistos_ids = CacheLimitado(1500)
     ultimo_ts: int = int(time.time())
     while True:
         await asyncio.sleep(8)
@@ -13809,6 +13965,9 @@ async def entrypoint(ctx: agents.JobContext):
 
     def _on_session_close(ev):
         activity_events.put_nowait(None)
+        for tarefa_pendente in list(getattr(assistant, "_bg_tasks", ())):
+            if not tarefa_pendente.done():
+                tarefa_pendente.cancel()
         # Se a sessão foi fechada por erro, mas o usuário ainda está conectado na sala,
         # desconecta a sala para acionar a reconexão automática instantânea do frontend.
         reason = getattr(ev, "reason", None)
