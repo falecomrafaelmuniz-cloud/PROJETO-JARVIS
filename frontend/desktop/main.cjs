@@ -1,4 +1,14 @@
-const { app, BrowserWindow, shell, ipcMain, screen, globalShortcut } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  shell,
+  ipcMain,
+  screen,
+  globalShortcut,
+  session,
+  desktopCapturer,
+  dialog,
+} = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn, exec } = require('child_process');
@@ -506,6 +516,43 @@ async function createWindow() {
   });
 }
 
+// Sem este handler o Electron recusa o compartilhamento de tela (getDisplayMedia)
+function registerScreenShareHandler() {
+  session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+    try {
+      const sources = await desktopCapturer.getSources({
+        types: ['screen'],
+        thumbnailSize: { width: 0, height: 0 },
+      });
+      let chosen = sources[0];
+      if (sources.length > 1) {
+        const displays = screen.getAllDisplays();
+        const labels = sources.map((source, index) => {
+          const display = displays.find((d) => String(d.id) === source.display_id);
+          if (!display) return `Tela ${index + 1}`;
+          const main = display.id === screen.getPrimaryDisplay().id ? ', principal' : '';
+          return `Tela ${index + 1} (${display.size.width}x${display.size.height}${main})`;
+        });
+        const { response } = await dialog.showMessageBox(mainWindow, {
+          type: 'question',
+          title: 'Compartilhar tela',
+          message: 'Qual tela o JARVIS deve ver?',
+          buttons: [...labels, 'Cancelar'],
+          cancelId: labels.length,
+          noLink: true,
+        });
+        chosen = sources[response];
+      }
+      callback(chosen ? { video: chosen } : {});
+    } catch (err) {
+      console.error('[Desktop] Compartilhamento de tela não iniciado:', err);
+      try {
+        callback({});
+      } catch {}
+    }
+  });
+}
+
 // Previne múltiplas instâncias
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
@@ -536,6 +583,7 @@ if (!gotTheLock) {
   }
 
   app.whenReady().then(() => {
+    registerScreenShareHandler();
     // Carrega preferência de atalho global (padrão: Alt+Space ativo)
     let hotkeyEnabled = true;
     let hotkeyKey = 'Alt+Space';

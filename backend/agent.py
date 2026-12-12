@@ -2009,7 +2009,8 @@ async def entrypoint(ctx: agents.JobContext):
             audio_input=room_io.AudioInputOptions(
                 noise_cancellation=noise_cancellation.BVC() if usar_bvc else None,
             ),
-            video_input=False,
+            # Câmera e tela ao vivo: só há quadros quando o usuário liga um dos dois no HUD.
+            video_input=True,
             close_on_disconnect=True,
         ),
     )

@@ -518,8 +518,8 @@ class VisaoMouseTecladoToolsMixin:
             'space': 0x20, 'espaco': 0x20, 'espaço': 0x20,
             'up': 0x26, 'seta_cima': 0x26, 'cima': 0x26,
             'down': 0x28, 'seta_baixo': 0x28, 'baixo': 0x28,
-            'left': 0x27, 'seta_esquerda': 0x27, 'esquerda': 0x27,
-            'right': 0x29, 'seta_direita': 0x29, 'direita': 0x29,
+            'left': 0x25, 'seta_esquerda': 0x25, 'esquerda': 0x25,
+            'right': 0x27, 'seta_direita': 0x27, 'direita': 0x27,
             'home': 0x24, 'end': 0x23, 'fim': 0x23,
             'pageup': 0x21, 'pgup': 0x21,
             'pagedown': 0x22, 'pgdn': 0x22,
@@ -801,11 +801,12 @@ class VisaoMouseTecladoToolsMixin:
 
     @function_tool(
         description=(
-            "Analisa visualmente em tempo real o que está aparecendo na tela do computador do usuário "
+            "Tira uma foto da tela do PC e analisa em detalhe o que está aparecendo na tela do computador do usuário "
             "(usando visão multimodal avançada do Gemini). "
             "Use sempre que o usuário perguntar 'o que você está vendo?', 'lê essa tela para mim', "
             "'está vendo essa parte?', 'qual o erro?', 'resume o que está aberto aqui', "
-            "ou durante uma aula quando você quiser checar a tela para comentar elementos visuais ou diagramas específicos."
+            "NÃO use para a câmera, nem quando o usuário estiver compartilhando a tela ao vivo (nesses casos você já vê as imagens), "
+            "exceto se precisar ler texto miúdo da tela. Use também durante uma aula quando você quiser checar a tela para comentar elementos visuais ou diagramas específicos."
         )
     )
     async def analisar_tela_ou_janela_ativa(self, pergunta_ou_foco: str = ""):
