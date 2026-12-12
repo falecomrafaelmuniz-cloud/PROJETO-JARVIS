@@ -16,3 +16,13 @@ Sempre que qualquer melhoria, correção ou nova funcionalidade for implementada
 ## Regra de Entrada do JARVIS (Modo Clássico Maximizado)
 - Sempre que o JARVIS iniciar (tanto no Electron em `frontend/desktop/main.cjs` quanto na interface web em `frontend/components/app/session-view.tsx`), a regra obrigatória de entrada é abrir em **Modo Clássico** (`isOrbMode = false`) com a janela **maximizada pegando toda a tela**.
 - O usuário pode alternar manualmente para o Modo Orb ou restaurar a janela durante o uso, mas ao abrir novamente o sistema sempre retorna em Modo Clássico maximizado.
+
+## Regras Universais (Antigravity, Claude Code e qualquer outra IA)
+- **Execução 100% autônoma**: NUNCA peça para o usuário localizar, abrir ou editar arquivos (incluindo `.env` ou `.env.local`) nem rodar comandos manualmente. Execute tudo diretamente pelo editor ou terminal integrado.
+- **Preservar velocidade da voz**: NUNCA desative o `jarvis_hub_router` nem exponha dezenas de tools cruas direto na sessão Realtime. NUNCA altere `thinking_budget=0` no modelo Gemini Live de voz; raciocínio pesado deve ficar nos agentes especialistas (`jarvis_agents_team`).
+- **Event loop sempre livre**: Dentro de qualquer `async def`, NUNCA rode chamadas bloqueantes diretamente. HTTP síncrono (`requests`, `httpx.get`), `subprocess.run`, PowerShell, chamadas Win32 demoradas, leitura/escrita pesada de arquivos, PDF, ChromaDB ou chamadas síncronas do `genai.Client` DEVEM rodar via `await asyncio.to_thread(...)`.
+- **Reaproveitar cliente Gemini**: Evite recriar `genai.Client(...)` dentro de cada ferramenta; reutilize cliente compartilhado.
+- **Modularidade**: Novas ferramentas devem ser criadas como Mixins em `backend/tools_modulos/` (padrão de `WhatsAppProToolsMixin`, `ClinicaOdontoToolsMixin`, etc.), sem inflar `backend/agent.py`.
+- **Segurança**: Comandos destrutivos (apagar pastas/arquivos ou comandos perigosos no terminal) devem exigir confirmação explícita ou enviar para a Lixeira.
+- **Compatibilidade Frontend/Backend**: Antes de alterar qualquer payload enviado via `publish_data` (tópicos `jarvis.*`), inspecione o listener correspondente em `frontend/` para manter 100% de compatibilidade.
+- **Validação e ponto de restauração**: Sempre valide arquivos Python editados com `python -m py_compile <arquivo>`. Nunca mexa direto na `main` sem antes garantir um ponto de restauração no Git.

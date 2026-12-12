@@ -29,8 +29,12 @@ if not getattr(socket, "_jarvis_ipv4_first_patched", False):
 _backend_dir = os.path.dirname(os.path.abspath(__file__))
 if _backend_dir not in sys.path:
     sys.path.insert(0, _backend_dir)
+
+# Carrega o .env ANTES dos imports locais, que podem ler variáveis de ambiente na importação
 from dotenv import load_dotenv
-import os
+
+load_dotenv(os.path.join(os.path.dirname(_backend_dir), ".env"), override=True)
+
 import shutil
 import asyncio
 import subprocess
@@ -335,8 +339,6 @@ def _salvar_config_voz(
             "evento=salvar_config_voz status=erro motivo=%s", erro
         )
     return novo
-
-load_dotenv(os.path.join(os.path.dirname(_backend_dir), ".env"), override=True)
 
 # Silencia logs barulhentos de APIs do Google e clientes HTTP para manter o terminal limpo
 for _noisy in [
@@ -795,7 +797,6 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         self._memoria_curta = MemoriaCurtoPrazo()
         self.board_room = room
         self._pesquisa_lock = asyncio.Lock()
-        self._ultima_pesquisa_cache: tuple[str, float, str] | None = None
         self._rascunho_email: dict = {
             "aberto": False,
             "para": "",
@@ -3320,7 +3321,6 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         if not nivel or len(nivel) > 80:
             return "Aviso: informe um nível de ensino com até 80 caracteres."
 
-        chave_cache = f"{assunto.lower()}|{foco.lower()}|{tipo_midia}|{nivel.lower()}"
         async with self._pesquisa_lock:
             prompt_pesquisa = (
                 "Você é um professor de excelência e autoridade didática. Prepare uma explicação falada envolvente, rica e didática "
@@ -3452,7 +3452,6 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
                 f"   'Essa é a base do funcionamento de {assunto}. Você ficou com alguma dúvida sobre o que vimos na tela ou quer que eu aprofunde em mais algum detalhe?'\n"
                 f"6. Se o aluno pedir para ver outro aspecto ou avançar, aí sim abra o próximo recurso em NOVA ABA (`abrir_recurso_adicional_aula`) ou use `clicar_em_elemento_ou_imagem` para expandir alguma imagem que ele apontar."
             )
-            self._ultima_pesquisa_cache = (chave_cache, time.monotonic(), resumo_retorno)
             return resumo_retorno
 
     @function_tool(
@@ -5549,7 +5548,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             termos_busca = [alvo_limpo]
 
         mapa_sinonimos = {
-            "jarvis": ["jarvis system", "jarvis", "localhost:3000"],
+            "jarvis": ["jarvis system", "jarvis", "jarvis - assistente", "localhost:3000"],
             "calculadora": ["calculadora", "calculator", "calc"],
             "bloco de notas": ["bloco de notas", "notepad"],
             "notepad": ["bloco de notas", "notepad"],
@@ -5572,7 +5571,6 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             "excel": ["excel"],
             "powerpoint": ["powerpoint"],
             "terminal": ["powershell", "prompt de comando", "terminal", "cmd"],
-            "jarvis": ["jarvis - assistente", "localhost:3000"],
         }
         for chave, lista in mapa_sinonimos.items():
             if chave in alvo_limpo:
@@ -7612,7 +7610,6 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         )
     )
     async def calcular_precos_macro_dolar_cme(self, copiar_para_profit: bool = True) -> str:
-        import asyncio
         from jarvis_cme_dolar import copy_text_to_windows_clipboard, fetch_and_compute_cme_wdo
 
         try:
@@ -7664,7 +7661,6 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         )
     )
     async def profit_listar_janelas(self) -> str:
-        import asyncio
         from jarvis_profit_control import list_profit_windows
 
         res = await asyncio.to_thread(list_profit_windows)
@@ -7685,7 +7681,6 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         )
     )
     async def profit_focar_janela(self, janela: str = "") -> str:
-        import asyncio
         from jarvis_profit_control import focus_profit_window
 
         ok, msg = await asyncio.to_thread(focus_profit_window, janela)
@@ -7698,7 +7693,6 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         )
     )
     async def profit_trocar_ativo_ou_tempo(self, valor: str, grafico: str = "") -> str:
-        import asyncio
         from jarvis_profit_control import change_profit_chart_symbol_or_timeframe
 
         ok, msg = await asyncio.to_thread(change_profit_chart_symbol_or_timeframe, valor, grafico)
@@ -7712,7 +7706,6 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         )
     )
     async def profit_executar_atalho(self, acao: str, janela: str = "") -> str:
-        import asyncio
         from jarvis_profit_control import send_profit_shortcut
 
         ok, msg = await asyncio.to_thread(send_profit_shortcut, acao, janela)
@@ -8797,14 +8790,6 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
 
         # 3. Colocar na Lousa interativa
         if "lousa" in acao_norm or "quadro" in acao_norm:
-            def _gerar_data_uri(caminho_img: str) -> str:
-                im = Image.open(caminho_img).convert("RGB")
-                im.thumbnail((800, 600), Image.Resampling.LANCZOS)
-                buf = io.BytesIO()
-                im.save(buf, format="JPEG", quality=82)
-                b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-                return f"data:image/jpeg;base64,{b64}"
-
             caminho_foto = os.path.abspath(caminhos_locais[0])
             url_foto = f"file:///{caminho_foto.replace(os.sep, '/')}"
             try:
@@ -11161,6 +11146,22 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         with open(caminho, "w", encoding="utf-8") as f:
             json.dump(lista, f, indent=2, ensure_ascii=False)
 
+    async def _publicar_lembretes_sync(self, lista: list[dict], abrir_painel: bool = True) -> None:
+        try:
+            if self.board_room and self.board_room.local_participant:
+                payload = {
+                    "type": "jarvis_reminders_sync",
+                    "reminders": lista,
+                    "open_panel": abrir_painel,
+                }
+                await self.board_room.local_participant.publish_data(
+                    json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                    reliable=True,
+                    topic="jarvis.reminders",
+                )
+        except Exception as erro:
+            logger_memoria.warning("evento=publicar_lembretes_sync erro=%s", erro)
+
     @function_tool(
         description="Abre o Painel de Lembretes na tela e lista todos os lembretes ativos e seus status (Vermelho, Amarelo ou Verde)."
     )
@@ -11265,6 +11266,11 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
     async def _publicar_favoritos_sync(self, lista: list[dict], abrir_painel: bool = True) -> None:
         try:
             if self.board_room and self.board_room.local_participant:
+                payload = {
+                    "type": "jarvis_favorites_sync",
+                    "favorites": lista,
+                    "open_panel": abrir_painel,
+                }
                 await self.board_room.local_participant.publish_data(
                     json.dumps(payload, ensure_ascii=False).encode("utf-8"),
                     reliable=True,
@@ -11800,13 +11806,13 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
             await self.abrir_pasta(nome_ou_caminho=caminho_abrir)
             return f"Abrindo pasta '{nome_final}' no computador."
         elif tipo_final == "arquivo":
-            await asyncio.to_thread(self._spawn_on_interactive_desktop, f'cmd.exe /c start "" "{url_final}"', show_window=0)
+            await asyncio.to_thread(jarvis_chrome._spawn_on_interactive_desktop, f'cmd.exe /c start "" "{url_final}"', show_window=0)
             return f"Abrindo arquivo '{nome_final}' no computador."
         elif tipo_final == "sistema":
-            await asyncio.to_thread(self._spawn_on_interactive_desktop, f'cmd.exe /c start "" {url_final}', show_window=1)
+            await asyncio.to_thread(jarvis_chrome._spawn_on_interactive_desktop, f'cmd.exe /c start "" {url_final}', show_window=1)
             return f"Abrindo ferramenta de sistema '{nome_final}'."
         elif tipo_final == "script":
-            await asyncio.to_thread(self._spawn_on_interactive_desktop, f'cmd.exe /c start "" "{url_final}"', show_window=1)
+            await asyncio.to_thread(jarvis_chrome._spawn_on_interactive_desktop, f'cmd.exe /c start "" "{url_final}"', show_window=1)
             return f"Executando script '{nome_final}'."
         elif tipo_final == "app" or not str(url_final).startswith(("http://", "https://")):
             await self.abrir_programa(nome_programa=url_final or nome_final)
@@ -11902,7 +11908,7 @@ class Assistant(WhatsAppProToolsMixin, ClinicaOdontoToolsMixin, WebCofreToolsMix
         if tipo == "hud_organizar":
             return await self.organizar_layout_paineis(modo=valor or "lado_a_lado")
         if tipo == "hud_orb":
-            return await self.alternar_modo_orb_hud(ativar=(valor.lower() == "true"))
+            return await self.controlar_janela_jarvis(acao="orb" if valor.lower() == "true" else "sair_orb")
         if tipo == "hud_reset":
             return await self.resetar_layout_paineis()
         if tipo == "minimizar_tudo":
@@ -12506,11 +12512,11 @@ def _handle_room_data(
                                 pass
                     asyncio.create_task(agent.abrir_pasta(caminho_abrir))
                 elif tipo == "arquivo":
-                    asyncio.create_task(asyncio.to_thread(agent._spawn_on_interactive_desktop, f'cmd.exe /c start "" "{alvo}"', show_window=0))
+                    asyncio.create_task(asyncio.to_thread(jarvis_chrome._spawn_on_interactive_desktop, f'cmd.exe /c start "" "{alvo}"', show_window=0))
                 elif tipo == "sistema":
-                    asyncio.create_task(asyncio.to_thread(agent._spawn_on_interactive_desktop, f'cmd.exe /c start "" {alvo}', show_window=1))
+                    asyncio.create_task(asyncio.to_thread(jarvis_chrome._spawn_on_interactive_desktop, f'cmd.exe /c start "" {alvo}', show_window=1))
                 elif tipo == "script":
-                    asyncio.create_task(asyncio.to_thread(agent._spawn_on_interactive_desktop, f'cmd.exe /c start "" "{alvo}"', show_window=1))
+                    asyncio.create_task(asyncio.to_thread(jarvis_chrome._spawn_on_interactive_desktop, f'cmd.exe /c start "" "{alvo}"', show_window=1))
                 elif tipo == "site" or alvo.startswith(("http://", "https://")) or ("." in alvo and " " not in alvo and not alvo.lower().endswith(".exe")):
                     asyncio.create_task(agent.abrir_site(alvo, nome_site=payload.get("nome", "")))
                 else:
