@@ -57,7 +57,9 @@ class MemoriaGemini:
     def embed_documents(self, input):
         return self.__call__(input)
 
-cliente_chroma = chromadb.PersistentClient(path="./memoria_jarvis")
+# Caminho absoluto: o banco real fica na raiz do projeto, qualquer que seja o diretório de onde o Python foi iniciado.
+_RAIZ_PROJETO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+cliente_chroma = chromadb.PersistentClient(path=os.path.join(_RAIZ_PROJETO, "memoria_jarvis"))
 
 colecao_memoria = cliente_chroma.get_or_create_collection(
     name="memorias_longo_prazo",
