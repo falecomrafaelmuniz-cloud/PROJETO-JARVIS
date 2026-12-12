@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { RoomEvent } from 'livekit-client';
 import {
   Bot,
@@ -16,6 +17,7 @@ import {
   Mic,
   Minimize2,
   RefreshCw,
+  Save,
   Send,
   Sparkles,
   X,
@@ -24,6 +26,15 @@ import { useRoomContext } from '@livekit/components-react';
 import { PanelHeaderControls, usePanelMinimized } from '@/components/app/panel-header-controls';
 import { useDraggableFloating } from '@/hooks/use-draggable-floating';
 import { cn } from '@/lib/shadcn/utils';
+
+const Editor = dynamic(
+  () => import('@monaco-editor/react').then((mod) => mod.default),
+  { ssr: false, loading: () => (
+    <div className="flex items-center justify-center h-full text-xs text-gray-400 font-mono">
+      <Loader2 className="h-4 w-4 animate-spin mr-2" /> Carregando editor...
+    </div>
+  )}
+);
 
 const ANTIGRAVITY_TOPIC = 'jarvis.antigravity';
 
@@ -74,129 +85,6 @@ function detectLanguage(filePath: string): string {
   if (['ps1'].includes(ext)) return 'powershell';
   return 'plaintext';
 }
-
-const PYTHON_REGEX = /(#.*$)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\b(import|from|as|def|class|async|await|return|if|else|elif|try|except|finally|for|while|in|is|not|and|or|None|True|False)\b|\b(\d+\.?\d*)\b|\b([A-Z][a-zA-Z0-9_]*)\b/g;
-const TS_REGEX = /(\/\/.*$)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\b(import|from|export|default|const|let|var|function|return|if|else|async|await|type|interface|class|true|false|null|undefined)\b|\b(\d+\.?\d*)\b|\b([A-Z][a-zA-Z0-9_]*)\b/g;
-
-// Colorizador de sintaxe memoizado
-function highlightCode(code: string, language: string): React.ReactNode[] {
-  const lines = code.split('\n');
-  return lines.map((line, lineIdx) => {
-    const tokens: React.ReactNode[] = [];
-    let keyIdx = 0;
-    const regex = language === 'python' ? PYTHON_REGEX : TS_REGEX;
-    regex.lastIndex = 0;
-
-    let match;
-    let lastIndex = 0;
-
-    while ((match = regex.exec(line)) !== null) {
-      if (match.index > lastIndex) {
-        tokens.push(
-          <span key={`p-${lineIdx}-${keyIdx++}`} className="text-gray-300">
-            {line.substring(lastIndex, match.index)}
-          </span>
-        );
-      }
-
-      const [full, comment, str, keyword, number, typeName] = match;
-      if (comment) {
-        tokens.push(
-          <span key={`t-${lineIdx}-${keyIdx++}`} className="text-[#6a9955] italic">
-            {comment}
-          </span>
-        );
-      } else if (str) {
-        tokens.push(
-          <span key={`t-${lineIdx}-${keyIdx++}`} className="text-[#ce9178]">
-            {str}
-          </span>
-        );
-      } else if (keyword) {
-        tokens.push(
-          <span key={`t-${lineIdx}-${keyIdx++}`} className="text-[#c586c0] font-medium">
-            {keyword}
-          </span>
-        );
-      } else if (number) {
-        tokens.push(
-          <span key={`t-${lineIdx}-${keyIdx++}`} className="text-[#b5cea8]">
-            {number}
-          </span>
-        );
-      } else if (typeName) {
-        tokens.push(
-          <span key={`t-${lineIdx}-${keyIdx++}`} className="text-[#4ec9b0]">
-            {typeName}
-          </span>
-        );
-      } else {
-        tokens.push(
-          <span key={`t-${lineIdx}-${keyIdx++}`} className="text-gray-300">
-            {full}
-          </span>
-        );
-      }
-      lastIndex = regex.lastIndex;
-    }
-
-    if (lastIndex < line.length) {
-      tokens.push(
-        <span key={`p-end-${lineIdx}-${keyIdx++}`} className="text-gray-300">
-          {line.substring(lastIndex)}
-        </span>
-      );
-    }
-
-    if (tokens.length === 0) {
-      tokens.push(<span key={`empty-${lineIdx}`}>&nbsp;</span>);
-    }
-
-    return (
-      <div key={`line-${lineIdx}`} className="flex leading-6 hover:bg-white/5 transition-colors font-mono">
-        <span className="w-12 select-none pr-4 text-right text-xs text-gray-600 shrink-0">
-          {lineIdx + 1}
-        </span>
-        <span className="flex-1 whitespace-pre pl-1">{tokens}</span>
-      </div>
-    );
-  });
-}
-
-// Visualizador de código isolado e memoizado
-const CodeViewer = React.memo(function CodeViewer({
-  content,
-  language,
-  loading,
-}: {
-  content?: string;
-  language?: string;
-  loading: boolean;
-}) {
-  const highlighted = useMemo(() => {
-    if (!content) return null;
-    return highlightCode(content, language || 'plaintext');
-  }, [content, language]);
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-full text-xs text-gray-400 font-mono">
-        <Loader2 className="h-4 w-4 animate-spin mr-2" /> Carregando código...
-      </div>
-    );
-  }
-
-  if (!content) {
-    return (
-      <div className="flex flex-col items-center justify-center h-full text-gray-500 text-xs font-mono">
-        <Code2 className="h-10 w-10 text-gray-600 mb-2" />
-        <p>Selecione um arquivo no Explorador ao lado para visualizar e editar o código.</p>
-      </div>
-    );
-  }
-
-  return <div className="min-w-fit">{highlighted}</div>;
-});
 
 // Área de Input Isolada para digitação ultra-rápida sem re-renderizar o editor
 const ChatInputArea = React.memo(function ChatInputArea({
@@ -288,6 +176,7 @@ export function AntigravityPanel({ isOpen, onClose, onOpenRequest }: Antigravity
   const [openTabs, setOpenTabs] = useState<OpenTab[]>([]);
   const [activeTabPath, setActiveTabPath] = useState<string>('');
   const [loadingFile, setLoadingFile] = useState(false);
+  const [savingFile, setSavingFile] = useState(false);
 
   // Estados do Chat Antigravity
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -385,6 +274,51 @@ export function AntigravityPanel({ isOpen, onClose, onOpenRequest }: Antigravity
       return next;
     });
   };
+
+  const handleEditorChange = useCallback((value: string | undefined, path: string) => {
+    if (value === undefined) return;
+    setOpenTabs((prev) =>
+      prev.map((tab) =>
+        tab.path === path ? { ...tab, content: value, isModified: true } : tab
+      )
+    );
+  }, []);
+
+  const handleSaveFile = useCallback(async () => {
+    const tab = openTabs.find((t) => t.path === activeTabPath);
+    if (!tab || savingFile) return;
+
+    setSavingFile(true);
+    try {
+      const res = await fetch('/api/antigravity', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'save', path: tab.path, content: tab.content }),
+      });
+      if (res.ok) {
+        setOpenTabs((prev) =>
+          prev.map((t) => (t.path === tab.path ? { ...t, isModified: false } : t))
+        );
+      }
+    } catch (e) {
+      console.error('Falha ao salvar:', e);
+    } finally {
+      setSavingFile(false);
+    }
+  }, [activeTabPath, openTabs, savingFile]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+        e.preventDefault();
+        handleSaveFile();
+      }
+    };
+    if (isOpen) {
+      window.addEventListener('keydown', handleKeyDown);
+      return () => window.removeEventListener('keydown', handleKeyDown);
+    }
+  }, [isOpen, handleSaveFile]);
 
   useEffect(() => {
     if (isOpen) {
@@ -621,7 +555,21 @@ export function AntigravityPanel({ isOpen, onClose, onOpenRequest }: Antigravity
     <aside
       aria-label="Antigravity IDE Studio"
       data-hud-panel="antigravity"
-      style={isStudioMode ? undefined : dragStyle}
+      style={
+        isStudioMode
+          ? minimized
+            ? {
+                height: 'auto',
+                bottom: 'auto',
+                right: 'auto',
+                width: 'fit-content',
+                maxWidth: 'calc(100vw - 24px)',
+              }
+            : undefined
+          : minimized
+            ? { ...dragStyle, height: 'auto', width: 'fit-content', maxWidth: 'calc(100vw - 24px)' }
+            : dragStyle
+      }
       {...(isStudioMode ? {} : dragHandlers)}
       className={cn(
         'pointer-events-auto z-40 overflow-hidden font-sans border text-white transition-all duration-200',
@@ -877,13 +825,36 @@ export function AntigravityPanel({ isOpen, onClose, onOpenRequest }: Antigravity
               </div>
             )}
 
-            {/* Área de Visualização do Código Memoizada */}
-            <div className="flex-1 overflow-auto bg-[#1e1e1e] p-2 text-xs select-text scrollbar-thin scrollbar-thumb-gray-700">
-              <CodeViewer
-                content={activeTab?.content}
-                language={activeTab?.language}
-                loading={loadingFile}
-              />
+            {/* Área do Editor Monaco */}
+            <div className="flex-1 overflow-hidden bg-[#1e1e1e]">
+              {loadingFile ? (
+                <div className="flex items-center justify-center h-full text-xs text-gray-400 font-mono">
+                  <Loader2 className="h-4 w-4 animate-spin mr-2" /> Carregando código...
+                </div>
+              ) : activeTab ? (
+                <Editor
+                  height="100%"
+                  language={activeTab.language}
+                  theme="vs-dark"
+                  value={activeTab.content}
+                  onChange={(value) => handleEditorChange(value, activeTab.path)}
+                  options={{
+                    minimap: { enabled: true },
+                    fontSize: 13,
+                    fontFamily: 'Consolas, "Courier New", monospace',
+                    lineNumbers: 'on',
+                    automaticLayout: true,
+                    scrollBeyondLastLine: false,
+                    wordWrap: 'off',
+                    padding: { top: 8 },
+                  }}
+                />
+              ) : (
+                <div className="flex flex-col items-center justify-center h-full text-gray-500 text-xs font-mono">
+                  <Code2 className="h-10 w-10 text-gray-600 mb-2" />
+                  <p>Selecione um arquivo no Explorador ao lado para visualizar e editar o código.</p>
+                </div>
+              )}
             </div>
 
             {/* Status Bar no Rodapé (Idêntico ao VS Code) */}
@@ -893,6 +864,21 @@ export function AntigravityPanel({ isOpen, onClose, onOpenRequest }: Antigravity
                 <span>Spaces: 4</span>
                 <span>UTF-8</span>
                 <span>CRLF</span>
+                {activeTab?.isModified && (
+                  <button
+                    onClick={handleSaveFile}
+                    disabled={savingFile}
+                    className="flex items-center gap-1 rounded bg-white/20 hover:bg-white/30 px-2 py-0.5 transition-colors cursor-pointer disabled:opacity-50"
+                    title="Salvar arquivo (Ctrl+S)"
+                  >
+                    {savingFile ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Save className="h-3 w-3" />
+                    )}
+                    <span>Salvar</span>
+                  </button>
+                )}
               </div>
               <div className="flex items-center gap-3">
                 <span>{'{ }'} {activeTab?.language?.toUpperCase() || 'PYTHON'}</span>

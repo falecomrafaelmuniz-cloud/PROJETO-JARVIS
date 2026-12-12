@@ -157,6 +157,10 @@ export async function GET(req: Request) {
       });
     }
 
+    if (action === 'save') {
+      return NextResponse.json({ ok: false, error: 'Use POST para salvar' }, { status: 405 });
+    }
+
     // Default: lista de tarefas
     const tasks = readTasks();
     return NextResponse.json({ ok: true, tasks });
@@ -216,6 +220,39 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, task: tasks[index], tasks });
     }
 
+    if (action === 'save') {
+      const filePath = (body.path || '').trim();
+      const content = body.content;
+
+      if (!filePath || content === undefined) {
+        return NextResponse.json({ ok: false, error: 'Path e content são obrigatórios' }, { status: 400 });
+      }
+
+      const rootDir = getRootDir();
+      let absPath = path.normalize(filePath);
+      if (!path.isAbsolute(absPath)) {
+        absPath = path.normalize(path.join(rootDir, filePath));
+      }
+
+      // Security: prevent directory traversal outside project
+      const relToRoot = path.relative(rootDir, absPath);
+      if (relToRoot.startsWith('..') || path.isAbsolute(relToRoot)) {
+        return NextResponse.json({ ok: false, error: 'Caminho fora do projeto' }, { status: 403 });
+      }
+
+      try {
+        const dir = path.dirname(absPath);
+        if (!fs.existsSync(dir)) {
+          fs.mkdirSync(dir, { recursive: true });
+        }
+        fs.writeFileSync(absPath, content, 'utf-8');
+        return NextResponse.json({ ok: true, path: filePath.replace(/\\/g, '/') });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Erro ao salvar arquivo';
+        return NextResponse.json({ ok: false, error: msg }, { status: 500 });
+      }
+    }
+
     if (action === 'chat') {
       const message = (body.message || '').trim();
       const activeTab = (body.activeTab || '').trim();
@@ -235,7 +272,7 @@ export async function POST(req: Request) {
           [scriptPath, '--prompt', message, '--target', activeTab],
           {
             cwd: rootDir,
-            timeout: 90000,
+            timeout: 300000,
             maxBuffer: 15 * 1024 * 1024,
             encoding: 'utf-8',
             env: { ...process.env, PYTHONIOENCODING: 'utf-8' },

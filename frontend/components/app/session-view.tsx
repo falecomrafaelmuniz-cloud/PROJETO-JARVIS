@@ -322,6 +322,12 @@ export const SessionView = ({
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [dataSourcesOpen, setDataSourcesOpen] = useState(false);
   const [memoriesOpen, setMemoriesOpen] = useState(false);
+
+  useEffect(() => {
+    const closeSidebar = () => setSidebarOpen(false);
+    window.addEventListener('jarvis:close-hud-sidebar', closeSidebar);
+    return () => window.removeEventListener('jarvis:close-hud-sidebar', closeSidebar);
+  }, []);
   const [hudPanels, setHudPanels] = useState<HudPanelsState>(DEFAULT_HUD_PANELS);
   const hudPanelsRef = useRef<HudPanelsState>(DEFAULT_HUD_PANELS);
   useEffect(() => {
@@ -450,6 +456,43 @@ export const SessionView = ({
       }, 80);
     } catch {}
   }, []);
+
+  // Auto-selecionar microfone profissional configurado
+  useEffect(() => {
+    if (!room?.localParticipant) return;
+    const preferredLabel = process.env.NEXT_PUBLIC_JARVIS_PREFERRED_MIC_LABEL?.toLowerCase();
+    if (!preferredLabel) return;
+
+    let mounted = true;
+    const selectPreferredMic = async () => {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const audioInputs = devices.filter((d) => d.kind === 'audioinput' && d.label);
+        const match = audioInputs.find((d) => d.label.toLowerCase().includes(preferredLabel));
+        if (match && mounted) {
+          await room.switchActiveDevice('audioinput', match.deviceId);
+          console.log('[JARVIS] Microfone profissional selecionado:', match.label);
+        }
+      } catch (e) {
+        console.warn('[JARVIS] Falha ao selecionar microfone preferido:', e);
+      }
+    };
+
+    // Aguardar room estar conectado
+    if (room.state === 'connected') {
+      selectPreferredMic();
+    } else {
+      const onConnected = () => {
+        room.off(RoomEvent.Connected, onConnected);
+        selectPreferredMic();
+      };
+      room.on(RoomEvent.Connected, onConnected);
+      return () => {
+        mounted = false;
+        room.off(RoomEvent.Connected, onConnected);
+      };
+    }
+  }, [room]);
 
   const toggleOrbMode = useCallback(() => {
     setIsOrbMode((prev) => {

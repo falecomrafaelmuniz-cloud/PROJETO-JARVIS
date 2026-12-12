@@ -213,13 +213,6 @@ export function JarvisSidebar({
               active={notesOpen}
               onClick={() => onSelectAction('notes')}
             />
-            <SidebarItem
-              icon={FileText}
-              label="Briefing do Dia"
-              subtitle="Abertura 9h & Direção WIN / WDO"
-              active={Boolean(panels?.briefing)}
-              onClick={() => onSelectAction('briefing')}
-            />
             <div className="grid grid-cols-2 gap-1.5 pt-1">
               <button
                 type="button"
@@ -289,20 +282,6 @@ export function JarvisSidebar({
               onClick={() => onSelectAction('clinica')}
             />
             <SidebarItem
-              icon={TrendingUp}
-              label="Financeiro / Trader B3"
-              subtitle="Mini Dólar (CME) & Mini Índice"
-              active={Boolean(panels?.trader)}
-              onClick={() => onSelectAction('finance')}
-            />
-            <SidebarItem
-              icon={BarChart3}
-              label="Painel das Ações (IBOV)"
-              subtitle="Setores · Abert. 10h & 15m"
-              active={Boolean(panels?.acoes)}
-              onClick={() => onSelectAction('acoes')}
-            />
-            <SidebarItem
               icon={Film}
               label="Estúdio de Vídeos"
               active={Boolean(panels?.videos)}
@@ -319,6 +298,34 @@ export function JarvisSidebar({
               label="Antigravity Code"
               active={Boolean(panels?.antigravity)}
               onClick={() => onSelectAction('antigravity')}
+            />
+          </div>
+
+          {/* TRADER */}
+          <div className="space-y-1">
+            <p className="px-2 text-[10px] tracking-wider uppercase text-zinc-500 font-semibold">
+              Trader
+            </p>
+            <SidebarItem
+              icon={FileText}
+              label="Briefing do Dia"
+              subtitle="Abertura 9h & Direção WIN / WDO"
+              active={Boolean(panels?.briefing)}
+              onClick={() => onSelectAction('briefing')}
+            />
+            <SidebarItem
+              icon={TrendingUp}
+              label="Financeiro / Trader B3"
+              subtitle="Mini Dólar (CME) & Mini Índice"
+              active={Boolean(panels?.trader)}
+              onClick={() => onSelectAction('finance')}
+            />
+            <SidebarItem
+              icon={BarChart3}
+              label="Painel das Ações (IBOV)"
+              subtitle="Setores · Abert. 10h & 15m"
+              active={Boolean(panels?.acoes)}
+              onClick={() => onSelectAction('acoes')}
             />
           </div>
 

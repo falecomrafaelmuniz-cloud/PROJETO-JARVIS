@@ -37,6 +37,7 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: rgba(255, 85, 0, 0.16);
   --sidebar-ring: #ff5500;
+  --jarvis-control-bar-height: 82px;
 }
 
 .dark {
@@ -242,13 +243,13 @@ div[data-nextjs-dialog-overlay],
 /* Janela HUD maximizada no espaço útil acima da barra de controle */
 [data-hud-panel].hud-panel-maximized {
   position: fixed !important;
-  top: 10px !important;
-  left: 10px !important;
-  right: 10px !important;
-  bottom: 82px !important;
-  width: auto !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: 100vw !important;
   max-width: none !important;
-  height: auto !important;
+  height: calc(100vh - var(--jarvis-control-bar-height)) !important;
   max-height: none !important;
   transform: none !important;
   margin: 0 !important;

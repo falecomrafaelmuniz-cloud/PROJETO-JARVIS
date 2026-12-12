@@ -70,7 +70,8 @@ export function PanelHeaderControls({
   useEffect(() => {
     const panelEl = getPanelEl();
     if (!panelEl) return;
-    setMaximized(panelEl.classList.contains('hud-panel-maximized'));
+    const isMaximized = panelEl.classList.contains('hud-panel-maximized');
+    setMaximized(isMaximized);
     return () => {
       panelEl.classList.remove('hud-panel-maximized');
     };
@@ -95,6 +96,17 @@ export function PanelHeaderControls({
     panelEl.classList.toggle('hud-panel-maximized', next);
     setMaximized(next);
   };
+
+  useEffect(() => {
+    if (!maximized) return;
+    window.dispatchEvent(new CustomEvent('jarvis:close-hud-sidebar'));
+    const panelEl = getPanelEl();
+    if (panelEl) {
+      window.dispatchEvent(new CustomEvent('jarvis:panel-maximized', {
+        detail: { panel: panelEl.dataset.hudPanel ?? '' },
+      }));
+    }
+  }, [maximized, getPanelEl]);
 
   const handleClose = () => {
     const panelEl = getPanelEl();

@@ -1,5 +1,6 @@
 import os
 import sys
+import re
 import json
 import asyncio
 import subprocess
@@ -27,6 +28,24 @@ RAIZ_PROJETO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 load_dotenv(os.path.join(RAIZ_PROJETO, ".env"))
 
 _ARQUIVOS_MODIFICADOS_SESSAO: List[str] = []
+
+def _is_quota_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return (
+        "429" in msg
+        or "resource_exhausted" in msg
+        or "resource exhausted" in msg
+        or "quota" in msg
+    )
+
+def _retry_delay_seconds(exc: Exception, tentativa: int) -> float:
+    m = re.search(r"retry in\s*([\d.]+)\s*s", str(exc), re.IGNORECASE)
+    if m:
+        try:
+            return min(float(m.group(1)) + 1.0, 65.0)
+        except ValueError:
+            pass
+    return min(2.0 ** tentativa * 2.0, 60.0)
 
 def _resolver_caminho(caminho: str) -> str:
     c = (caminho or "").strip()
@@ -303,7 +322,9 @@ class AntigravityEngine:
         ]
 
         chat = None
-        for m in modelos_candidatos:
+        modelo_idx = -1
+        modelo_atual = ""
+        for idx, m in enumerate(modelos_candidatos):
             try:
                 chat = self.client.chats.create(
                     model=m,
@@ -313,6 +334,8 @@ class AntigravityEngine:
                         temperature=0.2,
                     ),
                 )
+                modelo_idx = idx
+                modelo_atual = m
                 logger.info(f"Antigravity conectado com sucesso usando o modelo: {m}")
                 break
             except Exception as e:
@@ -340,18 +363,64 @@ class AntigravityEngine:
             self.estado_atual = "pensando"
             await emitir_evento("pensando", {"passo": passo, "mensagem": f"Passo {passo}/{max_passos}: Analisando..."})
 
-            try:
-                # Chama o send_message sem pickle issues
-                resposta = await asyncio.to_thread(chat.send_message, mensagem_envio)
-            except Exception as e:
-                logger.error(f"Erro ao enviar mensagem para Gemini: {e}")
-                await emitir_evento("erro", {"passo": passo, "mensagem": f"Erro de comunicação: {e}"})
-                return {
-                    "sucesso": False,
-                    "resumo": f"Erro na iteração {passo}: {e}",
-                    "arquivos_alterados": list(_ARQUIVOS_MODIFICADOS_SESSAO),
-                    "passos_executados": passo,
-                }
+            resposta = None
+            tentativa = 0
+            while True:
+                try:
+                    resposta = await asyncio.to_thread(chat.send_message, mensagem_envio)
+                    break
+                except Exception as e:
+                    if _is_quota_error(e) and not self._cancelar:
+                        tentativa += 1
+                        if tentativa <= 3:
+                            espera = _retry_delay_seconds(e, tentativa)
+                            logger.warning(
+                                f"[Antigravity] 429 no modelo {modelo_atual}. "
+                                f"Aguardando {espera:.0f}s (tentativa {tentativa}/3)..."
+                            )
+                            await emitir_evento("pensando", {
+                                "passo": passo,
+                                "mensagem": f"Cota excedida (429) no modelo {modelo_atual}. Aguardando {espera:.0f}s e tentando de novo ({tentativa}/3)...",
+                            })
+                            await asyncio.sleep(espera)
+                            if self._cancelar:
+                                break
+                            continue
+                        if modelo_idx + 1 < len(modelos_candidatos):
+                            modelo_idx += 1
+                            modelo_atual = modelos_candidatos[modelo_idx]
+                            logger.warning(f"[Antigravity] Trocando para o modelo {modelo_atual} após 429...")
+                            await emitir_evento("pensando", {
+                                "passo": passo,
+                                "mensagem": f"Cota do modelo anterior esgotada. Trocando para {modelo_atual}...",
+                            })
+                            try:
+                                chat = self.client.chats.create(
+                                    model=modelo_atual,
+                                    config=genai_types.GenerateContentConfig(
+                                        system_instruction=system_instruction,
+                                        tools=ALL_ANTIGRAVITY_TOOLS,
+                                        temperature=0.2,
+                                    ),
+                                )
+                                tentativa = 0
+                                continue
+                            except Exception as e2:
+                                logger.warning(f"Falha ao trocar para o modelo {modelo_atual}: {e2}")
+                                tentativa = 0
+                                continue
+                    logger.error(f"Erro ao enviar mensagem para Gemini: {e}")
+                    await emitir_evento("erro", {"passo": passo, "mensagem": f"Erro de comunicação: {e}"})
+                    return {
+                        "sucesso": False,
+                        "resumo": f"Erro na iteração {passo}: {e}",
+                        "arquivos_alterados": list(_ARQUIVOS_MODIFICADOS_SESSAO),
+                        "passos_executados": passo,
+                    }
+
+            if resposta is None:
+                resposta_final = "Tarefa cancelada."
+                break
 
             function_calls = resposta.function_calls
             if not function_calls:

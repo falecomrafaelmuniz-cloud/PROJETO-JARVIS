@@ -657,7 +657,11 @@ export function WorkspaceFilesPanel({
 
   return (
     <div
-      style={dragStyle}
+      style={
+        minimized
+          ? { ...dragStyle, height: 'auto', width: 'fit-content', maxWidth: 'calc(100vw - 24px)' }
+          : dragStyle
+      }
       data-hud-panel="files"
       {...dragHandlers}
       title="Arraste pela barra superior para mover · Puxe qualquer borda ou canto para aumentar ou diminuir"
