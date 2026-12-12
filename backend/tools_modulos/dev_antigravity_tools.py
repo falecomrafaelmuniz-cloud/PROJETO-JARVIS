@@ -527,12 +527,16 @@ class DevAntigravityToolsMixin:
             if commit_res.returncode != 0 and "nothing to commit" not in commit_res.stdout.lower():
                 return f"Aviso ao registrar commit: {commit_res.stderr or commit_res.stdout}"
 
-            # 3. git push origin main
-            push_res = await asyncio.to_thread(_git_run, ["push", "origin", "main"])
+            # 3. git push -u origin <branch ativa>
+            branch_res = await asyncio.to_thread(_git_run, ["rev-parse", "--abbrev-ref", "HEAD"])
+            branch = branch_res.stdout.strip()
+            if branch_res.returncode != 0 or not branch or branch == "HEAD":
+                return f"Aviso: não foi possível identificar a branch ativa; nada foi enviado ao GitHub. {branch_res.stderr}"
+            push_res = await asyncio.to_thread(_git_run, ["push", "-u", "origin", branch])
             if push_res.returncode != 0:
                 return f"Aviso ao enviar para o GitHub (git push): {push_res.stderr or push_res.stdout}"
 
-            return "Todas as melhorias foram salvas e enviadas para o seu GitHub com SUCESSO! O outro computador já pode receber a atualização."
+            return f"Todas as melhorias foram salvas e enviadas para o seu GitHub (branch '{branch}') com SUCESSO! O outro computador já pode receber a atualização."
         except Exception as e:
             return f"Aviso: Houve um erro ao sincronizar com o GitHub: {e}"
 
