@@ -35,42 +35,19 @@ from dotenv import load_dotenv
 
 load_dotenv(os.path.join(os.path.dirname(_backend_dir), ".env"), override=True)
 
-import shutil
 import asyncio
-import atexit
-from collections import OrderedDict
 import threading
-import weakref
-import subprocess
 import uuid
 import json
 import logging
-import math
-import mimetypes
 import re
-import html
-import tempfile
 import time
-from datetime import datetime, timezone
-import unicodedata
+from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from zoneinfo import ZoneInfo
-import ctypes
-from ctypes import wintypes
-import zipfile
-from PIL import Image
-try:
-    import pypdf
-except ImportError:
-    pypdf = None
 
-import chromadb
-import httpx
-import psutil
 from google import genai
-from google.genai import errors as genai_errors
 from google.genai import types as genai_types
-from urllib.parse import quote as url_quote
 
 from livekit import agents, rtc
 from livekit.agents import (
@@ -221,31 +198,15 @@ async def _robust_gemini_main_task(self) -> None:
 lk_google_realtime.RealtimeSession._main_task = _robust_gemini_main_task
 # --- FIM DO PATCH DE AUTO-RECUPERAÇÃO GEMINI ---
 
-from google_workspace import GoogleWorkspaceError, google_workspace
-from quick_notes_drive import (
-    delete_quick_note as delete_quick_note_from_drive,
-    get_quick_note as get_quick_note_from_drive,
-    list_quick_notes as list_quick_notes_from_drive,
-    update_quick_note as update_quick_note_in_drive,
-)
-from jarvis_automacoes import gerenciador_automacoes
-from jarvis_browser import JarvisBrowserError, jarvis_chrome
-import jarvis_web_agent
+from jarvis_browser import jarvis_chrome
 import jarvis_hub_router
 import jarvis_agents_team
 import jarvis_power_tools as power_tools
 from modelos_config import (
-    MODELO_EMBEDDING,
     MODELO_LIVE_CLASSICO,
     MODELO_LIVE_PADRAO,
-    MODELO_PESQUISA,
-    MODELO_PESQUISA_FALLBACK,
     MODELO_TELEFONE_TELEGRAM,
-    MODELOS_MULTIMODAL,
-    MODELOS_TEXTO_RAPIDO,
-    MODELOS_VISAO,
 )
-import usuario_perfil
 from tools_modulos import (
     ClinicaOdontoToolsMixin,
     DevAntigravityToolsMixin,
@@ -265,22 +226,14 @@ from tools_modulos import (
     SistemaMidiaToolsMixin,
     WhatsAppBaseToolsMixin,
 )
-from tools_modulos.apps_arquivos_tools import (
+from tools_modulos.apps_arquivos_tools import (  # reexportados (travas de comando destrutivo)
     _PADRAO_COMANDO_DESTRUTIVO,
     _comando_eh_destrutivo,
     _enviar_para_lixeira_windows,
 )
-from tools_modulos.whatsapp_pro_tools import (
-    carregar_config_alertas_vip,
-    transcrever_ou_analisar_bytes_midia_sync,
-)
 from prompts import (
-    AGENT_INSTRUCTION,
-    PERFIS_VOZ_JARVIS,
-    SESSION_INSTRUCTION,
     normalizar_estilo_voz,
     obter_agent_instruction,
-    obter_session_instruction,
 )
 
 _CAMINHO_CONFIG_VOZ = os.path.join(_backend_dir, "jarvis_voz_config.json")
@@ -411,6 +364,34 @@ from memoria_sistema import (
     _lock_memorias_txt,
     cliente_chroma,
     colecao_memoria,
+)
+
+# Monitores em segundo plano e helpers de rascunho por voz (reexportados para o entrypoint e compatibilidade)
+from monitores_background import (
+    _destravar_thinking_watchdog,
+    _monitorar_automacoes_agendadas,
+    _monitorar_chegada_emails,
+    _monitorar_whatsapp_vip,
+    _publish_system_metrics,
+    _publish_tool_activity,
+)
+from rascunhos_voz import (
+    _PADRAO_PEDIDO_EMAIL,
+    _PADRAO_PERGUNTA_DESTINATARIO,
+    _PADRAO_WA_ASSISTANT_PERGUNTA_DEST,
+    _PADRAO_WA_ASSISTANT_PERGUNTA_MSG,
+    _PADRAO_WA_CANCELAR,
+    _PADRAO_WA_CONFIRMAR_ESTRITO,
+    _PADRAO_WA_EDITAR,
+    _PADRAO_WA_NEGAR,
+    _PADRAO_WA_PEDIDO_COMPLETO_SEM_MSG,
+    _PADRAO_WA_PEDIDO_GENERICO,
+    _PADRAO_WA_TROCAR_DEST,
+    _PALAVRAS_BLOQUEIO_CONFIRMACAO,
+    _atualizar_rascunho_whatsapp_por_texto,
+    _eh_confirmacao_whatsapp_estrita,
+    _limpar_destinatario_wa,
+    _verificar_texto_abrir_rascunho,
 )
 
 # --- CLIENTE GEMINI COMPARTILHADO ---
@@ -1072,125 +1053,6 @@ class Assistant(
 
     # --- FIM DAS FERRAMENTAS ---
 
-async def _destravar_thinking_watchdog(session: AgentSession, timeout: float = 6.0):
-    """Garante que o agente nunca fique travado no estado 'thinking' após executar uma ferramenta."""
-    try:
-        await asyncio.sleep(timeout)
-        if session.agent_state == "thinking":
-            logger_memoria.warning("evento=watchdog_thinking status=destravando_agente_para_listening")
-            session._update_agent_state("listening")
-    except Exception as erro:
-        logger_memoria.warning("evento=watchdog_thinking status=erro motivo=%s", erro)
-
-
-async def _publish_tool_activity(
-    room: rtc.Room,
-    events: asyncio.Queue[ToolExecutionUpdatedEvent | None],
-    session: AgentSession | None = None,
-):
-    watchdog_pendente: asyncio.Task | None = None
-    while True:
-        event = await events.get()
-        if event is None:
-            if watchdog_pendente and not watchdog_pendente.done():
-                watchdog_pendente.cancel()
-            return
-
-        update = event.update
-        if isinstance(update, ToolCallStarted):
-            payload = {
-                "type": "jarvis_activity",
-                "event": "started",
-                "id": update.function_call.call_id,
-                "tool": update.function_call.name,
-            }
-        elif isinstance(update, ToolCallEnded):
-            payload = {
-                "type": "jarvis_activity",
-                "event": "ended",
-                "id": update.call_id,
-                "status": update.status,
-            }
-            if session is not None:
-                # Mantém apenas UM watchdog ativo (antes acumulavam vários por ferramenta).
-                if watchdog_pendente and not watchdog_pendente.done():
-                    watchdog_pendente.cancel()
-                watchdog_pendente = asyncio.create_task(_destravar_thinking_watchdog(session))
-        else:
-            continue
-
-        try:
-            await room.local_participant.publish_data(
-                json.dumps(payload, ensure_ascii=False),
-                topic="jarvis.activity",
-            )
-        except Exception as error:
-            logger_memoria.error(
-                "evento=painel_atividade status=erro tipo=%s",
-                type(error).__name__,
-            )
-
-
-async def _publish_system_metrics(room: rtc.Room):
-    previous_sample: tuple[float, int, int] | None = None
-
-    while True:
-        await asyncio.sleep(2)
-        try:
-            sampled_at = time.monotonic()
-            cpu_percent = psutil.cpu_percent(interval=None)
-            memory = psutil.virtual_memory()
-            network = psutil.net_io_counters()
-            if network is None:
-                logger_memoria.error("evento=metricas_sistema status=erro motivo=rede_indisponivel")
-                return
-        except psutil.Error as error:
-            logger_memoria.error(
-                "evento=metricas_sistema status=erro tipo=%s",
-                type(error).__name__,
-            )
-            return
-
-        sent_bytes_per_second = None
-        received_bytes_per_second = None
-        if previous_sample is not None:
-            previous_time, previous_sent, previous_received = previous_sample
-            elapsed = max(sampled_at - previous_time, 0.001)
-            sent_bytes_per_second = max(0, network.bytes_sent - previous_sent) / elapsed
-            received_bytes_per_second = max(0, network.bytes_recv - previous_received) / elapsed
-
-        payload = {
-            "type": "jarvis_system",
-            "cpu_percent": cpu_percent,
-            "memory_percent": memory.percent,
-            "memory_used_bytes": memory.used,
-            "memory_total_bytes": memory.total,
-            "sent_bytes_per_second": sent_bytes_per_second,
-            "received_bytes_per_second": received_bytes_per_second,
-        }
-        try:
-            await room.local_participant.publish_data(
-                json.dumps(payload),
-                topic="jarvis.system",
-            )
-        except Exception as error:
-            logger_memoria.error(
-                "evento=metricas_sistema status=erro_publicacao tipo=%s",
-                type(error).__name__,
-            )
-            # Só encerra se a sala caiu de vez; falha pontual não pode matar as métricas.
-            try:
-                if room.connection_state != rtc.ConnectionState.CONN_CONNECTED:
-                    return
-            except Exception:
-                return
-            previous_sample = None
-            await asyncio.sleep(3)
-            continue
-
-        previous_sample = (sampled_at, network.bytes_sent, network.bytes_recv)
-
-
 def _handle_room_data(
     data_packet: rtc.DataPacket,
     location_state: dict[str, float | str],
@@ -1425,450 +1287,6 @@ def _handle_room_data(
                     agent.ativar_agente_voz(ativo_atual, falar_confirmacao=False, forcar_recarga=True)
                 )
         return
-
-
-async def _monitorar_whatsapp_vip(session: AgentSession, assistant: Assistant):
-    """Monitora mensagens/áudios VIP recebidos no WhatsApp e avisa por voz quando bater com alertas_whatsapp_vip.json."""
-    vistos_ids = CacheLimitado(1500)
-    ultimo_ts: int = int(time.time())
-    while True:
-        await asyncio.sleep(8)
-        try:
-            cfg = await asyncio.to_thread(carregar_config_alertas_vip)
-            if not cfg.get("ativo", True) or not cfg.get("regras"):
-                continue
-
-            regras = [r for r in (cfg.get("regras") or []) if isinstance(r, dict)]
-            for inst in ("pessoal", "clinica"):
-                st = await asyncio.to_thread(power_tools._wa_bridge_status, inst)
-                if not st or not st.get("connected"):
-                    continue
-                url_base, _, _ = power_tools.obter_url_whatsapp_bridge(inst)
-                try:
-                    resp = await asyncio.to_thread(
-                        httpx.get,
-                        f"{url_base}/incoming-events",
-                        params={"since": max(0, ultimo_ts - 2)},
-                        timeout=4.0,
-                    )
-                    eventos = (resp.json() or {}).get("events") or []
-                except Exception:
-                    continue
-
-                for ev in eventos:
-                    ev_id = str(ev.get("id") or "")
-                    if not ev_id or ev_id in vistos_ids:
-                        continue
-                    vistos_ids.add(ev_id)
-                    ev_ts = int(ev.get("timestamp") or 0)
-                    if ev_ts > ultimo_ts:
-                        ultimo_ts = ev_ts
-
-                    remetente = str(ev.get("chatName") or ev.get("senderName") or "").strip()
-                    texto_ev = str(ev.get("text") or "").strip()
-                    media_type = str(ev.get("mediaType") or "").strip().lower()
-                    haystack = f"{remetente} {ev.get('senderName', '')} {texto_ev}".lower()
-
-                    regra_batida = None
-                    for regra in regras:
-                        c_vip = str(regra.get("contato") or "").strip().lower()
-                        kws = [str(k).strip().lower() for k in (regra.get("palavras_chave") or []) if str(k).strip()]
-                        ok_contato = (not c_vip) or c_vip in {"*", "todos", "todas"} or (c_vip in haystack)
-                        ok_kw = (not kws) or any(k in haystack for k in kws)
-                        if ok_contato and ok_kw:
-                            regra_batida = regra
-                            break
-
-                    if not regra_batida:
-                        continue
-
-                    detalhe = texto_ev
-                    if (
-                        media_type in {"audio", "image", "document"}
-                        and ev.get("hasMedia")
-                        and regra_batida.get("auto_transcrever_audio", True)
-                    ):
-                        try:
-                            m_resp = await asyncio.to_thread(
-                                httpx.get,
-                                f"{url_base}/media",
-                                params={"id": ev_id},
-                                timeout=15.0,
-                            )
-                            if m_resp.status_code == 200 and m_resp.content:
-                                ctype = m_resp.headers.get("content-type") or ""
-                                transcr = await asyncio.to_thread(
-                                    transcrever_ou_analisar_bytes_midia_sync,
-                                    m_resp.content,
-                                    ctype,
-                                    media_type,
-                                    "",
-                                )
-                                if transcr:
-                                    detalhe = f"[{media_type}] {transcr[:280]}"
-                                    await asyncio.to_thread(
-                                        httpx.post,
-                                        f"{url_base}/message-transcript",
-                                        json={"id": ev_id, "transcript": transcr},
-                                        timeout=5.0,
-                                    )
-                        except Exception:
-                            pass
-
-                    assistant._memoria_curta.registrar("JARVIS", f"[WhatsApp VIP {inst}] {remetente}: {detalhe}")
-                    try:
-                        await session.generate_reply(
-                            instructions=(
-                                f"[ALERTA WHATSAPP VIP ({inst})]: Chegou nova mensagem de '{remetente}': \"{detalhe}\". "
-                                "Avise o usuário imediatamente por voz em Português do Brasil em 1 frase curta e natural."
-                            ),
-                            tool_choice="none",
-                        )
-                    except Exception:
-                        pass
-        except asyncio.CancelledError:
-            return
-        except Exception as erro_vip:
-            logger_memoria.debug("evento=monitor_whatsapp_vip status=erro motivo=%s", erro_vip)
-
-
-async def _monitorar_chegada_emails(session: AgentSession, assistant: Assistant):
-    """Monitora em segundo plano a chegada de novos e-mails no Gmail e avisa o usuário por voz quando bater com os alertas configurados."""
-    inicializado = False
-    while True:
-        await asyncio.sleep(15)
-        if not assistant._alertas_email:
-            continue
-        if not inicializado:
-            inicializado = True
-            try:
-                iniciais = await asyncio.to_thread(
-                    google_workspace.list_gmail_messages,
-                    "in:inbox is:unread newer_than:2d",
-                    25,
-                )
-                for m in iniciais:
-                    mid = m.get("id")
-                    if mid:
-                        assistant._ids_emails_ja_vistos.add(mid)
-            except Exception:
-                pass
-            continue
-        try:
-            atuais = await asyncio.to_thread(
-                google_workspace.list_gmail_messages,
-                "in:inbox is:unread newer_than:1d",
-                10,
-            )
-        except Exception:
-            continue
-
-        novos_alertar: list[tuple[dict, dict]] = []
-        for msg in atuais:
-            mid = msg.get("id")
-            if not mid or mid in assistant._ids_emails_ja_vistos:
-                continue
-            assistant._ids_emails_ja_vistos.add(mid)
-
-            if not assistant._alertas_email:
-                continue
-
-            texto_msg = f"{msg.get('de', '')} {msg.get('assunto', '')} {msg.get('resumo', '')}".lower()
-            for regra in assistant._alertas_email:
-                filtro = str(regra.get("filtro") or "").strip().lower()
-                if not filtro:
-                    continue
-                bateu = filtro in {"todos", "todas", "qualquer", "tudo", "*"} or filtro in texto_msg
-                if bateu:
-                    novos_alertar.append((msg, regra))
-                    break
-
-        for msg, regra in novos_alertar:
-            de_str = msg.get("de") or "Remetente desconhecido"
-            assunto_str = msg.get("assunto") or "(Sem assunto)"
-            resumo_str = (msg.get("resumo") or "")[:140]
-            marc_auto = str(regra.get("marcador_automatico") or "").strip()
-            info_extra = ""
-
-            if marc_auto:
-                try:
-                    await asyncio.to_thread(
-                        google_workspace.batch_organize_into_label,
-                        [msg["id"]],
-                        "",
-                        marc_auto,
-                        False,
-                        "mover_para_marcador",
-                        1,
-                    )
-                    info_extra = f" Você também já aplicou automaticamente o marcador '{marc_auto}' nele."
-                except Exception:
-                    pass
-
-            if regra.get("abrir_no_gmail"):
-                await assistant._navegar_no_gmail_navegador(f"#inbox/{msg['id']}")
-
-            try:
-                await session.generate_reply(
-                    instructions=(
-                        f"AVISO DE CHEGADA DE E-MAIL EM TEMPO REAL: Acabou de chegar um novo e-mail que o usuário pediu para monitorar! "
-                        f"Remetente: {de_str} | Assunto: '{assunto_str}' | Trecho: '{resumo_str}'.{info_extra} "
-                        "Fale OBRIGATORIAMENTE em Português do Brasil de forma natural e pergunte se ele quer ler, responder ou mover para algum marcador no Gmail."
-                    )
-                )
-            except Exception as erro:
-                logger_memoria.warning("evento=alerta_email_voz status=erro motivo=%s", erro)
-
-
-async def _monitorar_automacoes_agendadas(session: AgentSession, assistant: Assistant):
-    """Executa em segundo plano as automações agendadas criadas pelo usuário e avisa por voz quando arquivar novos arquivos."""
-    await asyncio.sleep(8)
-    ultimo_sync_drive = 0.0
-    while True:
-        # Sincroniza automações + dados locais (especialistas, lembretes, atalhos, clínica) com o Google Drive PESSOAL
-        try:
-            import sync_automacoes_drive
-            import sync_dados_jarvis_drive
-
-            agora_mono = time.monotonic()
-            if (agora_mono - ultimo_sync_drive) >= 300.0 or sync_automacoes_drive.houve_alteracao_local():
-                ultimo_sync_drive = agora_mono
-                res_sync = await asyncio.to_thread(sync_automacoes_drive.sincronizar_automacoes)
-                if res_sync.get("synced"):
-                    await assistant._publicar_automacoes_sync(abrir_painel=False)
-                await asyncio.to_thread(sync_dados_jarvis_drive.sincronizar_dados_jarvis)
-        except Exception as erro_sync:
-            logger_memoria.warning("evento=sync_automacoes_drive status=erro motivo=%s", erro_sync)
-
-        try:
-            resultados = await asyncio.to_thread(
-                gerenciador_automacoes.verificar_e_executar_pendentes
-            )
-            if resultados:
-                await assistant._publicar_automacoes_sync(abrir_painel=False)
-            resumos_salvos: list[str] = []
-            for res in resultados:
-                arquivos = res.get("arquivos_salvos") or []
-                if arquivos:
-                    pasta_dest = res.get("pasta_destino") or "Google Drive"
-                    nomes_arq = ", ".join(arquivos)
-                    resumos_salvos.append(
-                        f"- Rotina '{res.get('tarefa')}': salvou {len(arquivos)} arquivo(s) novo(s) ({nomes_arq}) em '{pasta_dest}'"
-                    )
-            if resumos_salvos:
-                bloco_fatos = "\n".join(resumos_salvos)
-                try:
-                    await session.generate_reply(
-                        instructions=(
-                            "AVISO FACTUAL DE AUTOMAÇÃO CONCLUÍDA (comunique em UMA única fala curta e clara em pt-BR):\n"
-                            f"{bloco_fatos}\n"
-                            "REGRA OBRIGATÓRIA: Informe exatamente quais rotinas salvaram arquivos novos e em qual pasta do Drive. "
-                            "Nunca invente informações e, se o usuário questionar depois, mantenha-se 100% fiel a este registro real "
-                            "(ou consulte `listar_automacoes_agendadas` antes de responder)."
-                        ),
-                        tool_choice="none",
-                    )
-                except Exception as erro_voz:
-                    logger_memoria.warning("evento=alerta_automacao_voz status=erro motivo=%s", erro_voz)
-        except Exception as erro:
-            logger_memoria.warning("evento=monitorar_automacoes status=erro motivo=%s", erro)
-
-        await asyncio.sleep(20)
-
-
-_PADRAO_PEDIDO_EMAIL = re.compile(
-    r"\b("
-    r"(mandar|manda|enviar|envia|escrever|escreve|redigir|redige|criar|cria|fazer|faz|preparar|prepara)\b.{0,35}\b(e-?mail|email)"
-    r"|"
-    r"(e-?mail|email)\b.{0,25}\b(para|pro|pra)"
-    r"|"
-    r"novo\s+(e-?mail|email)"
-    r")\b",
-    re.IGNORECASE,
-)
-
-_PADRAO_PERGUNTA_DESTINATARIO = re.compile(
-    r"\b("
-    r"para\s+quem\s+(voc[eê]\s+)?(quer|deseja|gostaria|vai)\s+(mandar|enviar)"
-    r"|"
-    r"para\s+quem\s+[eé]\s+o\s+(e-?mail|email)"
-    r"|"
-    r"qual\s+([eé]\s+)?o\s+(destinat[aá]rio|endere[cç]o\s+de\s+e-?mail)"
-    r"|"
-    r"quem\s+ser[aá]\s+o\s+destinat[aá]rio"
-    r")\b",
-    re.IGNORECASE,
-)
-
-
-def _verificar_texto_abrir_rascunho(texto: str, eh_usuario: bool, agent: Assistant):
-    if not texto:
-        return
-    baixo = texto.lower()
-    if "whatsapp" in baixo or "zap" in baixo or agent._rascunho_whatsapp.get("ativo"):
-        return
-    if agent._rascunho_email.get("aberto") and agent._rascunho_email.get("status") != "enviado":
-        return
-    padrao = _PADRAO_PEDIDO_EMAIL if eh_usuario else _PADRAO_PERGUNTA_DESTINATARIO
-    if not eh_usuario and "mensagem" in baixo and "e-mail" not in baixo and "email" not in baixo:
-        return
-    if padrao.search(texto):
-        asyncio.create_task(agent._abrir_rascunho_imediato())
-
-
-_PADRAO_WA_PEDIDO_COMPLETO_SEM_MSG = re.compile(
-    r"\b(?:manda|mandar|envia|enviar|escreve|escrever)\s+(?:uma?\s+)?"
-    r"(?P<tipo>mensagem|msg|whatsapp|zap|foto|imagem|print|arquivo|documento|pdf)\b"
-    r"(?:\s+(?:no|pelo|via)\s+(?:whatsapp|zap))?"
-    r"\s+(?:para|pro|pra)\s+(?:o\s+|a\s+)?(?P<dest>[A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9\s\-\.\+]{1,40})",
-    re.IGNORECASE,
-)
-
-_PADRAO_WA_PEDIDO_GENERICO = re.compile(
-    r"\b(?:manda|mandar|envia|enviar)\s+(?:uma?\s+)?"
-    r"(?P<tipo>mensagem|msg|foto|imagem|print|arquivo|documento|pdf)\s+(?:no|pelo|via)\s+(?:whatsapp|zap)\b",
-    re.IGNORECASE,
-)
-
-_PADRAO_WA_ASSISTANT_PERGUNTA_MSG = re.compile(
-    r"(?:qual\s+(?:[eé]\s+)?a?\s*mensagem|o\s+que\s+(?:voc[eê]\s+)?(?:quer|deseja|gostaria)\s+(?:de\s+)?(?:mandar|enviar|escrever))"
-    r"(?:.*?\b(?:para|pro|pra)\s+(?:o\s+|a\s+)?(?P<dest>[A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9\s\-\.]{1,35}))?",
-    re.IGNORECASE,
-)
-
-_PADRAO_WA_ASSISTANT_PERGUNTA_DEST = re.compile(
-    r"para\s+quem\s+(?:voc[eê]\s+)?(?:quer|deseja|gostaria|vai)\s+(?:mandar|enviar)",
-    re.IGNORECASE,
-)
-
-_PADRAO_WA_CANCELAR = re.compile(
-    r"\b(?:cancela|cancelar|esquece|esquecer|deixa\s+pra\s+l[aá]|n[aã]o\s+manda|n[aã]o\s+envia|desiste|desistir|para\s+de\s+falar|aborta|abortar)\b",
-    re.IGNORECASE,
-)
-
-_PADRAO_WA_NEGAR = re.compile(
-    r"(?:^\s*n[aã]o\b|\bn[aã]o\s+(?:manda|envia|confirmo|quero)\b|\bnegativo\b|\bcancela(?:r)?\b|\besquece\b|\bdeixa\s+pra\s+l[aá]\b|\bdesiste\b)",
-    re.IGNORECASE,
-)
-
-_PADRAO_WA_CONFIRMAR_ESTRITO = re.compile(
-    r"^(?:sim|confirma|confirmo|confirmado|pode\s+mandar|pode\s+enviar|pode\s+ir|"
-    r"sim\s+pode\s+mandar|sim\s+pode\s+enviar|sim\s+confirmo|sim\s+confirma|sim\s+manda|sim\s+envia|"
-    r"manda|envia|manda\s+ver|positivo|ok|beleza|certo|isso|isso\s+mesmo|fechado|perfeito|bora|vai\s+la)$",
-    re.IGNORECASE,
-)
-
-_PALAVRAS_BLOQUEIO_CONFIRMACAO = {
-    "mensagem", "msg", "para", "pro", "pra", "whatsapp", "zap",
-    "foto", "imagem", "arquivo", "documento", "pdf",
-    "era", "muda", "mudar", "altera", "alterar", "troca", "trocar",
-    "corrige", "corrigir", "nao", "cancela", "cancelar", "esquece",
-}
-
-
-def _eh_confirmacao_whatsapp_estrita(texto: str) -> bool:
-    norm = power_tools._normalizar_texto(texto)
-    norm = re.sub(r"[^\w\s]", " ", norm)
-    norm = re.sub(r"\b(?:jarvis|chefe|parceiro|por\s+favor|pfv)\b", " ", norm)
-    norm = re.sub(r"\s+", " ", norm).strip()
-    if not norm:
-        return False
-    palavras = norm.split()
-    if len(palavras) > 4:
-        return False
-    if any(p in _PALAVRAS_BLOQUEIO_CONFIRMACAO for p in palavras):
-        return False
-    return bool(_PADRAO_WA_CONFIRMAR_ESTRITO.match(norm))
-
-
-_PADRAO_WA_TROCAR_DEST = re.compile(
-    r"^(?:n[aã]o[,\s]+)?(?:era|muda|mudar|troca|trocar|altera|alterar|[eé])\s+(?:o\s+contato\s+|o\s+destinat[aá]rio\s+)?(?:para|pro|pra)\s+(?:o\s+|a\s+)?(?P<novo_dest>.+)$",
-    re.IGNORECASE,
-)
-
-_PADRAO_WA_EDITAR = re.compile(
-    r"^(?:n[aã]o[,\s]+)?(?:muda|mudar|altera|alterar|troca|trocar|corrige|corrigir|substitui|escreve|coloca)\s+(?:o\s+texto\s+|a\s+mensagem\s+)(?:para|pra|por)?\s*(?P<novo>.+)$",
-    re.IGNORECASE,
-)
-
-
-def _limpar_destinatario_wa(raw: str) -> str:
-    txt = re.sub(r"[\.\?\!,;:]+$", "", (raw or "").strip())
-    txt = re.sub(
-        r"^(?:(?:[eé]\s+)?(?:manda|mandar|envia|enviar)\s+)?(?:para|pro|pra)\s+(?:o\s+|a\s+)?",
-        "",
-        txt,
-        flags=re.IGNORECASE,
-    ).strip()
-    txt = re.sub(r"\s+(?:no|pelo|via)\s+(?:whatsapp|zap).*$", "", txt, flags=re.IGNORECASE).strip()
-    txt = re.sub(r"\s+(?:chefe|jarvis|por\s+favor|pfv).*$", "", txt, flags=re.IGNORECASE).strip()
-    return txt
-
-
-def _atualizar_rascunho_whatsapp_por_texto(texto: str, eh_usuario: bool, agent: Assistant) -> None:
-    if not texto or agent._rascunho_whatsapp.get("enviando"):
-        return
-    txt = texto.strip()
-    baixo = txt.lower()
-
-    if eh_usuario:
-        # Se o usuário já incluiu o conteúdo na mesma frase ("dizendo ...", "falando ...", "escrito ..."), deixa a ferramenta agir direto
-        if re.search(r"\b(?:dizendo|falando|escrito|com\s+a\s+mensagem|com\s+o\s+texto)\b", baixo):
-            return
-        m = _PADRAO_WA_PEDIDO_COMPLETO_SEM_MSG.search(txt)
-        if m:
-            tipo_raw = (m.group("tipo") or "mensagem").lower()
-            dest = _limpar_destinatario_wa(m.group("dest") or "")
-            if dest and len(dest) >= 2 and not re.search(r"\b(?:e-?mail|email)\b", baixo):
-                tipo = (
-                    "foto"
-                    if tipo_raw in ("foto", "imagem", "print")
-                    else "arquivo"
-                    if tipo_raw in ("arquivo", "documento", "pdf")
-                    else "texto"
-                )
-                if tipo == "texto":
-                    agent._armar_rascunho_whatsapp(
-                        "aguardando_mensagem",
-                        destinatario=dest,
-                        tipo="texto",
-                        texto_origem=txt,
-                    )
-                return
-        m2 = _PADRAO_WA_PEDIDO_GENERICO.search(txt)
-        if m2 and not re.search(r"\b(?:para|pro|pra)\s+", baixo):
-            tipo_raw = (m2.group("tipo") or "mensagem").lower()
-            tipo = (
-                "foto"
-                if tipo_raw in ("foto", "imagem", "print")
-                else "arquivo"
-                if tipo_raw in ("arquivo", "documento", "pdf")
-                else "texto"
-            )
-            agent._armar_rascunho_whatsapp(
-                "aguardando_destinatario",
-                tipo=tipo,
-                texto_origem=txt,
-            )
-    else:
-        if "e-mail" in baixo or "email" in baixo:
-            return
-        m_msg = _PADRAO_WA_ASSISTANT_PERGUNTA_MSG.search(txt)
-        if m_msg:
-            dest_extraido = _limpar_destinatario_wa(m_msg.group("dest") or "")
-            dest_atual = agent._rascunho_whatsapp.get("destinatario") or ""
-            dest_final = dest_extraido or dest_atual
-            if dest_final:
-                agent._armar_rascunho_whatsapp(
-                    "aguardando_mensagem",
-                    destinatario=dest_final,
-                    tipo="texto",
-                )
-                return
-        if _PADRAO_WA_ASSISTANT_PERGUNTA_DEST.search(txt) and ("whatsapp" in baixo or "mensagem" in baixo or "foto" in baixo or "arquivo" in baixo):
-            if not agent._rascunho_whatsapp.get("ativo"):
-                tipo = "foto" if ("foto" in baixo or "imagem" in baixo) else "arquivo" if "arquivo" in baixo else "texto"
-                agent._armar_rascunho_whatsapp("aguardando_destinatario", tipo=tipo)
 
 
 async def entrypoint(ctx: agents.JobContext):
