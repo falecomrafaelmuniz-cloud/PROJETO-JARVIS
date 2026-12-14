@@ -44,8 +44,12 @@ function isTailscaleRequest(req: NextRequest): boolean {
   return hosts.some((h) => h.split(':')[0].endsWith('.ts.net'));
 }
 
+// JARVIS na nuvem: quando esta tela é publicada na internet (ex.: Vercel), só a tela
+// do celular fica disponível. No PC esta variável não existe e nada muda.
+const MODO_NUVEM = process.env.JARVIS_MODO_NUVEM === '1';
+
 export function middleware(req: NextRequest) {
-  if (!isTailscaleRequest(req)) return NextResponse.next();
+  if (!MODO_NUVEM && !isTailscaleRequest(req)) return NextResponse.next();
 
   const { pathname } = req.nextUrl;
   if (pathname === '/') {

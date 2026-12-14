@@ -54,3 +54,7 @@ solicitacoes_antigravity.json
 
 # Logs rotacionados (contem transcricoes de conversas)
 *.log.*
+
+# JARVIS na nuvem: pacote de deploy montado e segredos locais
+cloud/pacote_agente/
+cloud/agente/.env
