@@ -92,6 +92,8 @@ are excluded from Git.
 - **Histórico Persistente do Chat & HUD Desktop**: histórico salvo localmente com busca e limpeza rápida no chat, Modo Orb transparente arrastável, tela cheia real (ocultando a barra de tarefas) e modularização das ferramentas em `backend/tools_modulos/`.
 - **Perfil Local (`backend/usuario_perfil.json`) & Modelos (`backend/modelos_config.py`)**: senhas de PDF, nome e handles locais ficam isolados do Git; modelos Gemini centralizados em um só arquivo.
 
+- **JARVIS no iPhone**: tela leve em `/mobile` (PWA) que conversa por voz e texto com o mesmo Jarvis do PC, pela rede privada Tailscale e com PIN. Veja `JARVIS_IPHONE.md` e rode `configurar_iphone.bat` no PC.
+
 ## Testes Automatizados
 
 Execute a suíte de integridade do backend e a checagem do frontend:
