@@ -1052,6 +1052,26 @@ function readJsonBody(req) {
   });
 }
 
+// Registra no log da ponte (bridge_<instancia>.log) o motivo real de uma falha de envio e devolve
+// uma mensagem mais útil que o "bad-request" cru do Baileys.
+function describeSendError(where, target, err) {
+  const msg = String(err?.message || err);
+  const code = err?.output?.statusCode || err?.data?.statusCode || '';
+  let data = '';
+  try {
+    data = err?.data ? JSON.stringify(err.data).slice(0, 400) : '';
+  } catch {}
+  console.error(
+    `[${new Date().toISOString()}] SEND_FAIL ${where} jid=${target?.jid || '?'} connected=${state.connected} ` +
+      `msg=${msg} code=${code} data=${data}\n${String(err?.stack || '').split('\n').slice(0, 6).join('\n')}`
+  );
+  if (/bad-request/i.test(msg)) {
+    return `bad-request (o WhatsApp recusou o envio${code ? `, código ${code}` : ''}). ` +
+      'Detalhes gravados em bridge_pessoal.log — se persistir, desconecte e leia o QR Code de novo.';
+  }
+  return msg;
+}
+
 function sendJson(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(data));
@@ -1252,7 +1272,7 @@ const server = http.createServer(async (req, res) => {
         messageId: sent?.key?.id || '',
       });
     } catch (err) {
-      return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+      return sendJson(res, 500, { ok: false, error: describeSendError('/send', target, err) });
     }
   }
 
@@ -1519,7 +1539,7 @@ const server = http.createServer(async (req, res) => {
       }]);
       return sendJson(res, 200, { ok: true, jid: target.jid, name: target.name, messageId: sent?.key?.id || '', ptt });
     } catch (err) {
-      return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+      return sendJson(res, 500, { ok: false, error: describeSendError('/send-media', target, err) });
     }
   }
 
