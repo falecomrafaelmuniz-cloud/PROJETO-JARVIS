@@ -42,9 +42,10 @@ async function convertToVoiceNote(buf) {
     });
     const out = fs.readFileSync(outFile);
     // duração (segundos) a partir do ffmpeg não é trivial sem ffprobe; o Baileys calcula sozinho se possível
+    logger.warn({ inBytes: buf.length, outBytes: out.length }, 'ptt: convertido para ogg/opus');
     return out.length ? out : null;
   } catch (err) {
-    console.error('[ptt] conversão ffmpeg falhou:', err?.message || err);
+    logger.warn({ err: String(err?.message || err) }, 'ptt: conversao ffmpeg falhou');
     return null;
   } finally {
     for (const f of [inFile, outFile]) { try { fs.unlinkSync(f); } catch {} }
