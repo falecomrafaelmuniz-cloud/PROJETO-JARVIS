@@ -59,18 +59,107 @@ function installBridgeDeps(bridgeDir: string): Promise<string> {
   return installing;
 }
 
+const bridgeRestartAttempt = new Map<string, number>();
+
+function parseVersion(text: string): number[] {
+  const m = /(\d+)\.(\d+)\.(\d+)/.exec(text || '');
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [];
+}
+
+function versionLt(a: number[], b: number[]): boolean {
+  for (let i = 0; i < 3; i++) {
+    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) < (b[i] || 0);
+  }
+  return false;
+}
+
+// Baileys exigido pelo package.json x instalado no node_modules (o node_modules nao vai ao GitHub:
+// depois de um git pull que sobe a versao, o PC continuaria com a antiga).
+function baileysVersions(bridgeDir: string): { required: number[]; installed: number[] } {
+  let required: number[] = [];
+  let installed: number[] = [];
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(bridgeDir, 'package.json'), 'utf8'));
+    required = parseVersion(pkg?.dependencies?.['@whiskeysockets/baileys'] || '');
+  } catch {}
+  try {
+    const pkg = JSON.parse(
+      fs.readFileSync(path.join(bridgeDir, 'node_modules', '@whiskeysockets', 'baileys', 'package.json'), 'utf8')
+    );
+    installed = parseVersion(pkg?.version || '');
+  } catch {}
+  return { required, installed };
+}
+
+async function runningBaileys(baseUrl: string): Promise<number[]> {
+  try {
+    const res = await fetch(`${baseUrl}/status`, { cache: 'no-store' });
+    const json = await res.json();
+    return parseVersion(String(json?.baileys || ''));
+  } catch {
+    return [];
+  }
+}
+
+// Encerra SO o processo node da ponte (server.mjs) que escuta na porta; a sessao salva e mantida.
+function stopBridgeOnPort(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const ps =
+      `$c = Get-NetTCPConnection -LocalPort ${Number(port)} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1; ` +
+      `if ($c) { $p = Get-CimInstance Win32_Process -Filter "ProcessId=$($c.OwningProcess)"; ` +
+      `if ($p -and $p.CommandLine -match 'server\\.mjs') { Stop-Process -Id $c.OwningProcess -Force; 'ok' } }`;
+    try {
+      const child = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true });
+      let out = '';
+      child.stdout?.on('data', (d) => { out += String(d); });
+      const timer = setTimeout(() => { child.kill(); resolve(false); }, 20000);
+      child.on('error', () => { clearTimeout(timer); resolve(false); });
+      child.on('close', () => { clearTimeout(timer); resolve(out.includes('ok')); });
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
 async function ensureBridge(rawInstance?: string | null): Promise<{ up: boolean; baseUrl: string; error?: string }> {
   const cfg = resolveBridgeConfig(rawInstance);
-  if (await isBridgeUp(cfg.baseUrl)) return { up: true, baseUrl: cfg.baseUrl };
   const candidates = [
     path.resolve(process.cwd(), '..', 'backend', 'whatsapp_bridge'),
     path.resolve(process.cwd(), 'backend', 'whatsapp_bridge'),
   ];
   const bridgeDir = candidates.find((d) => fs.existsSync(path.join(d, 'server.mjs')));
+
+  if (await isBridgeUp(cfg.baseUrl)) {
+    if (!bridgeDir) return { up: true, baseUrl: cfg.baseUrl };
+    const { required, installed } = baileysVersions(bridgeDir);
+    const running = await runningBaileys(cfg.baseUrl);
+    const runningOutdated = required.length > 0 && (running.length === 0 || versionLt(running, required));
+    if (!runningOutdated) return { up: true, baseUrl: cfg.baseUrl };
+    // Ponte rodando codigo antigo. 1) garante a instalacao nova (a ponte atual segue atendendo enquanto isso)...
+    if (installed.length === 0 || versionLt(installed, required)) {
+      if (!installing && !(installError && Date.now() - installErrorAt < 60000)) {
+        installError = '';
+        void installBridgeDeps(bridgeDir).then((err) => { installError = err; installErrorAt = Date.now(); });
+      }
+      return { up: true, baseUrl: cfg.baseUrl };
+    }
+    // 2) ...e so entao reinicia a ponte (sem pedir QR Code) para carregar a versao nova.
+    const lastTry = bridgeRestartAttempt.get(cfg.instance) || 0;
+    if (Date.now() - lastTry < 60000) return { up: true, baseUrl: cfg.baseUrl };
+    bridgeRestartAttempt.set(cfg.instance, Date.now());
+    if (!(await stopBridgeOnPort(cfg.port))) return { up: true, baseUrl: cfg.baseUrl };
+    for (let i = 0; i < 15 && (await isBridgeUp(cfg.baseUrl)); i++) {
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  }
   if (!bridgeDir) return { up: false, baseUrl: cfg.baseUrl, error: 'Ponte WhatsApp (backend/whatsapp_bridge/server.mjs) não encontrada.' };
 
   const nm = path.join(bridgeDir, 'node_modules');
-  const depsOk = ['@whiskeysockets/baileys', 'qrcode', 'pino'].every((p) => fs.existsSync(path.join(nm, ...p.split('/'))));
+  const { required: reqBaileys, installed: instBaileys } = baileysVersions(bridgeDir);
+  const baileysOutdated = reqBaileys.length > 0 && (instBaileys.length === 0 || versionLt(instBaileys, reqBaileys));
+  const depsOk =
+    !baileysOutdated &&
+    ['@whiskeysockets/baileys', 'qrcode', 'pino'].every((p) => fs.existsSync(path.join(nm, ...p.split('/'))));
   if (!depsOk) {
     // Instala em segundo plano (não trava a requisição); o painel mostra o andamento.
     if (!installing) {

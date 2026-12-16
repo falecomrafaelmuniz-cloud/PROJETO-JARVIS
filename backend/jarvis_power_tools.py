@@ -521,14 +521,73 @@ def _wa_bridge_status(instancia: str = "pessoal") -> dict[str, Any] | None:
     return None
 
 
+def _versao_tupla(texto: str) -> tuple[int, ...]:
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", texto or "")
+    return tuple(int(x) for x in m.groups()) if m else ()
+
+
+def _baileys_versoes(bridge_dir: str) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """(requerida no package.json, instalada no node_modules). Vazio = desconhecida/ausente."""
+    requerida: tuple[int, ...] = ()
+    instalada: tuple[int, ...] = ()
+    try:
+        with open(os.path.join(bridge_dir, "package.json"), "r", encoding="utf-8") as f:
+            requerida = _versao_tupla(json.load(f).get("dependencies", {}).get("@whiskeysockets/baileys", ""))
+    except Exception:
+        pass
+    try:
+        pkg = os.path.join(bridge_dir, "node_modules", "@whiskeysockets", "baileys", "package.json")
+        with open(pkg, "r", encoding="utf-8") as f:
+            instalada = _versao_tupla(json.load(f).get("version", ""))
+    except Exception:
+        pass
+    return requerida, instalada
+
+
+def _baileys_desatualizado(bridge_dir: str) -> bool:
+    requerida, instalada = _baileys_versoes(bridge_dir)
+    return bool(requerida) and (not instalada or instalada < requerida)
+
+
+def _encerrar_ponte_whatsapp_na_porta(port: int) -> bool:
+    """Encerra SÓ o processo node da ponte (server.mjs) que escuta nesta porta."""
+    ps = (
+        f"$c = Get-NetTCPConnection -LocalPort {int(port)} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1; "
+        "if ($c) { $p = Get-CimInstance Win32_Process -Filter \"ProcessId=$($c.OwningProcess)\"; "
+        "if ($p -and $p.CommandLine -match 'server\\.mjs') { Stop-Process -Id $c.OwningProcess -Force; 'ok' } }"
+    )
+    try:
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+            capture_output=True, text=True, timeout=20.0,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return "ok" in (r.stdout or "")
+    except Exception:
+        return False
+
+
 def _ensure_whatsapp_bridge(instancia: str = "pessoal") -> tuple[bool, dict[str, Any]]:
     url_base, port, inst_norm = obter_url_whatsapp_bridge(instancia)
-    st = _wa_bridge_status(inst_norm)
-    if st is not None:
-        return True, st
-
     bridge_dir = os.path.join(_BACKEND_DIR, "whatsapp_bridge")
     server_js = os.path.join(bridge_dir, "server.mjs")
+
+    st = _wa_bridge_status(inst_norm)
+    if st is not None:
+        # Ponte já rodando: se o Baileys dela é mais antigo que o exigido pelo package.json
+        # (ex.: após git pull), reinstala e reinicia. A sessão salva é mantida (sem novo QR Code).
+        requerida = _baileys_versoes(bridge_dir)[0]
+        rodando = _versao_tupla(str(st.get("baileys") or ""))
+        if not (requerida and (not rodando or rodando < requerida)):
+            return True, st
+        if not _encerrar_ponte_whatsapp_na_porta(port):
+            return True, st  # não conseguiu reiniciar: segue com a ponte atual em vez de derrubar o fluxo
+        import time as _t
+        for _ in range(15):
+            if _wa_bridge_status(inst_norm) is None:
+                break
+            _t.sleep(0.4)
+
     if not os.path.isfile(server_js):
         return False, {"error": "Ponte WhatsApp (backend/whatsapp_bridge/server.mjs) não encontrada."}
 
@@ -549,7 +608,7 @@ def _ensure_whatsapp_bridge(instancia: str = "pessoal") -> tuple[bool, dict[str,
     faltando = not all(
         os.path.isdir(os.path.join(node_modules, *p.split("/")))
         for p in ("@whiskeysockets/baileys", "qrcode", "pino")
-    )
+    ) or _baileys_desatualizado(bridge_dir)
     if faltando:
         try:
             r = subprocess.run(

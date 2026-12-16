@@ -15,6 +15,15 @@ import makeWASocket, {
   proto,
 } from '@whiskeysockets/baileys';
 
+// Versão do Baileys carregada por ESTE processo (o painel/backend comparam com o package.json
+// para reiniciar uma ponte que ficou rodando código antigo depois de uma atualização).
+let BAILEYS_VERSION = '';
+try {
+  BAILEYS_VERSION = JSON.parse(
+    fs.readFileSync(new URL('./node_modules/@whiskeysockets/baileys/package.json', import.meta.url), 'utf8')
+  ).version || '';
+} catch {}
+
 const INSTANCE = (String(process.env.JARVIS_WA_INSTANCE || 'pessoal').toLowerCase().trim().replace(/[^a-z0-9_-]/g, '') || 'pessoal');
 const PORT = Number(process.env.JARVIS_WA_PORT || (INSTANCE === 'clinica' ? 3012 : 3011));
 const AUTH_DIR = path.join(
@@ -1176,6 +1185,7 @@ const server = http.createServer(async (req, res) => {
       connected: state.connected,
       instance: INSTANCE,
       port: PORT,
+      baileys: BAILEYS_VERSION,
       dbEnabled: Boolean(db),
       phone: state.selfJid ? state.selfJid.split('@')[0] : '',
       name: state.selfName,
