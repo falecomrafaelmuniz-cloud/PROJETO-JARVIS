@@ -154,6 +154,12 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
   const [wDiasSemana, setWDiasSemana] = useState<number[]>([]);
   const [wDiaMes, setWDiaMes] = useState(1);
   const [wIntervalo, setWIntervalo] = useState(1);
+  const [wBusca, setWBusca] = useState('');
+  const [wResultados, setWResultados] = useState<
+    Array<{ key: string; name: string; detail: string; isGroup: boolean }>
+  >([]);
+  const [wBuscando, setWBuscando] = useState(false);
+  const [wBuscaMsg, setWBuscaMsg] = useState('');
   const [wUploading, setWUploading] = useState(false);
   const [wSaving, setWSaving] = useState(false);
   const [activeTab, setActiveTab] = useState<'rotinas' | 'grupos'>('rotinas');
@@ -216,6 +222,76 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
     }
   }, [isOpen, fetchAutomations]);
 
+  // Busca de contatos/grupos do WhatsApp por nome (com atraso para não consultar a cada tecla)
+  useEffect(() => {
+    const q = wBusca.trim();
+    if (formKind !== 'whatsapp' || q.length < 2) {
+      setWResultados([]);
+      setWBuscaMsg('');
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setWBuscando(true);
+      try {
+        const enc = encodeURIComponent(q);
+        const [rc, rg] = await Promise.all([
+          fetch(`/api/whatsapp?action=contacts&limit=8&q=${enc}`, { cache: 'no-store' }),
+          fetch(`/api/whatsapp?action=groups&limit=5&q=${enc}`, { cache: 'no-store' }),
+        ]);
+        const jc = rc.ok ? await rc.json() : null;
+        const jg = rg.ok ? await rg.json() : null;
+        if (cancelled) return;
+        if (!jc && !jg) {
+          setWResultados([]);
+          setWBuscaMsg('WhatsApp não está conectado. Conecte no painel do WhatsApp ou digite o telefone.');
+          return;
+        }
+        const contatos = ((jc?.contacts || []) as Array<{ id: string; name: string; phone: string }>)
+          .filter((c) => c.id.endsWith('@s.whatsapp.net') || c.id.endsWith('@lid'))
+          .map((c) => ({
+            key: c.id,
+            name: c.name,
+            detail: c.id.endsWith('@s.whatsapp.net') ? c.phone : 'contato',
+            isGroup: false,
+          }));
+        const grupos = ((jg?.groups || []) as Array<{ id: string; name: string }>).map((g) => ({
+          key: g.id,
+          name: g.name,
+          detail: 'grupo',
+          isGroup: true,
+        }));
+        const todos = [...contatos, ...grupos];
+        setWResultados(todos);
+        setWBuscaMsg(todos.length === 0 ? 'Nenhum contato ou grupo encontrado com esse nome.' : '');
+      } catch {
+        if (!cancelled) {
+          setWResultados([]);
+          setWBuscaMsg('Não foi possível buscar os contatos agora.');
+        }
+      } finally {
+        if (!cancelled) setWBuscando(false);
+      }
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [wBusca, formKind]);
+
+  const handleAddDestino = (nomeContato: string) => {
+    setWDestinos((prev) => {
+      const atuais = prev
+        .split(/[;\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (atuais.some((s) => s.toLowerCase() === nomeContato.toLowerCase())) return prev;
+      return [...atuais, nomeContato].join('; ');
+    });
+    setWBusca('');
+    setWResultados([]);
+  };
+
   useEffect(() => {
     const handleData = (
       payload: Uint8Array,
@@ -268,6 +344,8 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
     setFormKind('gmail');
     setWNome('');
     setWDestinos('');
+    setWBusca('');
+    setWResultados([]);
     setWMensagem('');
     setWAnexos([]);
     setWFreq('diario');
@@ -1201,8 +1279,47 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
                 placeholder="Nome do contato/grupo ou telefone com DDD (ex: Rosa; 5511999998888)"
                 className={inputCls}
               />
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3 -translate-y-1/2 text-slate-500" />
+                <input
+                  type="text"
+                  value={wBusca}
+                  onChange={(e) => setWBusca(e.target.value)}
+                  placeholder="Buscar contato ou grupo pelo nome..."
+                  className="w-full rounded-lg border border-white/15 bg-slate-950 py-1.5 pr-3 pl-7 text-[11px] text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                />
+              </div>
+              {(wBuscando || wResultados.length > 0 || wBuscaMsg) && (
+                <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-emerald-500/25 bg-black/80 p-1.5">
+                  {wBuscando && <div className="px-1 py-1 text-[10px] text-slate-400">Buscando...</div>}
+                  {!wBuscando && wBuscaMsg && (
+                    <div className="px-1 py-1 text-[10px] text-slate-400">{wBuscaMsg}</div>
+                  )}
+                  {wResultados.map((r) => (
+                    <button
+                      key={r.key}
+                      type="button"
+                      onClick={() => handleAddDestino(r.name)}
+                      className="flex w-full items-center justify-between gap-2 rounded-md border border-white/10 bg-slate-900/60 px-2 py-1.5 text-left transition hover:border-emerald-400/50 hover:bg-emerald-500/10"
+                    >
+                      <span className="truncate text-[11px] font-medium text-slate-100">{r.name}</span>
+                      <span
+                        className={cn(
+                          'shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px]',
+                          r.isGroup
+                            ? 'border border-amber-400/40 bg-amber-500/15 text-amber-200'
+                            : 'text-slate-400'
+                        )}
+                      >
+                        {r.detail}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
               <p className="text-[10px] text-slate-400">
-                Vários destinatários separados por <strong>;</strong> — cada um recebe a mensagem.
+                Digite o telefone com DDD ou busque pelo nome acima. Vários destinatários separados por{' '}
+                <strong>;</strong> — cada um recebe a mensagem.
               </p>
             </div>
 
