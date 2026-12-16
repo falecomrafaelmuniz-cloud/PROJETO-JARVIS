@@ -148,10 +148,27 @@ class WebCofreToolsMixin:
         if not itens:
             return "Nenhum site cadastrado ainda no Cofre Seguro do Windows."
         linhas = [
-            f"- {i.get('apelido', i.get('dominio'))} ({i.get('dominio')}) | Usuário: {i.get('usuario')}"
-            for i in itens
+            f"{n}. {i.get('apelido', i.get('dominio'))} ({i.get('dominio')}) | Login: {i.get('usuario')}"
+            for n, i in enumerate(itens, start=1)
         ]
-        return "Sites cadastrados no Cofre Seguro do Windows:\n" + "\n".join(linhas)
+        return (
+            "Sites cadastrados no Cofre (numerados; o usuário pode pedir 'abre o número 2'):\n"
+            + "\n".join(linhas)
+        )
+
+    @function_tool(
+        description=(
+            "Abre um site do Cofre de Logins e entra sozinho, escolhido pelo NÚMERO da lista (ex.: 'abre o número 2', "
+            "'abre o 3 do cofre') ou pelo apelido/domínio. Use listar_sites_cofre para saber a numeração."
+        )
+    )
+    async def abrir_site_do_cofre(self, numero_ou_nome: str) -> str:
+        item = await asyncio.to_thread(jarvis_web_agent.buscar_item_cofre, numero_ou_nome)
+        if not item:
+            return f"Não encontrei '{numero_ou_nome}' no Cofre. Peça para listar os sites do cofre."
+        alvo = item.get("url") or item.get("dominio") or ""
+        res = await jarvis_web_agent.abrir_navegador_chrome_jarvis(url=alvo)
+        return res.get("mensagem", f"{item.get('apelido', alvo)} aberto no Chrome.")
 
     @function_tool(
         description=(

@@ -262,6 +262,7 @@ def salvar_credencial_cofre(
         indice[dominio] = {
             "dominio": dominio,
             "usuario": usr,
+            "url": _normalizar_url(site_ou_dominio),
             "apelido": (apelido or dominio).strip(),
             "atualizado_em": datetime.now().strftime("%Y-%m-%d %H:%M"),
         }
@@ -283,6 +284,30 @@ def salvar_credencial_cofre(
 def listar_credenciais_cofre() -> list[dict[str, str]]:
     """Lista apenas domínios, apelidos e usuários cadastrados no Cofre (NUNCA retorna senhas)."""
     return [dict(v) for v in _carregar_indice_cofre().values()]
+
+
+def buscar_item_cofre(numero_ou_nome: str) -> dict[str, str] | None:
+    """Acha um site do cofre pelo número da lista (1, 2, 3...), apelido ou domínio. Nunca devolve senha."""
+    itens = listar_credenciais_cofre()
+    ref = (numero_ou_nome or "").strip().lower().replace("º", " ").replace("°", " ")
+    if not ref or not itens:
+        return None
+    # "2", "número 2", "abre o número 2", "o 3 do cofre": tira as palavras de enchimento e fica só o número
+    so_numero = re.sub(
+        r"\b(abre|abrir|abra|entra|entre|o|a|n[uú]mero|numero|n|site|do|da|cofre|no|na|de|#|[º°.])\b|[º°#.]",
+        " ",
+        ref,
+    ).strip()
+    if re.fullmatch(r"\d+", so_numero):
+        idx = int(so_numero) - 1
+        return itens[idx] if 0 <= idx < len(itens) else None
+    for it in itens:
+        if ref == (it.get("apelido") or "").lower() or ref == (it.get("dominio") or "").lower():
+            return it
+    for it in itens:
+        if ref in (it.get("apelido") or "").lower() or ref in (it.get("dominio") or "").lower():
+            return it
+    return None
 
 
 def remover_credencial_cofre(site_ou_dominio: str) -> dict[str, Any]:
@@ -398,6 +423,7 @@ def salvar_login_google_cofre(
         indice[dominio] = {
             "dominio": dominio,
             "usuario": "(senha salva no Chrome)",
+            "url": _normalizar_url(site_ou_dominio),
             "apelido": (apelido or dominio).strip(),
             "metodo": "chrome",
             "atualizado_em": datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -414,6 +440,7 @@ def salvar_login_google_cofre(
     indice[dominio] = {
         "dominio": dominio,
         "usuario": conta or "(conta Google do Chrome)",
+        "url": _normalizar_url(site_ou_dominio),
         "apelido": (apelido or dominio).strip(),
         "metodo": "google",
         "conta_google": conta or "*",

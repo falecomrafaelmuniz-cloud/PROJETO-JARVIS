@@ -26,6 +26,7 @@ interface CofreItem {
   dominio: string;
   usuario: string;
   apelido: string;
+  url?: string;
   metodo?: LoginMethod;
   atualizado_em?: string;
 }
@@ -169,7 +170,7 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
   const handleOpen = async (item: CofreItem) => {
     flash(`Abrindo ${item.apelido || item.dominio} e entrando sozinho...`);
     try {
-      const { ok, data } = await post({ action: 'open', url: item.dominio });
+      const { ok, data } = await post({ action: 'open', url: item.url || item.dominio });
       if (!ok) flash(data?.error || 'Não foi possível abrir o site.', true);
     } catch {
       flash('Erro de rede ao abrir o site.', true);
@@ -354,17 +355,23 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
               <Globe className="size-8 text-emerald-400/50 mb-2" />
               <p className="text-xs font-medium text-white/80">Nenhum site cadastrado neste PC.</p>
               <p className="mt-1 max-w-sm text-[11px] text-white/50">
-                Cadastre os sites em que você faz login. Depois é só pedir &quot;abre o [site]&quot; que o JARVIS entra sozinho.
+                Cadastre os sites em que você faz login. Cada um ganha um número: peça &quot;abre o número 2&quot; ou &quot;abre o [site]&quot; que o JARVIS entra sozinho.
               </p>
             </div>
           ) : (
-            items.map((item) => {
+            items.map((item, index) => {
               const m: LoginMethod = item.metodo || 'senha';
               return (
                 <div
                   key={item.dominio}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/15 bg-white/[0.03] p-3"
                 >
+                  <span
+                    title={`Diga: "abre o número ${index + 1}"`}
+                    className="flex size-7 shrink-0 items-center justify-center rounded-full border border-emerald-400/50 bg-emerald-500/20 text-xs font-bold text-emerald-100"
+                  >
+                    {index + 1}
+                  </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h5 className="text-xs font-bold text-white">{item.apelido || item.dominio}</h5>

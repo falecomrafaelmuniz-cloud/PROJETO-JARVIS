@@ -72,6 +72,7 @@ DOMINIOS_HUB: dict[str, dict[str, Any]] = {
             "salvar_credencial_site_cofre",
             "salvar_login_google_site_cofre",
             "listar_sites_cofre",
+            "abrir_site_do_cofre",
             "remover_credencial_site_cofre",
             "agendar_monitoramento_site",
             "fechar_aba_ou_site",
