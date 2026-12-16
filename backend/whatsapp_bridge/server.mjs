@@ -3,9 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import pino from 'pino';
 import QRCode from 'qrcode';
+import { MEDIA_PATH_MAP } from '@whiskeysockets/baileys/lib/Defaults/index.js';
 import makeWASocket, {
   DisconnectReason,
   fetchLatestBaileysVersion,
@@ -34,8 +36,9 @@ async function convertToVoiceNote(buf) {
     await new Promise((resolve, reject) => {
       execFile(
         ffmpegPath,
-        ['-y', '-hide_banner', '-loglevel', 'error', '-i', inFile, '-vn', '-ac', '1', '-ar', '48000',
-          '-c:a', 'libopus', '-b:a', '32k', '-application', 'voip', outFile],
+        ['-y', '-hide_banner', '-loglevel', 'error', '-i', inFile, '-vn', '-map_metadata', '-1',
+          '-fflags', '+bitexact', '-flags:a', '+bitexact', '-ac', '1', '-ar', '48000',
+          '-c:a', 'libopus', '-b:a', '24k', '-application', 'voip', '-f', 'ogg', outFile],
         { timeout: 30000, windowsHide: true },
         (err) => (err ? reject(err) : resolve())
       );
@@ -49,6 +52,62 @@ async function convertToVoiceNote(buf) {
     return null;
   } finally {
     for (const f of [inFile, outFile]) { try { fs.unlinkSync(f); } catch {} }
+  }
+}
+
+// Envia a nota de voz do mesmo jeito que o celular: sobe em /mms/ptt e manda o `streamingSidecar`
+// (HMAC-SHA256 de cada janela de 64 KB de iv+arquivo cifrado, 10 bytes cada), que o Baileys não gera.
+async function sendVoiceNoteLikePhone(jid, oggBuf) {
+  const mm = await import('@whiskeysockets/baileys/lib/Utils/messages-media.js');
+  const { generateWAMessageFromContent } = await import('@whiskeysockets/baileys');
+  const seconds = await mm.getAudioDuration(oggBuf);
+  let waveform;
+  try { waveform = await mm.getAudioWaveform(oggBuf, logger); } catch {}
+  const { mediaKey, encFilePath, fileEncSha256, fileSha256, fileLength } = await mm.encryptedStream(oggBuf, 'audio', { logger });
+  try {
+    const enc = fs.readFileSync(encFilePath);
+    const { iv, macKey } = await mm.getMediaKeys(mediaKey, 'audio');
+    const stream = Buffer.concat([iv, enc]);
+    const parts = [];
+    for (let o = 0; ; o += 65536) {
+      const win = stream.subarray(o, Math.min(stream.length, o + 65536 + 16));
+      parts.push(crypto.createHmac('sha256', macKey).update(win).digest().subarray(0, 10));
+      if (o + 65536 + 16 >= stream.length) break;
+    }
+    const streamingSidecar = Buffer.concat(parts);
+    const pathOriginal = MEDIA_PATH_MAP.audio;
+    MEDIA_PATH_MAP.audio = '/mms/ptt';
+    let up;
+    try {
+      up = await state.sock.waUploadToServer(encFilePath, {
+        fileEncSha256B64: fileEncSha256.toString('base64'),
+        mediaType: 'audio',
+        timeoutMs: 60000,
+      });
+    } finally {
+      MEDIA_PATH_MAP.audio = pathOriginal;
+    }
+    const content = {
+      audioMessage: {
+        url: up.mediaUrl,
+        directPath: up.directPath,
+        mediaKey,
+        fileEncSha256,
+        fileSha256,
+        fileLength,
+        mediaKeyTimestamp: Math.floor(Date.now() / 1000),
+        mimetype: 'audio/ogg; codecs=opus',
+        seconds,
+        ptt: true,
+        streamingSidecar,
+        ...(waveform ? { waveform } : {}),
+      },
+    };
+    const full = generateWAMessageFromContent(jid, content, { userJid: state.sock.user?.id });
+    await state.sock.relayMessage(jid, full.message, { messageId: full.key.id });
+    return full;
+  } finally {
+    try { fs.unlinkSync(encFilePath); } catch {}
   }
 }
 
@@ -109,7 +168,12 @@ try {
 const LOG_FILE = path.join(AUTH_DIR, 'bridge.log');
 let logger = pino({ level: 'silent' });
 try {
-  logger = pino({ level: 'warn' }, pino.destination({ dest: LOG_FILE, sync: true }));
+  // Log detalhado: variável de ambiente OU arquivo "debug_log.flag" na pasta whatsapp_auth.
+  // O conteúdo do arquivo pode trazer o nível (ex.: "trace"); vazio = debug.
+  const flagFile = path.join(AUTH_DIR, 'debug_log.flag');
+  let debugLevel = '';
+  if (fs.existsSync(flagFile)) debugLevel = (fs.readFileSync(flagFile, 'utf8').trim() || 'debug').toLowerCase();
+  logger = pino({ level: process.env.JARVIS_WA_LOG_LEVEL || debugLevel || 'warn' }, pino.destination({ dest: LOG_FILE, sync: true }));
 } catch {}
 
 const state = {
@@ -1602,8 +1666,41 @@ const server = http.createServer(async (req, res) => {
         const ref = findMessageKeyAndRaw(quotedMessageId, target.jid);
         if (ref?.raw) sendOpts.quoted = ref.raw;
       }
-      const sent = await state.sock.sendMessage(target.jid, payload, sendOpts);
+      // Nota de voz: o celular sobe o áudio em /mms/ptt (directPath t62.7117-24). O Baileys sobe tudo em
+      // /mms/audio (t62.7114-24), que só abre no próprio chat "Você" e dá "não foi possível baixar" para os outros.
+      const pathOriginal = MEDIA_PATH_MAP.audio;
+      if (ptt) MEDIA_PATH_MAP.audio = '/mms/ptt';
+      let sent;
+      try {
+        if (ptt && !sendOpts.quoted && payload.audio) {
+          try {
+            sent = await sendVoiceNoteLikePhone(target.jid, payload.audio);
+          } catch (e) {
+            logger.warn({ err: String(e?.message || e) }, 'ptt: envio estilo celular falhou, usando envio padrao');
+          }
+        }
+        if (!sent) sent = await state.sock.sendMessage(target.jid, payload, sendOpts);
+      } finally {
+        MEDIA_PATH_MAP.audio = pathOriginal;
+      }
       cacheRawSentMessage(sent);
+      if (ptt) {
+        // Diagnóstico: confere se o blob criptografado realmente existe no servidor do WhatsApp.
+        const am = sent?.message?.audioMessage;
+        const diag = {
+          to: target.jid, mime: am?.mimetype, seconds: am?.seconds, fileLength: String(am?.fileLength || ''),
+          waveform: am?.waveform?.length || 0, hasKey: Boolean(am?.mediaKey?.length), directPath: am?.directPath || '',
+        };
+        try {
+          const u = am?.url || (am?.directPath ? `https://mmg.whatsapp.net${am.directPath}` : '');
+          if (u) {
+            const r = await fetch(u, { method: 'GET', headers: { Range: 'bytes=0-15' } });
+            diag.blobStatus = r.status;
+            diag.blobSize = r.headers.get('content-range') || r.headers.get('content-length') || '';
+          }
+        } catch (e) { diag.blobErr = String(e?.message || e); }
+        logger.warn(diag, 'ptt: audio enviado (diagnostico)');
+      }
       recordMessages([{
         key: { id: sent?.key?.id, remoteJid: target.jid, fromMe: true },
         message: { conversation: caption || (ptt ? '[Áudio de voz]' : `[Arquivo: ${fileName}]`) },
