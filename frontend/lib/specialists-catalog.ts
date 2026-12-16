@@ -213,16 +213,6 @@ export const BUILTIN_SPECIALISTS: SpecialistCatalogItem[] = [
     cor: 'violet',
     modoPadrao: 'profundo',
   },
-  {
-    id: 'senhas',
-    label: 'Senhas & Logins',
-    shortLabel: 'Senhas',
-    voiceName: 'Charon',
-    description: 'Cofre de sites com login automático: usuário e senha, botão do Google ou senhas do Chrome.',
-    ...SPECIALIST_COLOR_CLASSES.cyan,
-    cor: 'cyan',
-    modoPadrao: 'rapido',
-  },
 ];
 
 export function mapCustomAgentToCatalogItem(c: CustomAgentRecord): SpecialistCatalogItem {

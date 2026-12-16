@@ -29,6 +29,7 @@ import {
   Stethoscope,
   TrendingUp,
   Users,
+  KeyRound,
   Zap,
 } from 'lucide-react';
 import { cn } from '@/lib/shadcn/utils';
@@ -244,6 +245,13 @@ export function JarvisSidebar({
               subtitle="Cérebro, arquivos e sites"
               active={Boolean(panels?.specialists)}
               onClick={() => onSelectAction('specialists')}
+            />
+            <SidebarItem
+              icon={KeyRound}
+              label="Cofre de Logins"
+              subtitle="Sites com login automático"
+              active={Boolean(panels?.cofre)}
+              onClick={() => onSelectAction('cofre')}
             />
             <SidebarItem
               icon={Bell}

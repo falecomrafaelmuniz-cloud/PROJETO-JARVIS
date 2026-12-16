@@ -1,4 +1,4 @@
-# Tipos de login que o JARVIS reconhece (Cofre de sites)
+﻿# Tipos de login que o JARVIS reconhece (Cofre de sites)
 
 Cada site é cadastrado no índice local `backend/cofre_sites_index.json` (fora do Git, um por PC) com um **método**.
 O login automático roda quando o JARVIS abre o site (`jarvis_web_agent._auto_login_google_se_cadastrado_sync`).
@@ -11,10 +11,7 @@ Cooldown de 20 s por site. O JARVIS **para e avisa** em CAPTCHA, 2FA ou senha re
 | `chrome` | Login e senha já salvos no Gerenciador de Senhas do Google | `salvar_login_google_site_cofre` sem e-mail | Clica em Entrar, deixa o Chrome preencher e confirma. Só funciona se a senha estiver salva para **aquele mesmo domínio** |
 
 ## Onde cadastrar
-Painel **Especialistas > Senhas & Logins > Sites > Adicionar site**. Escolha "Como você entra neste site?"
-(usuário e senha / botão do Google / senha salva no Chrome). Para senha, ela vai direto ao Cofre do Windows pelo
-comando `jarvis_especialistas_kb.py save_credential` (stdin), sem passar pelo modelo. Por voz, o especialista
-`senhas` cadastra só os métodos sem senha (`google` e `chrome`) e lista/remove/abre os sites.
+Painel **Cofre de Logins** (menu lateral > Ferramentas). Botão **Cadastrar site**, depois escolha "Como você entra neste site?" (usuário e senha / botão do Google / senha salva no Chrome). Para senha, ela vai direto ao Cofre do Windows pelo comando `jarvis_especialistas_kb.py save_credential` (stdin), pela rota `/api/cofre`, sem passar pelo modelo. Por voz, o JARVIS cadastra só os métodos sem senha (`google` e `chrome`) e lista/remove/abre os sites.
 
 ## Padrões observados (acrescentar um por site novo)
 

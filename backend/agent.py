@@ -874,7 +874,7 @@ class Assistant(
             "Agentes Especialistas da equipe do JARVIS. "
             "IDs disponíveis em `agente`: 'clinica' (Clínica Odonto), 'saude' (Médico/Dentista/Psicólogo), "
             "'advogado', 'trader' (CME/B3/Mini Dólar/Índice), 'investimentos', 'comunicacao' (WhatsApp/Gmail), "
-            "'pesquisa' (Chrome/Docs/Web), 'marketing' (Conteúdo/TikTok/Vendas), 'senhas' (Cofre de Senhas e Logins dos sites) e 'dev' (Código/Antigravity). "
+            "'pesquisa' (Chrome/Docs/Web), 'marketing' (Conteúdo/TikTok/Vendas) e 'dev' (Código/Antigravity). "
             "Use `modo_modelo` como 'auto' (padrão), 'rapido' ou 'profundo'. "
             "Para acionar vários especialistas em paralelo na mesma hora, passe outros IDs separados por vírgula em `agentes_extras`."
         )
@@ -1045,7 +1045,7 @@ class Assistant(
             "Passa a conversa de voz e o chat diretamente para um Especialista (mudando a voz ao vivo "
             "para a voz daquele agente) ou volta para o JARVIS Maestro padrão. "
             "Valores aceitos para `agente`: 'geral' (volta pro Jarvis), 'clinica', 'saude', 'advogado', "
-            "'trader', 'investimentos', 'comunicacao', 'pesquisa', 'marketing', 'senhas', 'dev'."
+            "'trader', 'investimentos', 'comunicacao', 'pesquisa', 'marketing', 'dev'."
         )
     )
     async def trocar_agente_ativo(self, agente: str) -> str:

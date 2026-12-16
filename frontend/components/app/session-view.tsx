@@ -46,6 +46,7 @@ import { ClinicaOdontoPanel } from '@/components/app/clinica-odonto-panel';
 import { BriefingPanel } from '@/components/app/briefing-panel';
 import { AcoesPanel } from '@/components/app/acoes-panel';
 import { SpecialistsPanel } from '@/components/app/specialists-panel';
+import { CofrePanel } from '@/components/app/cofre-panel';
 import { QuickNotesPanel } from '@/components/app/quick-notes-panel';
 import { LearningPanel } from '@/components/app/learning-panel';
 import { VoiceSettingsModal } from '@/components/app/voice-selector';
@@ -753,6 +754,9 @@ export const SessionView = ({
             especialista: 'specialists',
             agentes: 'specialists',
             equipe: 'specialists',
+            cofre: 'cofre',
+            senhas: 'cofre',
+            logins: 'cofre',
             powerhub: 'powerhub',
             power_hub: 'powerhub',
             rotinas: 'powerhub',
@@ -940,6 +944,7 @@ export const SessionView = ({
             whatsapp: 'whatsapp', whats: 'whatsapp', zap: 'whatsapp',
             clinica: 'clinica', clinic: 'clinica', odonto: 'clinica',
             specialists: 'specialists', especialistas: 'specialists', especialista: 'specialists', agentes: 'specialists', equipe: 'specialists',
+            cofre: 'cofre', senhas: 'cofre', logins: 'cofre',
             videos: 'videos', estudio: 'videos',
           };
 
@@ -1054,6 +1059,7 @@ export const SessionView = ({
           ...(typeof parsed.whatsapp === 'boolean' ? { whatsapp: parsed.whatsapp } : {}),
           ...(typeof parsed.clinica === 'boolean' ? { clinica: parsed.clinica } : {}),
           ...(typeof parsed.specialists === 'boolean' ? { specialists: parsed.specialists } : {}),
+          ...(typeof parsed.cofre === 'boolean' ? { cofre: parsed.cofre } : {}),
           ...(typeof parsed.antigravity === 'boolean' ? { antigravity: parsed.antigravity } : {}),
         }));
       }
@@ -1191,6 +1197,7 @@ export const SessionView = ({
             whatsapp: false,
             clinica: false,
             specialists: false,
+            cofre: false,
           });
           setDataSourcesOpen(false);
           break;
@@ -1238,6 +1245,9 @@ export const SessionView = ({
           break;
         case 'specialists':
           toggleHudPanel('specialists');
+          break;
+        case 'cofre':
+          toggleHudPanel('cofre');
           break;
         case 'videos':
           toggleHudPanel('videos');
@@ -1612,6 +1622,10 @@ export const SessionView = ({
       <SpecialistsPanel
         isOpen={!isOrbMode && hudPanels.specialists}
         onClose={() => toggleHudPanel('specialists')}
+      />
+      <CofrePanel
+        isOpen={!isOrbMode && hudPanels.cofre}
+        onClose={() => toggleHudPanel('cofre')}
       />
       <LearningPanel
         isOpen={!isOrbMode && learningOpen}

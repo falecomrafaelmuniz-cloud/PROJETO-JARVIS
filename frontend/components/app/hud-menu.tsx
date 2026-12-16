@@ -24,6 +24,7 @@ import {
   TrendingUp,
   Users,
   Zap,
+  KeyRound,
 } from 'lucide-react';
 import { VoiceSystemDropdown } from '@/components/app/voice-selector';
 import { useDraggableFloating } from '@/hooks/use-draggable-floating';
@@ -52,7 +53,8 @@ export type HudPanelId =
   | 'powerhub'
   | 'whatsapp'
   | 'clinica'
-  | 'specialists';
+  | 'specialists'
+  | 'cofre';
 
 export type HudPanelsState = Record<HudPanelId, boolean>;
 
@@ -75,6 +77,7 @@ export const DEFAULT_HUD_PANELS: HudPanelsState = {
   whatsapp: false,
   clinica: false,
   specialists: false,
+  cofre: false,
 };
 
 interface HudMenuProps {
@@ -122,6 +125,7 @@ const MENU_ITEMS: MenuItemDef[] = [
   { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
   { id: 'clinica', label: 'Clínica Odonto', icon: Stethoscope },
   { id: 'specialists', label: 'Especialistas', icon: Users },
+  { id: 'cofre', label: 'Cofre de Logins', icon: KeyRound },
 ];
 
 export function HudMenu({
