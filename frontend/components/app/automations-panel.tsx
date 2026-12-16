@@ -11,6 +11,8 @@ import {
   FolderPlus,
   KeyRound,
   Mail,
+  MessageCircle,
+  Paperclip,
   Pause,
   Pencil,
   Play,
@@ -19,6 +21,7 @@ import {
   Search,
   Trash2,
   Workflow,
+  X,
   Zap,
 } from 'lucide-react';
 import { useRoomContext } from '@livekit/components-react';
@@ -36,7 +39,7 @@ export interface AutomationItem {
   tipo_arquivo: string;
   organizar_por_ano_mes: boolean;
   marcar_como_lido: boolean;
-  frequencia: 'diario' | 'hora_em_hora';
+  frequencia: 'diario' | 'hora_em_hora' | 'unica' | 'semanal' | 'mensal';
   horario: string;
   ativo: boolean;
   senha_anexo?: string;
@@ -46,6 +49,56 @@ export interface AutomationItem {
   ultima_execucao_data: string;
   ultima_execucao_ts: number;
   ultimo_resultado: string;
+  // Mensagem agendada de WhatsApp (tipo === 'whatsapp_msg')
+  tipo?: string;
+  destinatarios?: string;
+  mensagem?: string;
+  anexos?: WhatsappAnexo[];
+  data_unica?: string;
+  dias_semana?: number[];
+  dia_mes?: number;
+  intervalo_horas?: number;
+  total_envios?: number;
+}
+
+export interface WhatsappAnexo {
+  path: string;
+  nome: string;
+  mimetype: string;
+  size?: number;
+}
+
+type WhatsappFreq = 'unica' | 'diario' | 'semanal' | 'mensal' | 'hora_em_hora';
+
+const WHATSAPP_TIPO = 'whatsapp_msg';
+const DIAS_SEMANA_CURTO = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+
+function describeWhatsappSchedule(item: AutomationItem): string {
+  const h = item.horario || '09:00';
+  switch (item.frequencia) {
+    case 'unica': {
+      const [y, m, d] = (item.data_unica || '').split('-');
+      return `Uma vez em ${d && m && y ? `${d}/${m}/${y}` : '(sem data)'} às ${h}`;
+    }
+    case 'semanal': {
+      const dias = (item.dias_semana || []).map((n) => DIAS_SEMANA_CURTO[n]).filter(Boolean);
+      return `Toda ${dias.join(', ') || '(sem dias)'} às ${h}`;
+    }
+    case 'mensal':
+      return `Todo dia ${item.dia_mes || 1} do mês às ${h}`;
+    case 'hora_em_hora': {
+      const n = item.intervalo_horas || 1;
+      return n > 1 ? `A cada ${n}h a partir das ${h}` : `De hora em hora a partir das ${h}`;
+    }
+    default:
+      return `Diariamente às ${h}`;
+  }
+}
+
+function formatBytes(n?: number): string {
+  if (!n) return '';
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export interface AutomationGroup {
@@ -88,6 +141,21 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
   const [senhaAnexo, setSenhaAnexo] = useState('');
   const [filtroConteudoPdf, setFiltroConteudoPdf] = useState('');
   const [grupo, setGrupo] = useState('');
+
+  // Form de mensagem agendada no WhatsApp
+  const [formKind, setFormKind] = useState<'gmail' | 'whatsapp'>('gmail');
+  const [wNome, setWNome] = useState('');
+  const [wDestinos, setWDestinos] = useState('');
+  const [wMensagem, setWMensagem] = useState('');
+  const [wAnexos, setWAnexos] = useState<WhatsappAnexo[]>([]);
+  const [wFreq, setWFreq] = useState<WhatsappFreq>('diario');
+  const [wHorario, setWHorario] = useState('09:00');
+  const [wDataUnica, setWDataUnica] = useState('');
+  const [wDiasSemana, setWDiasSemana] = useState<number[]>([]);
+  const [wDiaMes, setWDiaMes] = useState(1);
+  const [wIntervalo, setWIntervalo] = useState(1);
+  const [wUploading, setWUploading] = useState(false);
+  const [wSaving, setWSaving] = useState(false);
   const [activeTab, setActiveTab] = useState<'rotinas' | 'grupos'>('rotinas');
   const [groups, setGroups] = useState<AutomationGroup[]>([]);
   const [showGroupForm, setShowGroupForm] = useState(false);
@@ -197,6 +265,17 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
     setGrupo('');
     setShowDrivePicker(false);
     setFormError('');
+    setFormKind('gmail');
+    setWNome('');
+    setWDestinos('');
+    setWMensagem('');
+    setWAnexos([]);
+    setWFreq('diario');
+    setWHorario('09:00');
+    setWDataUnica('');
+    setWDiasSemana([]);
+    setWDiaMes(1);
+    setWIntervalo(1);
   };
 
   const resetGroupForm = () => {
@@ -225,6 +304,24 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
   };
 
   const handleOpenEdit = (item: AutomationItem) => {
+    if (item.tipo === WHATSAPP_TIPO) {
+      resetForm();
+      setFormKind('whatsapp');
+      setEditingId(item.id);
+      setWNome(item.nome);
+      setWDestinos(item.destinatarios || item.remetente_ou_busca || '');
+      setWMensagem(item.mensagem || '');
+      setWAnexos(item.anexos || []);
+      setWFreq((item.frequencia as WhatsappFreq) || 'diario');
+      setWHorario(item.horario || '09:00');
+      setWDataUnica(item.data_unica || '');
+      setWDiasSemana(item.dias_semana || []);
+      setWDiaMes(item.dia_mes || 1);
+      setWIntervalo(item.intervalo_horas || 1);
+      setShowForm(true);
+      return;
+    }
+    setFormKind('gmail');
     setEditingId(item.id);
     setNome(item.nome);
     setRemetenteOuBusca(item.remetente_ou_busca);
@@ -232,7 +329,7 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
     setTipoArquivo(item.tipo_arquivo || 'pdf');
     setOrganizarPorAnoMes(item.organizar_por_ano_mes ?? true);
     setMarcarComoLido(item.marcar_como_lido ?? true);
-    setFrequencia(item.frequencia || 'diario');
+    setFrequencia(item.frequencia === 'hora_em_hora' ? 'hora_em_hora' : 'diario');
     setHorario(item.horario || '08:00');
     setSenhaAnexo(item.senha_anexo || '');
     setFiltroConteudoPdf(item.filtro_conteudo_pdf || '');
@@ -294,6 +391,85 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
       resetForm();
     } catch (err) {
       setFormError(String(err));
+    }
+  };
+
+  const handleUploadAnexos = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setWUploading(true);
+    setFormError('');
+    try {
+      const novos: WhatsappAnexo[] = [];
+      for (const file of Array.from(files)) {
+        const fd = new FormData();
+        fd.append('file', file);
+        const res = await fetch('/api/automations/upload', { method: 'POST', body: fd });
+        const json = await res.json();
+        if (!res.ok || !json.ok) {
+          setFormError(`${file.name}: ${json.error || 'falha no envio do arquivo.'}`);
+          continue;
+        }
+        novos.push(json.anexo);
+      }
+      if (novos.length) setWAnexos((prev) => [...prev, ...novos]);
+    } catch (err) {
+      setFormError(String(err));
+    } finally {
+      setWUploading(false);
+    }
+  };
+
+  const handleSaveWhatsapp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!wDestinos.trim()) {
+      setFormError('Informe o destinatário (nome do contato/grupo ou telefone com DDD).');
+      return;
+    }
+    if (!wMensagem.trim() && wAnexos.length === 0) {
+      setFormError('Escreva uma mensagem ou anexe ao menos um arquivo.');
+      return;
+    }
+    if (wFreq === 'unica' && !wDataUnica) {
+      setFormError('Escolha a data do envio.');
+      return;
+    }
+    if (wFreq === 'semanal' && wDiasSemana.length === 0) {
+      setFormError('Escolha ao menos um dia da semana.');
+      return;
+    }
+    setWSaving(true);
+    try {
+      const res = await fetch('/api/automations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'whatsapp_create_or_update',
+          id: editingId || '',
+          nome: wNome.trim() || `WhatsApp para ${wDestinos.split(/[;,\n]/)[0].trim()}`,
+          destinatarios: wDestinos.trim(),
+          mensagem: wMensagem,
+          anexos: wAnexos,
+          frequencia: wFreq,
+          horario: wHorario,
+          data_unica: wDataUnica,
+          dias_semana: wDiasSemana,
+          dia_mes: wDiaMes,
+          intervalo_horas: wIntervalo,
+          ativo: true,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setFormError(json.error || 'Erro ao salvar mensagem agendada.');
+        return;
+      }
+      if (Array.isArray(json.automations)) setAutomations(json.automations);
+      setShowForm(false);
+      resetForm();
+    } catch (err) {
+      setFormError(String(err));
+    } finally {
+      setWSaving(false);
     }
   };
 
@@ -587,6 +763,41 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
 
   if (!isOpen) return null;
 
+  const kindSelector = !editingId ? (
+    <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-white/10 bg-black/50 p-1">
+      <button
+        type="button"
+        onClick={() => setFormKind('gmail')}
+        className={cn(
+          'inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 font-mono text-[10px] font-bold transition',
+          formKind === 'gmail'
+            ? 'bg-cyan-500/25 text-cyan-100'
+            : 'text-slate-400 hover:text-slate-200'
+        )}
+      >
+        <Mail className="size-3" />
+        <span>Gmail ➔ Drive</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => setFormKind('whatsapp')}
+        className={cn(
+          'inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 font-mono text-[10px] font-bold transition',
+          formKind === 'whatsapp'
+            ? 'bg-emerald-500/25 text-emerald-100'
+            : 'text-slate-400 hover:text-slate-200'
+        )}
+      >
+        <MessageCircle className="size-3" />
+        <span>Mensagem WhatsApp</span>
+      </button>
+    </div>
+  ) : null;
+
+  const inputCls =
+    'w-full rounded-lg border border-white/15 bg-black/70 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none';
+  const labelCls = 'block font-mono text-[10px] tracking-wider text-slate-300 uppercase';
+
   return (
     <aside
       style={dragStyle} data-hud-panel="automations"
@@ -617,7 +828,7 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
               </span>
             </div>
             <p className="text-[10px] text-slate-400">
-              Rotinas automáticas Gmail ➔ Google Drive
+              Gmail ➔ Drive · Mensagens agendadas no WhatsApp
             </p>
           </div>
         </div>
@@ -941,6 +1152,251 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
               );
             })
           )
+        ) : showForm && formKind === 'whatsapp' ? (
+          <form
+            onSubmit={handleSaveWhatsapp}
+            className="space-y-3 rounded-xl border border-emerald-500/30 bg-slate-950/80 p-3.5"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-2">
+              <span className="font-mono text-xs font-bold text-emerald-300 uppercase">
+                {editingId ? 'Editar Mensagem WhatsApp' : '+ Mensagem Agendada WhatsApp'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowForm(false);
+                  resetForm();
+                }}
+                className="text-xs text-slate-400 hover:text-white"
+              >
+                Cancelar
+              </button>
+            </div>
+
+            {kindSelector}
+
+            {formError && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs text-rose-200">
+                {formError}
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <label className={labelCls}>Nome da Automação (Opcional)</label>
+              <input
+                type="text"
+                value={wNome}
+                onChange={(e) => setWNome(e.target.value)}
+                placeholder="Ex: Bom dia equipe / Lembrete aluguel"
+                className={inputCls}
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className={labelCls}>Para quem enviar</label>
+              <input
+                type="text"
+                value={wDestinos}
+                onChange={(e) => setWDestinos(e.target.value)}
+                placeholder="Nome do contato/grupo ou telefone com DDD (ex: Rosa; 5511999998888)"
+                className={inputCls}
+              />
+              <p className="text-[10px] text-slate-400">
+                Vários destinatários separados por <strong>;</strong> — cada um recebe a mensagem.
+              </p>
+            </div>
+
+            <div className="space-y-1">
+              <label className={labelCls}>Mensagem</label>
+              <textarea
+                rows={4}
+                value={wMensagem}
+                onChange={(e) => setWMensagem(e.target.value)}
+                placeholder="Texto da mensagem (com anexo, vira a legenda do primeiro arquivo)"
+                className={inputCls}
+              />
+              <p className="text-[10px] text-slate-400">
+                Variáveis: <strong>{'{data}'}</strong>, <strong>{'{hora}'}</strong>,{' '}
+                <strong>{'{dia_semana}'}</strong> — trocadas na hora do envio.
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className={cn(labelCls, 'flex items-center gap-1.5')}>
+                <Paperclip className="size-3 text-emerald-400" />
+                <span>Anexos (imagem, vídeo, áudio, PDF, planilha...)</span>
+              </label>
+              {wAnexos.length > 0 && (
+                <div className="space-y-1">
+                  {wAnexos.map((a, idx) => (
+                    <div
+                      key={a.path}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/70 px-2.5 py-1.5 text-[11px] text-slate-200"
+                    >
+                      <span className="truncate">
+                        {a.nome}
+                        {a.size ? (
+                          <span className="ml-1.5 text-[10px] text-slate-500">{formatBytes(a.size)}</span>
+                        ) : null}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setWAnexos((prev) => prev.filter((_, i) => i !== idx))}
+                        title="Remover anexo"
+                        className="shrink-0 rounded border border-white/10 p-0.5 text-slate-400 hover:border-rose-400/40 hover:text-rose-300"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 font-mono text-[10px] font-bold text-emerald-200 transition hover:bg-emerald-500/30">
+                <Plus className="size-3" />
+                <span>{wUploading ? 'Enviando arquivo...' : 'Adicionar arquivo'}</span>
+                <input
+                  type="file"
+                  multiple
+                  disabled={wUploading}
+                  className="hidden"
+                  onChange={(e) => {
+                    handleUploadAnexos(e.target.files);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+              <p className="text-[10px] text-slate-400">
+                Limite de 64 MB por arquivo. Os arquivos ficam guardados neste PC.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <label className={labelCls}>Frequência</label>
+                <select
+                  value={wFreq}
+                  onChange={(e) => setWFreq(e.target.value as WhatsappFreq)}
+                  className="w-full rounded-lg border border-white/15 bg-black/80 px-2.5 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                >
+                  <option value="unica">Uma única vez</option>
+                  <option value="diario">Todos os dias</option>
+                  <option value="semanal">Dias da semana</option>
+                  <option value="mensal">Todo mês (dia fixo)</option>
+                  <option value="hora_em_hora">A cada X horas</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className={labelCls}>
+                  {wFreq === 'hora_em_hora' ? 'Começar às' : 'Horário'}
+                </label>
+                <input
+                  type="time"
+                  value={wHorario}
+                  onChange={(e) => setWHorario(e.target.value)}
+                  className="w-full rounded-lg border border-white/15 bg-black/70 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {wFreq === 'unica' && (
+              <div className="space-y-1">
+                <label className={labelCls}>Data do envio</label>
+                <input
+                  type="date"
+                  value={wDataUnica}
+                  onChange={(e) => setWDataUnica(e.target.value)}
+                  className="w-full rounded-lg border border-white/15 bg-black/70 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                />
+              </div>
+            )}
+
+            {wFreq === 'semanal' && (
+              <div className="space-y-1">
+                <label className={labelCls}>Dias da semana</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {DIAS_SEMANA_CURTO.map((dia, idx) => {
+                    const on = wDiasSemana.includes(idx);
+                    return (
+                      <button
+                        key={dia}
+                        type="button"
+                        onClick={() =>
+                          setWDiasSemana((prev) =>
+                            prev.includes(idx) ? prev.filter((d) => d !== idx) : [...prev, idx]
+                          )
+                        }
+                        className={cn(
+                          'rounded-md border px-2.5 py-1 font-mono text-[10px] font-bold transition',
+                          on
+                            ? 'border-emerald-400/60 bg-emerald-500/30 text-emerald-100'
+                            : 'border-white/10 bg-white/5 text-slate-400 hover:text-slate-200'
+                        )}
+                      >
+                        {dia}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {wFreq === 'mensal' && (
+              <div className="space-y-1">
+                <label className={labelCls}>Dia do mês</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={31}
+                  value={wDiaMes}
+                  onChange={(e) => setWDiaMes(Number(e.target.value) || 1)}
+                  className="w-full rounded-lg border border-white/15 bg-black/70 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                />
+                <p className="text-[10px] text-slate-400">
+                  Em meses mais curtos (ex: dia 31 em abril) envia no último dia do mês.
+                </p>
+              </div>
+            )}
+
+            {wFreq === 'hora_em_hora' && (
+              <div className="space-y-1">
+                <label className={labelCls}>Repetir a cada (horas)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={24}
+                  value={wIntervalo}
+                  onChange={(e) => setWIntervalo(Number(e.target.value) || 1)}
+                  className="w-full rounded-lg border border-white/15 bg-black/70 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                />
+              </div>
+            )}
+
+            <p className="rounded-lg border border-amber-500/25 bg-amber-950/20 px-2.5 py-1.5 text-[10px] text-amber-200/90">
+              O JARVIS precisa estar aberto e o WhatsApp conectado no horário. Se estiver fechado por
+              mais de 2h além do horário, a mensagem do dia não é enviada (evita &ldquo;bom dia&rdquo; à noite).
+            </p>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowForm(false);
+                  resetForm();
+                }}
+                className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-300 transition hover:bg-white/10"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={wSaving || wUploading}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/25 px-4 py-1.5 font-mono text-xs font-bold text-emerald-100 shadow-[0_0_15px_rgba(16,185,129,0.3)] transition hover:bg-emerald-500/40 disabled:opacity-50"
+              >
+                <CheckCircle2 className="size-3.5" />
+                <span>{wSaving ? 'Salvando...' : 'Salvar Mensagem'}</span>
+              </button>
+            </div>
+          </form>
         ) : showForm ? (
           <form onSubmit={handleSaveForm} className="space-y-3 rounded-xl border border-cyan-500/25 bg-slate-950/80 p-3.5">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
@@ -958,6 +1414,8 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
                 Cancelar
               </button>
             </div>
+
+            {kindSelector}
 
             {formError && (
               <div className="rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs text-rose-200">
@@ -1365,11 +1823,19 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
           automations.map((item) => {
             const isRunning = runningId === item.id;
             const nowMonth = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
-            const isDoneMonth = item.concluido_mes === nowMonth;
+            const isWpp = item.tipo === WHATSAPP_TIPO;
             const resText = (item.ultimo_resultado || '').trim();
+            // WhatsApp: "feita" = último disparo enviado sem falhas; Gmail: concluída no mês
+            const isDoneMonth = isWpp
+              ? /\]\s*Enviado/i.test(resText) && !/falhou/i.test(resText)
+              : item.concluido_mes === nowMonth;
             const isError =
               !isDoneMonth &&
-              /erro|falha|inválid|permissão|não encontrada|indisponível/i.test(resText);
+              /erro|falha|inválid|permissão|não encontrada|indisponível|desconectad|não enviada|nada para enviar/i.test(
+                resText
+              );
+            const doneLabel = isWpp ? 'Enviada' : 'Feita no mês';
+            const waitLabel = isWpp ? 'Agendada' : 'Aguardando mês';
             const linkedGroup = item.grupo
               ? groups.find(
                   (g) => g.nome.trim().toLowerCase() === item.grupo!.trim().toLowerCase()
@@ -1449,15 +1915,43 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
                     {!item.ativo
                       ? 'Pausado'
                       : isDoneMonth
-                        ? 'Feita no mês'
+                        ? doneLabel
                         : isError
                           ? 'Erro'
-                          : 'Aguardando mês'}
+                          : waitLabel}
                   </span>
                 </div>
 
                 {/* Detalhes da regra */}
                 <div className="mt-2 space-y-1 text-[11px] text-slate-300">
+                  {isWpp ? (
+                    <>
+                      <div className="flex items-center gap-1.5">
+                        <MessageCircle className="size-3 shrink-0 text-emerald-400" />
+                        <span className="truncate">
+                          Para: <strong className="text-emerald-200">{item.destinatarios || item.remetente_ou_busca}</strong>
+                        </span>
+                      </div>
+                      {item.mensagem && (
+                        <div className="line-clamp-2 rounded border border-white/5 bg-black/40 px-2 py-1 text-[10px] whitespace-pre-line text-slate-300">
+                          {item.mensagem}
+                        </div>
+                      )}
+                      {(item.anexos?.length ?? 0) > 0 && (
+                        <div className="flex items-center gap-1.5 text-[10px] text-emerald-300/90">
+                          <Paperclip className="size-3 shrink-0" />
+                          <span className="truncate">
+                            {item.anexos!.map((a) => a.nome).join(', ')}
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
+                        <Clock className="size-3 shrink-0 text-slate-400" />
+                        <span>{describeWhatsappSchedule(item)}</span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
                   <div className="flex items-center gap-1.5">
                     <Mail className="size-3 shrink-0 text-cyan-400" />
                     <span className="truncate">
@@ -1479,6 +1973,8 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
                         : `Diariamente às ${item.horario}`}
                     </span>
                   </div>
+                    </>
+                  )}
                   {item.senha_anexo && (
                     <div className="flex items-center gap-1.5 text-[10px] text-cyan-300/90">
                       <KeyRound className="size-3 shrink-0 text-cyan-400" />
@@ -1531,7 +2027,9 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
                     className="inline-flex items-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1 font-mono text-[10px] font-bold text-cyan-200 transition hover:bg-cyan-500/30 disabled:opacity-50"
                   >
                     <Play className={cn('size-3', isRunning ? 'animate-spin' : '')} />
-                    <span>{isRunning ? 'Executando...' : 'Executar agora'}</span>
+                    <span>
+                      {isRunning ? (isWpp ? 'Enviando...' : 'Executando...') : isWpp ? 'Enviar agora' : 'Executar agora'}
+                    </span>
                   </button>
 
                   <div className="flex items-center gap-1">

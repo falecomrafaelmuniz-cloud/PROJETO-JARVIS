@@ -26,6 +26,7 @@ from google_workspace import (
     GoogleWorkspaceError,
     google_workspace,
 )
+import jarvis_whatsapp_agendado
 import usuario_perfil
 
 FUSO_BRASILIA = ZoneInfo("America/Sao_Paulo")
@@ -401,6 +402,8 @@ def executar_rotina_automacao(tarefa: dict) -> dict:
     """Executa dinamicamente uma automação configurada pelo usuário."""
     if (tarefa.get("tipo") or "").strip().lower() == "consulta_site":
         return executar_rotina_consulta_site(tarefa)
+    if (tarefa.get("tipo") or "").strip().lower() == jarvis_whatsapp_agendado.TIPO_TAREFA:
+        return jarvis_whatsapp_agendado.executar_rotina_whatsapp(tarefa)
 
     agora = datetime.now(FUSO_BRASILIA)
     timestamp_str = agora.strftime("%d/%m/%Y %H:%M:%S")
@@ -832,6 +835,51 @@ class GerenciadorAgendamentosJARVIS:
             self.salvar_tarefas()
             return dict(nova)
 
+    def criar_ou_atualizar_whatsapp(
+        self,
+        nome: str,
+        destinatarios: str,
+        mensagem: str = "",
+        anexos: list[dict] | None = None,
+        frequencia: str = "diario",
+        horario: str = "09:00",
+        data_unica: str = "",
+        dias_semana: list[int] | None = None,
+        dia_mes: int = 1,
+        intervalo_horas: int = 1,
+        ativo: bool = True,
+        id_tarefa: str = "",
+    ) -> dict:
+        """Cria/atualiza uma mensagem agendada de WhatsApp (texto + anexos). Levanta ValueError se inválida."""
+        with self._lock:
+            self.carregar_tarefas()
+            antiga = None
+            if id_tarefa:
+                antiga = next((t for t in self.tarefas if t.get("id") == id_tarefa), None)
+            novo_id = (antiga or {}).get("id") or id_tarefa or f"wpp-{uuid.uuid4().hex[:8]}"
+            tarefa = jarvis_whatsapp_agendado.montar_tarefa(
+                id_existente=novo_id,
+                antiga=antiga,
+                nome=nome,
+                destinatarios=destinatarios,
+                mensagem=mensagem,
+                anexos=anexos,
+                frequencia=frequencia,
+                horario=horario,
+                data_unica=data_unica,
+                dias_semana=dias_semana,
+                dia_mes=dia_mes,
+                intervalo_horas=intervalo_horas,
+                ativo=ativo,
+            )
+            if antiga is not None:
+                antiga.clear()
+                antiga.update(tarefa)
+            else:
+                self.tarefas.append(tarefa)
+            self.salvar_tarefas()
+            return dict(tarefa)
+
     def excluir_agendamento(self, id_ou_nome: str) -> bool:
         termo = (id_ou_nome or "").strip().lower()
         if not termo:
@@ -900,8 +948,10 @@ class GerenciadorAgendamentosJARVIS:
             self.carregar_tarefas()
             for t in self.tarefas:
                 if t.get("id") == tarefa_alvo.get("id"):
-                    t["ultima_execucao_data"] = agora.strftime("%Y-%m-%d")
-                    t["ultima_execucao_ts"] = time.time()
+                    # Envio manual de WhatsApp é um teste: não consome o horário agendado de hoje
+                    if t.get("tipo") != jarvis_whatsapp_agendado.TIPO_TAREFA:
+                        t["ultima_execucao_data"] = agora.strftime("%Y-%m-%d")
+                        t["ultima_execucao_ts"] = time.time()
                     if isinstance(resultado.get("ids_processados"), list):
                         t["ids_processados"] = resultado["ids_processados"]
                     self._atualizar_status_mensal_item(t, resultado, mes_atual)
@@ -970,6 +1020,35 @@ class GerenciadorAgendamentosJARVIS:
             tarefas_ativas = [dict(t) for t in self.tarefas if t.get("ativo", True)]
 
         for t in tarefas_ativas:
+            # Mensagens agendadas de WhatsApp têm motor próprio (janela de atraso, retentativa, dono do PC)
+            if t.get("tipo") == jarvis_whatsapp_agendado.TIPO_TAREFA:
+                veredito = jarvis_whatsapp_agendado.avaliar_agendamento(t, agora, ts_atual)
+                if veredito == "aguardar":
+                    continue
+                if veredito == "perdida":
+                    with self._lock:
+                        self.carregar_tarefas()
+                        for item in self.tarefas:
+                            if item.get("id") == t.get("id"):
+                                item["ativo"] = False
+                                item["ultimo_resultado"] = (
+                                    f"[{agora.strftime('%d/%m %H:%M')}] Não enviada: o JARVIS estava fechado "
+                                    "no horário agendado."
+                                )
+                                break
+                        self.salvar_tarefas()
+                    continue
+                res_w = executar_rotina_automacao(t)
+                with self._lock:
+                    self.carregar_tarefas()
+                    for item in self.tarefas:
+                        if item.get("id") == t.get("id"):
+                            jarvis_whatsapp_agendado.registrar_resultado(item, res_w, agora, ts_atual)
+                            break
+                    self.salvar_tarefas()
+                resultados_disparados.append({"tarefa": t.get("nome", t.get("id")), **res_w})
+                continue
+
             # Bloqueio mensal REAL: rotinas organizadas por ANO/MÊS já concluídas no mês atual (FEITA NO MÊS)
             # não voltam a rodar automaticamente até o mês seguinte.
             if (

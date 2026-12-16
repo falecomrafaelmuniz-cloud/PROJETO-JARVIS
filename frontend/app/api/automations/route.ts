@@ -28,6 +28,16 @@ export interface AutomationTask {
   ultima_execucao_data: string;
   ultima_execucao_ts: number;
   ultimo_resultado: string;
+  // Mensagem agendada de WhatsApp (tipo === 'whatsapp_msg')
+  tipo?: string;
+  destinatarios?: string;
+  mensagem?: string;
+  anexos?: Array<{ path: string; nome: string; mimetype: string }>;
+  data_unica?: string;
+  dias_semana?: number[];
+  dia_mes?: number;
+  intervalo_horas?: number;
+  total_envios?: number;
 }
 
 export interface AutomationGroup {
@@ -49,6 +59,18 @@ function getTasksFilePath(): string {
 
 function getGroupsFilePath(): string {
   return path.resolve(process.cwd(), '..', 'backend', 'grupos_automacoes.json');
+}
+
+function removeAnexos(anexos?: Array<{ path: string }>): void {
+  const dir = path.resolve(process.cwd(), '..', 'backend', 'whatsapp_anexos');
+  for (const a of anexos || []) {
+    try {
+      const alvo = path.resolve(dir, path.basename(String(a.path || '')));
+      if (path.dirname(alvo) === dir && fs.existsSync(alvo)) fs.unlinkSync(alvo);
+    } catch {
+      // ignora: arquivo já removido
+    }
+  }
 }
 
 function readTasks(): AutomationTask[] {
@@ -201,9 +223,61 @@ export async function POST(request: Request) {
 
     if (action === 'delete') {
       const id = String(body.id || '').trim();
+      const removed = tasks.find((t) => t.id === id);
+      removeAnexos(removed?.anexos);
       const filtered = tasks.filter((t) => t.id !== id);
       writeTasks(filtered);
       return NextResponse.json({ ok: true, automations: filtered });
+    }
+
+    if (action === 'whatsapp_create_or_update') {
+      const id = String(body.id || '').trim();
+      const payload = {
+        id_tarefa: id,
+        nome: String(body.nome || '').trim(),
+        destinatarios: String(body.destinatarios || '').trim(),
+        mensagem: String(body.mensagem || ''),
+        anexos: Array.isArray(body.anexos) ? body.anexos : [],
+        frequencia: String(body.frequencia || 'diario'),
+        horario: String(body.horario || '09:00'),
+        data_unica: String(body.data_unica || ''),
+        dias_semana: Array.isArray(body.dias_semana) ? body.dias_semana : [],
+        dia_mes: Number(body.dia_mes) || 1,
+        intervalo_horas: Number(body.intervalo_horas) || 1,
+        ativo: body.ativo !== undefined ? Boolean(body.ativo) : true,
+      };
+      const previous = tasks.find((t) => t.id === id);
+      const backendDir = path.resolve(process.cwd(), '..', 'backend');
+      const venvPython = path.resolve(process.cwd(), '..', '.venv', 'Scripts', 'python.exe');
+      const pythonBin = fs.existsSync(venvPython) ? venvPython : 'python';
+      const pyScript = [
+        'import json',
+        'from jarvis_automacoes import gerenciador_automacoes',
+        `dados = json.loads(${JSON.stringify(JSON.stringify(payload))})`,
+        'try:',
+        '    item = gerenciador_automacoes.criar_ou_atualizar_whatsapp(**dados)',
+        '    res = {"ok": True, "id": item.get("id")}',
+        'except ValueError as exc:',
+        '    res = {"ok": False, "error": str(exc)}',
+        'print(json.dumps(res, ensure_ascii=False))',
+      ].join('\n');
+      const { stdout } = await execFileAsync(pythonBin, ['-c', pyScript], {
+        cwd: backendDir,
+        timeout: 30000,
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+      });
+      const lines = stdout.trim().split(/\r?\n/);
+      const parsed = JSON.parse(lines[lines.length - 1] || '{"ok":false}');
+      if (!parsed.ok) {
+        return NextResponse.json(
+          { ok: false, error: parsed.error || 'Erro ao salvar mensagem agendada.' },
+          { status: 400 }
+        );
+      }
+      // Remove do disco os anexos que foram retirados da automação
+      const keep = new Set((payload.anexos as Array<{ path?: string }>).map((a) => a.path));
+      removeAnexos((previous?.anexos || []).filter((a) => !keep.has(a.path)));
+      return NextResponse.json({ ok: true, automations: readTasks() });
     }
 
     if (action === 'group_create_or_update') {
