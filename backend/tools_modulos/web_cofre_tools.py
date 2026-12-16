@@ -112,6 +112,27 @@ class WebCofreToolsMixin:
 
     @function_tool(
         description=(
+            "Cadastra no Cofre um site que usa 'Entrar com Google' (sem senha própria). Informe o site e o e-mail "
+            "da conta Google. Depois disso, sempre que o JARVIS abrir esse site, ele clica em Entrar com Google "
+            "e escolhe a conta sozinho. A conta precisa estar logada no Chrome do JARVIS."
+        )
+    )
+    async def salvar_login_google_site_cofre(
+        self,
+        site_ou_dominio: str,
+        conta_google: str,
+        apelido: str = "",
+    ) -> str:
+        res = await asyncio.to_thread(
+            jarvis_web_agent.salvar_login_google_cofre,
+            site_ou_dominio,
+            conta_google,
+            apelido,
+        )
+        return res.get("mensagem", "Operação concluída no Cofre.")
+
+    @function_tool(
+        description=(
             "Lista os sites e usuários cadastrados no Cofre Seguro do Windows do JARVIS "
             "(por segurança, nunca exibe nem retorna senhas)."
         )

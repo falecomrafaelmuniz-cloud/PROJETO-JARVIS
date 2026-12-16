@@ -347,6 +347,153 @@ def _buscar_credencial_para_url(url: str) -> tuple[str, str, str] | None:
 
 
 # ---------------------------------------------------------------------------
+# Login "Entrar com Google" automático (sites cadastrados no Cofre com método google)
+# ---------------------------------------------------------------------------
+
+_GOOGLE_LOGIN_COOLDOWN_S = 90.0
+_GOOGLE_LOGIN_ULTIMA_TENTATIVA: dict[str, float] = {}
+_RE_BOTAO_GOOGLE = re.compile(
+    r"(entrar|continuar|acessar|login|fazer login|sign in|log in|continue|sign up|cadastrar).{0,30}google|^\s*google\s*$",
+    re.IGNORECASE,
+)
+
+
+def salvar_login_google_cofre(
+    site_ou_dominio: str,
+    conta_google: str,
+    apelido: str = "",
+) -> dict[str, Any]:
+    """Cadastra um site que usa 'Entrar com Google'. Não guarda senha: usa a sessão Google do Chrome do JARVIS."""
+    dominio = _normalizar_dominio(site_ou_dominio)
+    conta = (conta_google or "").strip().lower()
+    if not dominio or "@" not in conta:
+        return {"ok": False, "mensagem": "Informe o site e o e-mail da conta Google que entra nele."}
+    indice = _carregar_indice_cofre()
+    indice[dominio] = {
+        "dominio": dominio,
+        "usuario": conta,
+        "apelido": (apelido or dominio).strip(),
+        "metodo": "google",
+        "conta_google": conta,
+        "atualizado_em": datetime.now().strftime("%Y-%m-%d %H:%M"),
+    }
+    _salvar_indice_cofre(indice)
+    return {
+        "ok": True,
+        "dominio": dominio,
+        "mensagem": (
+            f"Site '{indice[dominio]['apelido']}' ({dominio}) cadastrado com login pelo Google ({conta}). "
+            "Quando o JARVIS abrir esse site, ele clica em Entrar com Google e escolhe essa conta sozinho."
+        ),
+    }
+
+
+def _buscar_login_google_para_url(url: str) -> tuple[str, str] | None:
+    host = _normalizar_dominio(url)
+    if not host:
+        return None
+    for dom_salvo, meta in _carregar_indice_cofre().items():
+        if meta.get("metodo") != "google":
+            continue
+        if host == dom_salvo or host.endswith("." + dom_salvo):
+            conta = (meta.get("conta_google") or meta.get("usuario") or "").strip()
+            if conta:
+                return dom_salvo, conta
+    return None
+
+
+def _senha_google_do_cofre(conta: str) -> str:
+    """Senha da conta Google, só se o usuário a cadastrou no cofre para accounts.google.com (opcional)."""
+    try:
+        import keyring
+        return keyring.get_password(f"{_COFRE_SERVICE_PREFIX}accounts.google.com", conta) or ""
+    except Exception:
+        return ""
+
+
+def _resolver_tela_google_sync(pg: Any, conta: str) -> bool:
+    """Em accounts.google.com: escolhe a conta já logada ou digita e-mail (e senha, se houver no cofre)."""
+    try:
+        pg.wait_for_load_state("domcontentloaded", timeout=8000)
+    except Exception:
+        pass
+    for _ in range(4):
+        if pg.is_closed() or "accounts.google.com" not in (pg.url or ""):
+            return True  # fluxo terminou (popup fechou ou voltou ao site)
+        try:
+            tile = pg.locator(f'[data-identifier="{conta}" i], [data-email="{conta}" i]').first
+            if tile.count() > 0:
+                tile.click(timeout=4000)
+                time.sleep(2.0)
+                continue
+            campo_email = pg.locator('input[type="email"]:visible').first
+            if campo_email.count() > 0:
+                campo_email.fill(conta, timeout=4000)
+                campo_email.press("Enter")
+                time.sleep(2.5)
+                continue
+            campo_senha = pg.locator('input[type="password"]:visible').first
+            if campo_senha.count() > 0:
+                senha = _senha_google_do_cofre(conta)
+                if not senha:
+                    return False  # precisa do usuário (senha/2FA); não insistimos
+                campo_senha.fill(senha, timeout=4000)
+                campo_senha.press("Enter")
+                time.sleep(3.0)
+                continue
+            for rotulo in ("Continuar", "Continue", "Permitir", "Allow"):
+                btn = pg.get_by_role("button", name=rotulo).first
+                if btn.count() > 0:
+                    btn.click(timeout=4000)
+                    time.sleep(2.0)
+                    break
+            else:
+                time.sleep(1.0)
+        except Exception as e:
+            logger.debug("Tela Google: %s", e)
+            time.sleep(1.0)
+    return pg.is_closed() or "accounts.google.com" not in (pg.url or "")
+
+
+def _auto_login_google_se_cadastrado_sync(context: Any, page: Any) -> bool:
+    """Se o site aberto está cadastrado com método google, clica em 'Entrar com Google' e escolhe a conta."""
+    try:
+        cad = _buscar_login_google_para_url(page.url or "")
+        if not cad:
+            return False
+        dominio, conta = cad
+        agora = time.monotonic()
+        if agora - _GOOGLE_LOGIN_ULTIMA_TENTATIVA.get(dominio, -1e9) < _GOOGLE_LOGIN_COOLDOWN_S:
+            return False
+        _GOOGLE_LOGIN_ULTIMA_TENTATIVA[dominio] = agora
+        try:
+            page.wait_for_load_state("networkidle", timeout=6000)
+        except Exception:
+            pass
+
+        botao = page.locator('button, a, [role="button"], div[role="link"]').filter(has_text=_RE_BOTAO_GOOGLE).first
+        if botao.count() == 0:
+            return False  # sem botão Google visível: provavelmente já está logado
+        paginas_antes = set(id(p) for p in context.pages)
+        botao.click(timeout=5000)
+        time.sleep(2.5)
+
+        # A tela do Google pode abrir em popup, nova aba ou na mesma aba
+        for pg in list(context.pages):
+            if "accounts.google.com" in (pg.url or "") and (id(pg) not in paginas_antes or pg is page):
+                _resolver_tela_google_sync(pg, conta)
+        try:
+            page.bring_to_front()
+        except Exception:
+            pass
+        logger.info("Login Google automático tentado em %s (%s)", dominio, conta)
+        return True
+    except Exception as e:
+        logger.warning("Erro no login Google automático: %s", e)
+        return False
+
+
+# ---------------------------------------------------------------------------
 # Gerenciamento do Chrome compartilhado (sync_playwright na thread única)
 # ---------------------------------------------------------------------------
 
@@ -937,6 +1084,9 @@ def _abrir_navegador_chrome_jarvis_sync(url: str = "") -> dict[str, Any]:
                     logger.debug("Aviso ao navegar no Chrome do JARVIS para %s: %s", alvo_url, nav_err)
                 _focar_janela_chrome_jarvis()
 
+            if precisa_navegar:
+                _auto_login_google_se_cadastrado_sync(context, alvo_page)
+
             _limpar_abas_vazias_extras(context, manter_ao_menos_uma=True)
             _LAST_JARVIS_OPEN_KEY = chave_dedup
             _LAST_JARVIS_OPEN_AT = time.monotonic()
@@ -1410,6 +1560,9 @@ def _executar_agente_web_sync(
                     "passos_executados": passo - 1,
                     "historico": historico,
                 }
+
+            if _auto_login_google_se_cadastrado_sync(context, page):
+                continue
 
             if estado.get("hasPasswordInput"):
                 dom_atual = (urlparse(estado.get("url", page.url)).netloc or "").lower().removeprefix("www.")

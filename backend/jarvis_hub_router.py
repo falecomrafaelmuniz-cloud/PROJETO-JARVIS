@@ -62,7 +62,7 @@ DOMINIOS_HUB: dict[str, dict[str, Any]] = {
     "hub_navegador_e_cofre": {
         "descricao": (
             "Gerencia recursos extras do navegador Chrome, pesquisas especializadas e Cofre de Senhas do Windows: "
-            "verificar conexão CDP do Chrome, salvar/listar/remover logins no Cofre do Windows, agendar "
+            "verificar conexão CDP do Chrome, salvar/listar/remover logins no Cofre do Windows (inclusive sites com 'Entrar com Google'), agendar "
             "monitoramento periódico de sites, fechar aba/site, pesquisar notícias em tempo real, "
             "comparar preços/compras, aulas visuais no navegador e gerenciar atalhos/favoritos (listar, abrir, "
             "adicionar, renomear ou remover favoritos)."
@@ -70,6 +70,7 @@ DOMINIOS_HUB: dict[str, dict[str, Any]] = {
         "tools": [
             "verificar_chrome_agente_web",
             "salvar_credencial_site_cofre",
+            "salvar_login_google_site_cofre",
             "listar_sites_cofre",
             "remover_credencial_site_cofre",
             "agendar_monitoramento_site",
