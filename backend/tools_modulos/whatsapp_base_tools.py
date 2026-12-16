@@ -135,11 +135,10 @@ class WhatsAppBaseToolsMixin:
 
     @function_tool(
         description=(
-            "Envia uma FOTO, PRINT, IMAGEM, PDF ou qualquer ARQUIVO no WhatsApp em segundo plano para um contato por NOME ou NÚMERO. "
+            "Envia FOTO/PRINT/PDF/ARQUIVO no WhatsApp para um contato. SEM nome de arquivo => arquivo='' (NUNCA pergunte qual arquivo: "
+            "o sistema abre o Explorador do Windows para o usuário escolher). "
             "Se o usuário citar 'último print', 'última foto', 'último download' ou o nome do arquivo, passe em `arquivo`. "
-            "Se o usuário NÃO citar um nome de arquivo específico (ex.: 'manda um arquivo pro Rafael', 'manda isso pro fulano'), "
-            "passe arquivo='' (NUNCA invente nome nem pergunte qual arquivo): a PRIMEIRA coisa que o sistema faz é abrir o Explorador/seletor "
-            "de arquivos do Windows na tela para o usuário clicar no arquivo e enviar na hora. "
+            "Ex.: 'manda um arquivo pro Rafael', 'manda isso pro fulano' => arquivo=''. "
             "Se o usuário disser 'esse que selecionei/cliquei/estou apontando com o mouse', passe arquivo='selecionado' (usa o arquivo clicado/sob o mouse no Explorer)."
         )
     )

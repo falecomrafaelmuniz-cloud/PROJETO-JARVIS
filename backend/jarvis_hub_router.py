@@ -97,7 +97,8 @@ DOMINIOS_HUB: dict[str, dict[str, Any]] = {
             "(`analisar_midia_whatsapp`), responder citando, reagir com emoji, editar, apagar para todos, encaminhar, "
             "enviar enquetes/localização/contato vCard, gerenciar grupos (criar, adicionar/remover/promover, link), "
             "arquivar/fixar/silenciar conversas, verificar número, configurar alertas VIP por voz, listar/ler/buscar "
-            "conversas e conectar 1º ou 2º número."
+            "conversas e conectar 1º ou 2º número. Para enviar arquivo sem o usuário citar o nome, NÃO pergunte qual arquivo: "
+            "chame direto com o contato (o Explorador do Windows abre sozinho para ele escolher)."
         ),
         "tools": [
             "enviar_whatsapp",
@@ -510,6 +511,10 @@ DETALHES EXTRAS:
 
 SUB-FERRAMENTAS DISPONÍVEIS NESTE DOMÍNIO:
 {chr(10).join(linhas_tools)}
+
+REGRAS FIXAS:
+- Enviar arquivo/foto/documento no WhatsApp SEM nome de arquivo citado: escolha a sub-ferramenta com `arquivo` vazio ("") e NUNCA devolva clarification perguntando qual arquivo. O sistema abre o Explorador do Windows para o usuário escolher. Só peça esclarecimento se faltar o DESTINATÁRIO.
+- Se o usuário disser "esse", "o selecionado" ou "o que estou apontando", use arquivo="selecionado".
 
 FORMATO JSON OBRIGATÓRIO:
 - Se houver uma sub-ferramenta adequada:
