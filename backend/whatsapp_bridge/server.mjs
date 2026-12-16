@@ -737,7 +737,21 @@ async function startSocket() {
     });
     state.sock = sock;
 
-    sock.ev.on('creds.update', saveCreds);
+    sock.ev.on('creds.update', () => {
+      saveCreds();
+      // O LID do próprio usuário pode chegar depois do 'open': mantém o mapeamento Você <-> LID atualizado.
+      try {
+        const me = authState.creds?.me;
+        if (me?.lid) {
+          state.selfLid = jidNormalizedUser(me.lid);
+          if (me.id) {
+            state.selfJid = state.selfJid || jidNormalizedUser(me.id);
+            state.lidToJid.set(state.selfLid, state.selfJid);
+          }
+          if (!state.selfName && me.name) state.selfName = me.name;
+        }
+      } catch {}
+    });
 
     sock.ev.on('connection.update', async (update) => {
       const { connection, lastDisconnect, qr } = update;
@@ -753,7 +767,9 @@ async function startSocket() {
         state.qrString = '';
         state.qrDataUrl = '';
         state.selfJid = sock.user?.id ? jidNormalizedUser(sock.user.id) : '';
-        state.selfLid = sock.user?.lid ? jidNormalizedUser(sock.user.lid) : '';
+        state.selfLid = sock.user?.lid
+          ? jidNormalizedUser(sock.user.lid)
+          : (authState.creds?.me?.lid ? jidNormalizedUser(authState.creds.me.lid) : '');
         state.selfName = sock.user?.name || '';
         if (state.selfJid) {
           if (state.selfLid) {
