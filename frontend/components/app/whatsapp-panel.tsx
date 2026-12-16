@@ -325,6 +325,12 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
   const [replyingTo, setReplyingTo] = useState<WaMessage | null>(null);
   const [precadastroPickMode, setPrecadastroPickMode] = useState<{ active: boolean; baseUrl?: string } | null>(null);
   const [sendAsVoice, setSendAsVoice] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recSeconds, setRecSeconds] = useState(0);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recChunksRef = useRef<Blob[]>([]);
+  const recCancelRef = useRef(false);
+  const recTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [composer, setComposer] = useState('');
   const [newNumber, setNewNumber] = useState('');
   const [sending, setSending] = useState(false);
@@ -643,10 +649,66 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
     }
   };
 
+  const stopRecordingTimer = () => {
+    if (recTimerRef.current) {
+      clearInterval(recTimerRef.current);
+      recTimerRef.current = null;
+    }
+  };
+
+  const startRecording = async () => {
+    if (!selectedTarget || recording) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      flash('Este navegador não suporta gravação de áudio.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(
+        (m) => MediaRecorder.isTypeSupported(m)
+      );
+      const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      recChunksRef.current = [];
+      recCancelRef.current = false;
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) recChunksRef.current.push(ev.data);
+      };
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        stopRecordingTimer();
+        setRecording(false);
+        setRecSeconds(0);
+        if (recCancelRef.current || !recChunksRef.current.length) return;
+        const type = (rec.mimeType || mime || 'audio/webm').split(';')[0];
+        const ext = type.includes('ogg') ? 'ogg' : type.includes('mp4') ? 'm4a' : 'webm';
+        const blob = new Blob(recChunksRef.current, { type });
+        void sendFileObj(new File([blob], `voz-${Date.now()}.${ext}`, { type }), true);
+      };
+      recorderRef.current = rec;
+      rec.start();
+      setRecording(true);
+      setRecSeconds(0);
+      recTimerRef.current = setInterval(() => setRecSeconds((s) => s + 1), 1000);
+    } catch {
+      flash('Não consegui acessar o microfone. Libere a permissão e tente de novo.');
+    }
+  };
+
+  const finishRecording = (cancel: boolean) => {
+    recCancelRef.current = cancel;
+    const rec = recorderRef.current;
+    if (rec && rec.state !== 'inactive') rec.stop();
+  };
+
   const handleSendFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !selectedTarget) return;
+    if (!file) return;
+    await sendFileObj(file, sendAsVoice);
+  };
+
+  const sendFileObj = async (file: File, asVoice: boolean) => {
+    if (!selectedTarget) return;
     if (file.size > 12 * 1024 * 1024) {
       flash('Arquivo muito grande (máx. 12 MB).');
       return;
@@ -673,7 +735,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
           mimetype: file.type || 'application/octet-stream',
           fileName: file.name,
           caption: composer.trim(),
-          ptt: sendAsVoice,
+          ptt: asVoice,
           ...(replyingTo?.id ? { quotedMessageId: replyingTo.id } : {}),
         }),
       });
@@ -1221,7 +1283,34 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
                         </button>
                       </div>
                     )}
-                    <div className="flex items-end gap-2 border-t border-zinc-800 p-2.5">
+                    {recording && (
+                      <div className="flex items-center gap-3 border-t border-zinc-800 p-2.5">
+                        <button
+                          type="button"
+                          onClick={() => finishRecording(true)}
+                          title="Cancelar gravação"
+                          className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-950/80 text-rose-300 hover:bg-rose-500/15 cursor-pointer"
+                        >
+                          <Trash2 className="size-4" />
+                        </button>
+                        <div className="flex flex-1 items-center gap-2 text-sm text-zinc-100">
+                          <span className="size-2.5 animate-pulse rounded-full bg-rose-500" />
+                          <span className="font-mono tabular-nums">
+                            {Math.floor(recSeconds / 60)}:{String(recSeconds % 60).padStart(2, '0')}
+                          </span>
+                          <span className="text-xs text-zinc-400">Gravando...</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => finishRecording(false)}
+                          title="Enviar nota de voz"
+                          className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500 text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+                        >
+                          <Send className="size-4" />
+                        </button>
+                      </div>
+                    )}
+                    <div className={cn('flex items-end gap-2 border-t border-zinc-800 p-2.5', recording && 'hidden')}>
                       <input
                         ref={fileInputRef}
                         type="file"
@@ -1230,14 +1319,10 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
                       />
                       <button
                         type="button"
-                        onClick={() => setSendAsVoice((v) => !v)}
-                        title={sendAsVoice ? 'Enviar áudios como Nota de Voz (PTT ativo)' : 'Ativar envio de áudio como Nota de Voz (PTT)'}
-                        className={cn(
-                          'inline-flex size-9 shrink-0 items-center justify-center rounded-xl border transition cursor-pointer',
-                          sendAsVoice
-                            ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
-                            : 'border-zinc-700 bg-zinc-950/80 text-zinc-400 hover:text-zinc-200'
-                        )}
+                        onClick={startRecording}
+                        disabled={sending}
+                        title="Gravar nota de voz"
+                        className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-950/80 text-zinc-300 transition hover:border-emerald-500/50 hover:text-emerald-200 disabled:opacity-50 cursor-pointer"
                       >
                         <Mic className="size-4" />
                       </button>
@@ -1245,7 +1330,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
                         disabled={sending}
-                        title={sendAsVoice ? 'Selecionar áudio para Nota de Voz (ou arquivo)' : 'Enviar imagem, áudio, vídeo ou documento'}
+                        title="Enviar imagem, áudio, vídeo ou documento"
                         className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-950/80 text-zinc-300 hover:border-emerald-500/50 hover:text-emerald-200 disabled:opacity-50 cursor-pointer"
                       >
                         <Paperclip className="size-4" />

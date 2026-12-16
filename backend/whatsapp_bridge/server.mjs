@@ -2,6 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { execFile } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import pino from 'pino';
 import QRCode from 'qrcode';
@@ -14,6 +15,41 @@ import makeWASocket, {
   makeCacheableSignalKeyStore,
   proto,
 } from '@whiskeysockets/baileys';
+
+// Converte qualquer áudio (webm do navegador, mp3, m4a...) para OGG/Opus mono 48 kHz,
+// o único formato que o WhatsApp do celular toca como Nota de Voz. Retorna null se falhar.
+async function convertToVoiceNote(buf) {
+  let ffmpegPath = '';
+  try {
+    ffmpegPath = (await import('ffmpeg-static')).default || '';
+  } catch {
+    return null;
+  }
+  if (!ffmpegPath) return null;
+  const tmp = path.join(os.tmpdir(), `jarvis-ptt-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  const inFile = `${tmp}.in`;
+  const outFile = `${tmp}.ogg`;
+  try {
+    fs.writeFileSync(inFile, buf);
+    await new Promise((resolve, reject) => {
+      execFile(
+        ffmpegPath,
+        ['-y', '-hide_banner', '-loglevel', 'error', '-i', inFile, '-vn', '-ac', '1', '-ar', '48000',
+          '-c:a', 'libopus', '-b:a', '32k', '-application', 'voip', outFile],
+        { timeout: 30000, windowsHide: true },
+        (err) => (err ? reject(err) : resolve())
+      );
+    });
+    const out = fs.readFileSync(outFile);
+    // duração (segundos) a partir do ffmpeg não é trivial sem ffprobe; o Baileys calcula sozinho se possível
+    return out.length ? out : null;
+  } catch (err) {
+    console.error('[ptt] conversão ffmpeg falhou:', err?.message || err);
+    return null;
+  } finally {
+    for (const f of [inFile, outFile]) { try { fs.unlinkSync(f); } catch {} }
+  }
+}
 
 // Versão do Baileys carregada por ESTE processo (o painel/backend comparam com o package.json
 // para reiniciar uma ponte que ficou rodando código antigo depois de uma atualização).
@@ -1542,7 +1578,20 @@ const server = http.createServer(async (req, res) => {
         if (ptt) {
           await simulatePresence(target.jid, 'recording', 450);
         }
-        payload = { audio: buf, mimetype: ptt ? 'audio/ogg; codecs=opus' : mimetype, ptt };
+        let audioBuf = buf;
+        let audioMime = mimetype;
+        if (ptt) {
+          const converted = await convertToVoiceNote(buf);
+          if (converted) {
+            audioBuf = converted;
+            audioMime = 'audio/ogg; codecs=opus';
+          } else if (!/ogg/i.test(mimetype)) {
+            return sendJson(res, 500, { ok: false, error: 'Não consegui converter o áudio para Nota de Voz (ffmpeg indisponível). Rode "npm install" em backend/whatsapp_bridge.' });
+          } else {
+            audioMime = 'audio/ogg; codecs=opus';
+          }
+        }
+        payload = { audio: audioBuf, mimetype: audioMime, ptt };
       } else {
         payload = { document: buf, mimetype, fileName, caption };
       }
