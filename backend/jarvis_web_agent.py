@@ -142,6 +142,11 @@ _JS_EXTRAIR_ESTADO_PAGINA = r"""
     return false;
   });
   const captchaFrames = Array.from(document.querySelectorAll('iframe')).some((f) => {
+    // reCAPTCHA invisível (selo .grecaptcha-badge, iframe escondido ou sem tamanho) não é desafio para o usuário
+    if (f.closest('.grecaptcha-badge')) return false;
+    const rect = f.getBoundingClientRect();
+    const cs = window.getComputedStyle(f);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || rect.width < 40 || rect.height < 30) return false;
     const src = (f.getAttribute('src') || '').toLowerCase();
     const title = (f.getAttribute('title') || '').toLowerCase();
     return (
@@ -353,6 +358,12 @@ def _buscar_credencial_para_url(url: str) -> tuple[str, str, str] | None:
 _GOOGLE_LOGIN_COOLDOWN_S = 20.0
 _GOOGLE_LOGIN_ULTIMA_TENTATIVA: dict[str, float] = {}
 _GOOGLE_LOGIN_MOTIVO_PARADA: dict[str, str] = {}  # dominio -> captcha | segundo_fator (precisa do usuário)
+_ULTIMO_MOTIVO_LOGIN = ""  # motivo da última parada do login automático (vazio = sem problema)
+_AVISO_PARADA_LOGIN = {
+    "segundo_fator": " O login automático foi até a etapa do código de verificação (token). Digite o código no Chrome para concluir.",
+    "captcha": " Apareceu uma verificação anti-robô (CAPTCHA). Resolva no Chrome para concluir o login.",
+    "falhou": " Não consegui concluir o login automático (senha recusada ou tela diferente). Termine o login no Chrome.",
+}
 _RE_BOTAO_GOOGLE = re.compile(
     r"(entrar|continuar|acessar|login|fazer login|sign in|log in|continue|sign up|cadastrar).{0,30}google|^\s*google\s*$",
     re.IGNORECASE,
@@ -561,7 +572,8 @@ _RE_BOTAO_AVANCAR = re.compile(
 _RE_PAGINA_LOGIN = re.compile(r"login|entrar|acesso|acessar|sign.?in|auth|sso|signin", re.IGNORECASE)
 _RE_SEGUNDO_FATOR = re.compile(
     r"c[oó]digo de verifica|verification code|duas etapas|two-factor|autentica[cç][aã]o em dois|"
-    r"c[oó]digo enviado|enter the code|digite o c[oó]digo|token de seguran",
+    r"c[oó]digo enviado|enter the code|digite o c[oó]digo|token de seguran|"
+    r"informe seu token|token de \d+ d[ií]gitos|c[oó]digo de \d+ d[ií]gitos|c[oó]digo do aplicativo",
     re.IGNORECASE,
 )
 _SELETORES_CAMPO_USUARIO_FORTES = (
@@ -728,6 +740,8 @@ def _resolver_tela_google_sync(pg: Any, conta: str) -> bool:
 
 def _auto_login_google_se_cadastrado_sync(context: Any, page: Any) -> bool:
     """Se o site aberto está cadastrado com método google, clica em 'Entrar com Google' e escolhe a conta."""
+    global _ULTIMO_MOTIVO_LOGIN
+    _ULTIMO_MOTIVO_LOGIN = ""
     try:
         cad = _buscar_login_google_para_url(page.url or "")
         if not cad:
@@ -756,8 +770,9 @@ def _auto_login_google_se_cadastrado_sync(context: Any, page: Any) -> bool:
                     return False
                 resultado = _login_por_etapas_sync(context, nova, usr_cofre, pwd_cofre)
             logger.info("Login com senha do cofre em %s: %s", dominio, resultado)
-            if resultado in ("captcha", "segundo_fator"):
+            if resultado in ("captcha", "segundo_fator", "falhou"):
                 _GOOGLE_LOGIN_MOTIVO_PARADA[dominio] = resultado
+                _ULTIMO_MOTIVO_LOGIN = resultado
             return resultado == "ok"
         if metodo == "chrome":
             ok_chrome = _login_senhas_chrome_sync(context, page, seletor_clicavel)
@@ -1400,11 +1415,13 @@ def _abrir_navegador_chrome_jarvis_sync(url: str = "") -> dict[str, Any]:
                 url_atual = alvo_page.url or alvo_url
             except Exception:
                 url_atual = alvo_url
+            aviso_login = _AVISO_PARADA_LOGIN.get(_ULTIMO_MOTIVO_LOGIN, "")
             return {
                 "ok": True,
                 "total_abas": total,
                 "url": url_atual,
-                "mensagem": f"Chrome do JARVIS aberto em {url_atual} ({total} aba(s)).",
+                "login_pendente": _ULTIMO_MOTIVO_LOGIN,
+                "mensagem": f"Chrome do JARVIS aberto em {url_atual} ({total} aba(s)).{aviso_login}",
             }
         except Exception as e:
             if tentativa == 0:
