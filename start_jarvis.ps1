@@ -210,6 +210,12 @@ try {
         }
     }
 
+    # bin/ nao vai para o GitHub: baixa o servidor de voz automaticamente se faltar (outros PCs)
+    if (-not (Test-Path -LiteralPath $livekitExe -PathType Leaf)) {
+        try { & (Join-Path $agentDirectory 'garantir_livekit.ps1') }
+        catch { Write-Warning "Nao foi possivel baixar o servidor de voz LiveKit: $($_.Exception.Message)" }
+    }
+
     # 0. Inicia o Servidor LiveKit Local (em segundo plano, sem limite de minutos)
     if (Test-LiveKitServer) {
         Write-Host "[0/3] Servidor de Voz Local (LiveKit) já está ativo na porta 7880." -ForegroundColor Green

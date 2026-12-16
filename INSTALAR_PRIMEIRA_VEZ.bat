@@ -72,6 +72,10 @@ cd frontend
 call pnpm install
 cd ..
 
+:: 5b. Servidor de voz local (bin/ nao vai para o GitHub)
+echo [*] Garantindo servidor de voz local (LiveKit)...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0garantir_livekit.ps1"
+
 :: 6. Verificação do arquivo de Chaves (.env)
 if not exist ".env" (
     echo.
