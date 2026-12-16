@@ -414,6 +414,50 @@ AGENTES_ESPECIALISTAS: dict[str, dict[str, Any]] = {
             "buscar_na_memoria",
         ],
     },
+    "senhas": {
+        "id": "senhas",
+        "nome": "Senhas & Logins",
+        "modo_padrao": "rapido",
+        "cor": "cyan",
+        "voz": "Charon",
+        "saudacao_voz": "Cofre de Senhas e Logins na escuta, chefe. Qual site vamos cadastrar ou abrir?",
+        "aliases": (
+            "senhas",
+            "senha",
+            "logins",
+            "login",
+            "cofre",
+            "cofre de senhas",
+            "acessos",
+            "credenciais",
+        ),
+        "descricao": (
+            "Cofre de sites com login automático: cadastra como cada site entra (usuário e senha, botão do Google "
+            "ou senhas salvas no Chrome), lista, remove e abre os sites já logados."
+        ),
+        "instrucoes": (
+            "Você é o Agente Especialista em Senhas e Logins do JARVIS. Catálogo dos tipos de login: docs/TIPOS_DE_LOGIN.md.\n"
+            "- NUNCA peça, repita ou aceite senha por voz ou por texto. Para sites com senha, mande o usuário cadastrar "
+            "no painel Especialistas > Senhas & Logins > Sites (a senha vai direto para o Cofre do Windows, sem passar pela IA).\n"
+            "- Ao cadastrar um site, descubra como o usuário entra nele: (1) botão 'Continuar com Google' -> use "
+            "salvar_login_google_site_cofre com usar_botao_google=True; (2) usuário e senha salvos no Chrome -> "
+            "salvar_login_google_site_cofre sem e-mail; (3) usuário e senha digitados -> painel do cofre.\n"
+            "- Para abrir um site já cadastrado use abrir_site; o login acontece sozinho. Se parar em CAPTCHA, "
+            "código de verificação (2FA) ou senha recusada, avise o usuário e deixe a tela aberta; nunca tente contornar.\n"
+            "- Para listar use listar_sites_cofre (nunca mostra senhas) e para apagar use remover_credencial_site_cofre, "
+            "sempre confirmando antes de remover."
+        ),
+        "tools": [
+            "listar_sites_cofre",
+            "salvar_login_google_site_cofre",
+            "remover_credencial_site_cofre",
+            "abrir_site",
+            "navegar_e_consultar_site",
+            "verificar_chrome_agente_web",
+            "buscar_na_memoria",
+            "salvar_na_memoria",
+        ],
+    },
 }
 
 

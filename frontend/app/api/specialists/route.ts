@@ -42,6 +42,7 @@ export interface SpecialistSiteItem {
   instrucoes: string;
   usuario: string;
   tem_senha_cofre: boolean;
+  metodo_login?: 'senha' | 'google' | 'chrome';
   ativo: boolean;
   criado_em: string;
   atualizado_em: string;
@@ -86,6 +87,7 @@ const RESERVED_BUILTIN_IDS = new Set([
   'pesquisa',
   'marketing',
   'dev',
+  'senhas',
 ]);
 
 function readCustomAgents(): CustomAgentRecord[] {
@@ -609,9 +611,33 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: false, error: 'Informe uma URL válida para o site.' }, { status: 400 });
       }
 
+      const metodoLogin: 'senha' | 'google' | 'chrome' =
+        payload.metodo === 'google' || payload.metodo === 'chrome' ? payload.metodo : 'senha';
+
       let vaultMessage = '';
       let temSenhaCofre = false;
-      if (usuario && senha) {
+      if (metodoLogin !== 'senha') {
+        // Login sem senha guardada: botão do Google ou senhas salvas no Chrome
+        const credRes = await runKbPython<{ ok?: boolean; mensagem?: string }>([
+          'save_credential',
+          '--url',
+          url,
+          '--user',
+          usuario,
+          '--name',
+          nome || domain,
+          '--metodo',
+          metodoLogin,
+        ]);
+        if (!credRes.parsed?.ok) {
+          return NextResponse.json(
+            { ok: false, error: credRes.parsed?.mensagem || credRes.stderr || 'Falha ao cadastrar o login no Cofre.' },
+            { status: 500 }
+          );
+        }
+        vaultMessage = String(credRes.parsed.mensagem || 'Login cadastrado no Cofre.');
+        temSenhaCofre = true;
+      } else if (usuario && senha) {
         const credRes = await runKbPython<{ ok?: boolean; mensagem?: string }>(
           ['save_credential', '--url', url, '--user', usuario, '--name', nome || domain],
           senha
@@ -645,6 +671,7 @@ export async function POST(req: Request) {
         savedSite.instrucoes = instrucoes;
         if (usuario) savedSite.usuario = usuario;
         savedSite.tem_senha_cofre = temSenhaCofre;
+        savedSite.metodo_login = metodoLogin;
         savedSite.ativo = ativo;
         savedSite.atualizado_em = nowIso;
       } else {
@@ -656,6 +683,7 @@ export async function POST(req: Request) {
           instrucoes,
           usuario,
           tem_senha_cofre: temSenhaCofre,
+          metodo_login: metodoLogin,
           ativo,
           criado_em: nowIso,
           atualizado_em: nowIso,

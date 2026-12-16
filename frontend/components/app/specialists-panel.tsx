@@ -68,10 +68,13 @@ interface SiteItem {
   instrucoes: string;
   usuario: string;
   tem_senha_cofre: boolean;
+  metodo_login?: 'senha' | 'google' | 'chrome';
   ativo: boolean;
   criado_em: string;
   atualizado_em: string;
 }
+
+type SiteLoginMethod = 'senha' | 'google' | 'chrome';
 
 interface AgentBucket {
   cards: LearningCardItem[];
@@ -140,6 +143,7 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
   const [siteUser, setSiteUser] = useState('');
   const [sitePassword, setSitePassword] = useState('');
   const [showSitePassword, setShowSitePassword] = useState(false);
+  const [siteMethod, setSiteMethod] = useState<SiteLoginMethod>('senha');
 
   const specialistsList: SpecialistCatalogItem[] = mergeSpecialistsWithCustom(customAgents, false);
 
@@ -532,6 +536,7 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
     setSiteUser('');
     setSitePassword('');
     setShowSitePassword(false);
+    setSiteMethod('senha');
   };
 
   const openNewSiteForm = () => {
@@ -542,6 +547,7 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
     setSiteUser('');
     setSitePassword('');
     setShowSitePassword(false);
+    setSiteMethod('senha');
     setSiteFormOpen(true);
     setTab('sites');
   };
@@ -554,6 +560,7 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
     setSiteUser(site.usuario || '');
     setSitePassword('');
     setShowSitePassword(false);
+    setSiteMethod(site.metodo_login || 'senha');
     setSiteFormOpen(true);
     setTab('sites');
   };
@@ -576,7 +583,8 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
           url: siteUrl.trim(),
           instrucoes: siteInstructions.trim(),
           usuario: siteUser.trim(),
-          senha: sitePassword,
+          senha: siteMethod === 'senha' ? sitePassword : '',
+          metodo: siteMethod,
         }),
       });
       const data = await res.json();
@@ -1466,15 +1474,35 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
                         className="w-full rounded-lg border border-white/15 bg-black/60 px-2.5 py-1.5 text-xs text-white placeholder:text-white/40 focus:border-cyan-400/60 focus:outline-none resize-y"
                       />
 
+                      <label className="block space-y-1">
+                        <span className="text-[10px] text-white/60">Como você entra neste site?</span>
+                        <select
+                          value={siteMethod}
+                          onChange={(e) => setSiteMethod(e.target.value as SiteLoginMethod)}
+                          className="w-full rounded-lg border border-white/15 bg-black/60 px-2.5 py-1.5 text-xs text-white focus:border-cyan-400/60 focus:outline-none"
+                        >
+                          <option value="senha">Usuário/CPF e senha (guardo a senha no Cofre do Windows)</option>
+                          <option value="google">Botão &quot;Continuar com Google&quot; (não guarda senha)</option>
+                          <option value="chrome">Senha já salva no Chrome / Google (não guarda senha)</option>
+                        </select>
+                      </label>
+
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <input
-                          type="text"
-                          value={siteUser}
-                          onChange={(e) => setSiteUser(e.target.value)}
-                          placeholder="Login / E-mail / Usuário (opcional)"
-                          autoComplete="off"
-                          className="w-full rounded-lg border border-white/15 bg-black/60 px-2.5 py-1.5 text-xs text-white placeholder:text-white/40 focus:border-cyan-400/60 focus:outline-none"
-                        />
+                        {siteMethod !== 'chrome' && (
+                          <input
+                            type="text"
+                            value={siteUser}
+                            onChange={(e) => setSiteUser(e.target.value)}
+                            placeholder={
+                              siteMethod === 'google'
+                                ? 'E-mail da conta Google (opcional · vazio usa a 1ª conta do Chrome)'
+                                : 'Login / E-mail / Usuário (opcional)'
+                            }
+                            autoComplete="off"
+                            className="w-full rounded-lg border border-white/15 bg-black/60 px-2.5 py-1.5 text-xs text-white placeholder:text-white/40 focus:border-cyan-400/60 focus:outline-none"
+                          />
+                        )}
+                        {siteMethod === 'senha' && (
                         <div className="relative">
                           <input
                             type={showSitePassword ? 'text' : 'password'}
@@ -1496,6 +1524,7 @@ export function SpecialistsPanel({ isOpen = false, onClose }: SpecialistsPanelPr
                             {showSitePassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
                           </button>
                         </div>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

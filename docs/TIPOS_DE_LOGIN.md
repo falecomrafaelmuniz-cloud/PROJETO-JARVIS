@@ -10,6 +10,12 @@ Cooldown de 20 s por site. O JARVIS **para e avisa** em CAPTCHA, 2FA ou senha re
 | `google` | Site com botão "Continuar com Google" (Make) | `salvar_login_google_site_cofre` com `usar_botao_google=True` (ou com o e-mail da conta) | Aceita cookies, clica em Sign in e em Continue with Google, escolhe a conta no seletor |
 | `chrome` | Login e senha já salvos no Gerenciador de Senhas do Google | `salvar_login_google_site_cofre` sem e-mail | Clica em Entrar, deixa o Chrome preencher e confirma. Só funciona se a senha estiver salva para **aquele mesmo domínio** |
 
+## Onde cadastrar
+Painel **Especialistas > Senhas & Logins > Sites > Adicionar site**. Escolha "Como você entra neste site?"
+(usuário e senha / botão do Google / senha salva no Chrome). Para senha, ela vai direto ao Cofre do Windows pelo
+comando `jarvis_especialistas_kb.py save_credential` (stdin), sem passar pelo modelo. Por voz, o especialista
+`senhas` cadastra só os métodos sem senha (`google` e `chrome`) e lista/remove/abre os sites.
+
 ## Padrões observados (acrescentar um por site novo)
 
 | Site | Padrão | Observações |

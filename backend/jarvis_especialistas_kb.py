@@ -791,8 +791,9 @@ def _executar_cli() -> int:
 
     p_save = sub.add_parser("save_credential")
     p_save.add_argument("--url", required=True)
-    p_save.add_argument("--user", required=True)
+    p_save.add_argument("--user", default="")
     p_save.add_argument("--name", default="")
+    p_save.add_argument("--metodo", default="senha", choices=["senha", "google", "chrome"])
 
     p_del = sub.add_parser("delete_credential")
     p_del.add_argument("--url", required=True)
@@ -840,6 +841,17 @@ def _executar_cli() -> int:
         return 0
 
     import jarvis_web_agent
+
+    if args.cmd == "save_credential" and args.metodo in ("google", "chrome"):
+        # Sem senha: usa o botão do Google (conta opcional) ou as senhas salvas no Chrome
+        res = jarvis_web_agent.salvar_login_google_cofre(
+            site_ou_dominio=args.url,
+            conta_google=args.user if args.metodo == "google" else "",
+            apelido=args.name or args.url,
+            botao_google=args.metodo == "google",
+        )
+        print(json.dumps(res, ensure_ascii=False))
+        return 0 if res.get("ok") else 1
 
     if args.cmd == "save_credential":
         senha = sys.stdin.read().rstrip("\r\n")
