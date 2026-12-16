@@ -369,12 +369,35 @@ def salvar_login_google_cofre(
     conta_google: str,
     apelido: str = "",
 ) -> dict[str, Any]:
-    """Cadastra um site que usa 'Entrar com Google'. Não guarda senha: usa a sessão Google do Chrome do JARVIS."""
+    """Cadastra um site com login automático sem guardar senha.
+
+    - Com e-mail de conta Google: método "google" (clica em Entrar com Google e escolhe a conta).
+    - Sem e-mail: método "chrome" (usa o Gerenciador de Senhas do Google já salvo no Chrome do JARVIS).
+    """
     dominio = _normalizar_dominio(site_ou_dominio)
     conta = (conta_google or "").strip().lower()
-    if not dominio or "@" not in conta:
-        return {"ok": False, "mensagem": "Informe o site e o e-mail da conta Google que entra nele."}
+    if not dominio:
+        return {"ok": False, "mensagem": "Informe o site que deve entrar automaticamente."}
+    if conta and "@" not in conta:
+        return {"ok": False, "mensagem": "O e-mail da conta Google parece inválido."}
     indice = _carregar_indice_cofre()
+    if not conta:
+        indice[dominio] = {
+            "dominio": dominio,
+            "usuario": "(senha salva no Chrome)",
+            "apelido": (apelido or dominio).strip(),
+            "metodo": "chrome",
+            "atualizado_em": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        }
+        _salvar_indice_cofre(indice)
+        return {
+            "ok": True,
+            "dominio": dominio,
+            "mensagem": (
+                f"Site '{indice[dominio]['apelido']}' ({dominio}) cadastrado para usar o Gerenciador de Senhas do Google. "
+                "Quando o JARVIS abrir esse site, ele clica em Entrar, deixa o Chrome preencher login e senha e confirma."
+            ),
+        }
     indice[dominio] = {
         "dominio": dominio,
         "usuario": conta,
@@ -394,18 +417,88 @@ def salvar_login_google_cofre(
     }
 
 
-def _buscar_login_google_para_url(url: str) -> tuple[str, str] | None:
+def _buscar_login_google_para_url(url: str) -> tuple[str, str, str] | None:
+    """Retorna (dominio, conta_google, metodo) para sites cadastrados com método google ou chrome."""
     host = _normalizar_dominio(url)
     if not host:
         return None
     for dom_salvo, meta in _carregar_indice_cofre().items():
-        if meta.get("metodo") != "google":
+        metodo = meta.get("metodo")
+        if metodo not in ("google", "chrome"):
             continue
         if host == dom_salvo or host.endswith("." + dom_salvo):
-            conta = (meta.get("conta_google") or meta.get("usuario") or "").strip()
-            if conta:
-                return dom_salvo, conta
+            conta = (meta.get("conta_google") or "").strip() if metodo == "google" else ""
+            if metodo == "chrome" or conta:
+                return dom_salvo, conta, metodo
     return None
+
+
+def _clicar_entrar_sync(context: Any, page: Any, seletor: str) -> Any:
+    """Clica em 'Sign in/Entrar' (se existir) e devolve a aba onde a tela de login apareceu."""
+    entrar = page.locator(seletor).filter(has_text=_RE_BOTAO_ENTRAR).first
+    if entrar.count() == 0:
+        return None
+    antes = set(id(p) for p in context.pages)
+    entrar.click(timeout=5000)
+    time.sleep(2.0)
+    try:
+        page.wait_for_load_state("domcontentloaded", timeout=8000)
+    except Exception:
+        pass
+    for pg in list(context.pages):
+        if id(pg) not in antes and (pg.url or "").startswith("http"):
+            return pg
+    return page
+
+
+def _login_senhas_chrome_sync(context: Any, page: Any, seletor: str) -> bool:
+    """Usa o Gerenciador de Senhas do Google (autofill do Chrome): abre o login, deixa preencher e confirma."""
+    campo_senha = page.locator('input[type="password"]:visible').first
+    if campo_senha.count() == 0:
+        nova = _clicar_entrar_sync(context, page, seletor)
+        if nova is None:
+            return False  # sem tela de login: provavelmente já está logado
+        page = nova
+        for _ in range(6):
+            campo_senha = page.locator('input[type="password"]:visible').first
+            if campo_senha.count() > 0:
+                break
+            time.sleep(1.0)
+        if campo_senha.count() == 0:
+            return False
+
+    def _preenchido() -> bool:
+        try:
+            return bool(page.evaluate(_JS_EXTRAIR_ESTADO_PAGINA).get("hasAutofilledPassword"))
+        except Exception:
+            return False
+
+    ok = False
+    for _ in range(4):  # o Chrome costuma preencher sozinho ao carregar
+        if _preenchido():
+            ok = True
+            break
+        time.sleep(0.8)
+    if not ok:
+        # Alguns sites só preenchem após interação: foca o campo de usuário/senha e escolhe a 1ª sugestão do Chrome
+        for sel in ('input[type="email"]:visible', 'input[autocomplete="username"]:visible',
+                    'input[name*="user" i]:visible', 'input[type="text"]:visible', 'input[type="password"]:visible'):
+            try:
+                alvo = page.locator(sel).first
+                if alvo.count() == 0:
+                    continue
+                alvo.click(timeout=3000)
+                page.keyboard.press("ArrowDown")
+                page.keyboard.press("Enter")
+                time.sleep(1.0)
+                if _preenchido():
+                    ok = True
+                    break
+            except Exception:
+                continue
+    if not ok:
+        return False
+    return _tentar_submit_autofill_google_sync(page)
 
 
 def _senha_google_do_cofre(conta: str) -> str:
@@ -467,7 +560,7 @@ def _auto_login_google_se_cadastrado_sync(context: Any, page: Any) -> bool:
         cad = _buscar_login_google_para_url(page.url or "")
         if not cad:
             return False
-        dominio, conta = cad
+        dominio, conta, metodo = cad
         agora = time.monotonic()
         if agora - _GOOGLE_LOGIN_ULTIMA_TENTATIVA.get(dominio, -1e9) < _GOOGLE_LOGIN_COOLDOWN_S:
             return False
@@ -478,24 +571,17 @@ def _auto_login_google_se_cadastrado_sync(context: Any, page: Any) -> bool:
             pass
 
         seletor_clicavel = 'button, a, [role="button"], div[role="link"]'
+        if metodo == "chrome":
+            ok_chrome = _login_senhas_chrome_sync(context, page, seletor_clicavel)
+            logger.info("Login pelo Gerenciador de Senhas do Google em %s: %s", dominio, ok_chrome)
+            return ok_chrome
         botao = page.locator(seletor_clicavel).filter(has_text=_RE_BOTAO_GOOGLE).first
         if botao.count() == 0:
             # Página inicial do site (ex.: make.com): primeiro clica em "Sign in / Entrar" para chegar na tela de login
-            entrar = page.locator(seletor_clicavel).filter(has_text=_RE_BOTAO_ENTRAR).first
-            if entrar.count() == 0:
+            nova = _clicar_entrar_sync(context, page, seletor_clicavel)
+            if nova is None:
                 return False  # sem Sign in nem Google: provavelmente já está logado
-            paginas_antes_entrar = set(id(p) for p in context.pages)
-            entrar.click(timeout=5000)
-            time.sleep(2.0)
-            try:
-                page.wait_for_load_state("domcontentloaded", timeout=8000)
-            except Exception:
-                pass
-            # O login pode abrir em nova aba: passa a usar essa aba
-            for pg in list(context.pages):
-                if id(pg) not in paginas_antes_entrar and (pg.url or "").startswith("http"):
-                    page = pg
-                    break
+            page = nova
             botao = page.locator(seletor_clicavel).filter(has_text=_RE_BOTAO_GOOGLE).first
             for _ in range(5):  # a tela de login às vezes carrega o botão do Google com atraso
                 if botao.count() > 0:
