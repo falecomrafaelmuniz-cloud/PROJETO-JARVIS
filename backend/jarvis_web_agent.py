@@ -1,4 +1,4 @@
-"""
+﻿"""
 Agente de Navegação Web Autônomo do JARVIS (Fase 1 + Fase 2).
 
 Conecta ao Chrome compartilhado do JARVIS por CDP em 127.0.0.1:9222, usando
@@ -350,10 +350,16 @@ def _buscar_credencial_para_url(url: str) -> tuple[str, str, str] | None:
 # Login "Entrar com Google" automático (sites cadastrados no Cofre com método google)
 # ---------------------------------------------------------------------------
 
-_GOOGLE_LOGIN_COOLDOWN_S = 90.0
+_GOOGLE_LOGIN_COOLDOWN_S = 20.0
 _GOOGLE_LOGIN_ULTIMA_TENTATIVA: dict[str, float] = {}
 _RE_BOTAO_GOOGLE = re.compile(
     r"(entrar|continuar|acessar|login|fazer login|sign in|log in|continue|sign up|cadastrar).{0,30}google|^\s*google\s*$",
+    re.IGNORECASE,
+)
+
+
+_RE_BOTAO_ENTRAR = re.compile(
+    r"^\s*(sign in|log in|login|entrar|acessar|fazer login|sign in to your account)\s*$",
     re.IGNORECASE,
 )
 
@@ -471,9 +477,32 @@ def _auto_login_google_se_cadastrado_sync(context: Any, page: Any) -> bool:
         except Exception:
             pass
 
-        botao = page.locator('button, a, [role="button"], div[role="link"]').filter(has_text=_RE_BOTAO_GOOGLE).first
+        seletor_clicavel = 'button, a, [role="button"], div[role="link"]'
+        botao = page.locator(seletor_clicavel).filter(has_text=_RE_BOTAO_GOOGLE).first
         if botao.count() == 0:
-            return False  # sem botão Google visível: provavelmente já está logado
+            # Página inicial do site (ex.: make.com): primeiro clica em "Sign in / Entrar" para chegar na tela de login
+            entrar = page.locator(seletor_clicavel).filter(has_text=_RE_BOTAO_ENTRAR).first
+            if entrar.count() == 0:
+                return False  # sem Sign in nem Google: provavelmente já está logado
+            paginas_antes_entrar = set(id(p) for p in context.pages)
+            entrar.click(timeout=5000)
+            time.sleep(2.0)
+            try:
+                page.wait_for_load_state("domcontentloaded", timeout=8000)
+            except Exception:
+                pass
+            # O login pode abrir em nova aba: passa a usar essa aba
+            for pg in list(context.pages):
+                if id(pg) not in paginas_antes_entrar and (pg.url or "").startswith("http"):
+                    page = pg
+                    break
+            botao = page.locator(seletor_clicavel).filter(has_text=_RE_BOTAO_GOOGLE).first
+            for _ in range(5):  # a tela de login às vezes carrega o botão do Google com atraso
+                if botao.count() > 0:
+                    break
+                time.sleep(1.0)
+            if botao.count() == 0:
+                return False
         paginas_antes = set(id(p) for p in context.pages)
         botao.click(timeout=5000)
         time.sleep(2.5)
