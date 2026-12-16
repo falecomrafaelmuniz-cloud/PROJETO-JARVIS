@@ -230,6 +230,40 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, automations: filtered });
     }
 
+    if (action === 'whatsapp_run_now') {
+      const id = String(body.id || '').trim();
+      if (!tasks.some((t) => t.id === id && t.tipo === 'whatsapp_msg')) {
+        return NextResponse.json(
+          { ok: false, error: 'Mensagem agendada não encontrada.' },
+          { status: 404 }
+        );
+      }
+      const backendDir = path.resolve(process.cwd(), '..', 'backend');
+      const venvPython = path.resolve(process.cwd(), '..', '.venv', 'Scripts', 'python.exe');
+      const pythonBin = fs.existsSync(venvPython) ? venvPython : 'python';
+      const pyScript = [
+        'import json',
+        'from jarvis_automacoes import gerenciador_automacoes',
+        `res = gerenciador_automacoes.executar_agora(${JSON.stringify(id)})`,
+        'print(json.dumps({"ok": bool(res.get("ok")), "mensagem": str(res.get("mensagem") or "")}, ensure_ascii=False))',
+      ].join('\n');
+      try {
+        const { stdout } = await execFileAsync(pythonBin, ['-c', pyScript], {
+          cwd: backendDir,
+          timeout: 300000,
+          env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+        });
+        const lines = stdout.trim().split(/\r?\n/);
+        const parsed = JSON.parse(lines[lines.length - 1] || '{"ok":false}');
+        return NextResponse.json({ ...parsed, automations: readTasks() });
+      } catch (err) {
+        return NextResponse.json(
+          { ok: false, mensagem: `Falha ao enviar: ${String(err)}`, automations: readTasks() },
+          { status: 500 }
+        );
+      }
+    }
+
     if (action === 'whatsapp_create_or_update') {
       const id = String(body.id || '').trim();
       const payload = {

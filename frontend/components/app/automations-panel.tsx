@@ -154,6 +154,9 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
   const [wDiasSemana, setWDiasSemana] = useState<number[]>([]);
   const [wDiaMes, setWDiaMes] = useState(1);
   const [wIntervalo, setWIntervalo] = useState(1);
+  const [runFeedback, setRunFeedback] = useState<{ id: string; ok: boolean; msg: string } | null>(
+    null
+  );
   const [wBusca, setWBusca] = useState('');
   const [wResultados, setWResultados] = useState<
     Array<{ key: string; name: string; detail: string; isGroup: boolean }>
@@ -818,6 +821,29 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
 
   const handleRunNow = async (item: AutomationItem) => {
     setRunningId(item.id);
+    setRunFeedback(null);
+    if (item.tipo === WHATSAPP_TIPO) {
+      // Envio direto (não depende da sessão de voz) e com retorno imediato na tela
+      try {
+        const res = await fetch('/api/automations', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'whatsapp_run_now', id: item.id }),
+        });
+        const json = await res.json();
+        if (Array.isArray(json.automations)) setAutomations(json.automations);
+        setRunFeedback({
+          id: item.id,
+          ok: Boolean(json.ok),
+          msg: json.mensagem || json.error || 'Sem resposta do envio.',
+        });
+      } catch (err) {
+        setRunFeedback({ id: item.id, ok: false, msg: `Falha ao enviar: ${String(err)}` });
+      } finally {
+        setRunningId(null);
+      }
+      return;
+    }
     try {
       const data = new TextEncoder().encode(
         JSON.stringify({
@@ -2125,6 +2151,19 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
                     )}
                   >
                     {resText}
+                  </div>
+                )}
+
+                {runFeedback?.id === item.id && (
+                  <div
+                    className={cn(
+                      'mt-1.5 rounded-lg border px-2.5 py-1.5 text-[10px]',
+                      runFeedback.ok
+                        ? 'border-emerald-500/30 bg-emerald-950/30 text-emerald-200'
+                        : 'border-rose-500/35 bg-rose-950/35 text-rose-200'
+                    )}
+                  >
+                    {runFeedback.msg}
                   </div>
                 )}
 
