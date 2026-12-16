@@ -137,8 +137,10 @@ class WhatsAppBaseToolsMixin:
         description=(
             "Envia uma FOTO, PRINT, IMAGEM, PDF ou qualquer ARQUIVO no WhatsApp em segundo plano para um contato por NOME ou NÚMERO. "
             "Se o usuário citar 'último print', 'última foto', 'último download' ou o nome do arquivo, passe em `arquivo`. "
-            "Se o usuário não disser qual arquivo/foto enviar (ex.: 'manda uma foto pro Rafael'), passe arquivo='' que o sistema abre "
-            "o seletor nativo do Windows na tela para escolher em 1 clique e enviar imediatamente."
+            "Se o usuário NÃO citar um nome de arquivo específico (ex.: 'manda um arquivo pro Rafael', 'manda isso pro fulano'), "
+            "passe arquivo='' (NUNCA invente nome): o sistema usa o arquivo que o usuário está apontando com o mouse ou deixou clicado "
+            "no Explorador de Arquivos e, se não houver nenhum, abre o seletor nativo do Windows na tela para escolher em 1 clique e enviar. "
+            "Se o usuário disser 'esse que selecionei/cliquei/estou apontando', passe arquivo='selecionado'."
         )
     )
     async def enviar_arquivo_whatsapp(

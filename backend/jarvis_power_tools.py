@@ -765,10 +765,14 @@ def _selecionar_arquivo_dialogo_windows(tipo: str = "arquivo") -> str:
         "$d = New-Object System.Windows.Forms.OpenFileDialog; "
         f"$d.Title = '{titulo}'; "
         f"$d.Filter = '{filtro}'; "
+        "$dl = Join-Path $env:USERPROFILE 'Downloads'; "
+        "if (Test-Path $dl) { $d.InitialDirectory = $dl }; "
+        "$d.RestoreDirectory = $true; "
         "$f = New-Object System.Windows.Forms.Form; "
         "$f.TopMost = $true; $f.StartPosition = 'CenterScreen'; "
         "$f.Size = New-Object System.Drawing.Size(1,1); "
         "$f.FormBorderStyle = 'None'; $f.ShowInTaskbar = $false; $f.Opacity = 0; "
+        "try { [System.Windows.Forms.SendKeys]::SendWait('%') } catch {}; "
         "$f.Show(); $f.Activate(); $f.BringToFront(); "
         "$res = $d.ShowDialog($f); $f.Close(); $f.Dispose(); "
         "if ($res -eq [System.Windows.Forms.DialogResult]::OK) { "
@@ -787,6 +791,87 @@ def _selecionar_arquivo_dialogo_windows(tipo: str = "arquivo") -> str:
         return (proc.stdout or "").strip()
     except Exception:
         return ""
+
+
+_PS_ARQUIVO_EXPLORADOR = r"""
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, WindowsBase
+$fg = __FG__
+$shell = New-Object -ComObject Shell.Application
+$hover = ''
+try {
+  $pt = [System.Windows.Forms.Cursor]::Position
+  $el = [System.Windows.Automation.AutomationElement]::FromPoint((New-Object System.Windows.Point([double]$pt.X, [double]$pt.Y)))
+  $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+  $nome = $null; $top = 0; $cur = $el; $i = 0
+  while ($cur -ne $null -and $i -lt 40) {
+    $t = $cur.Current.ControlType.ProgrammaticName
+    if (-not $nome -and ($t -eq 'ControlType.ListItem' -or $t -eq 'ControlType.DataItem')) { $nome = $cur.Current.Name }
+    if ($cur.Current.ClassName -eq 'CabinetWClass') { $top = [int64]$cur.Current.NativeWindowHandle; break }
+    $cur = $walker.GetParent($cur); $i++
+  }
+  if ($nome -and $top) {
+    foreach ($w in $shell.Windows()) {
+      try {
+        if ([int64]$w.HWND -eq $top) {
+          $it = $w.Document.Folder.Items() | Where-Object { $_.Name -eq $nome } | Select-Object -First 1
+          if ($it -and -not $it.IsFolder) { $hover = $it.Path }
+        }
+      } catch {}
+    }
+  }
+} catch {}
+$prio = @(); $outros = @()
+try {
+  foreach ($w in $shell.Windows()) {
+    try {
+      $sel = @($w.Document.SelectedItems() | Where-Object { -not $_.IsFolder } | ForEach-Object { $_.Path } | Where-Object { $_ })
+      if ($sel.Count -gt 0) { if ([int64]$w.HWND -eq $fg) { $prio += $sel } else { $outros += $sel } }
+    } catch {}
+  }
+} catch {}
+@{ hover = $hover; prio = @($prio); outros = @($outros) } | ConvertTo-Json -Compress
+"""
+
+
+def _obter_arquivo_do_explorador(aceitar_qualquer_janela: bool = False) -> str:
+    """Arquivo sob o mouse no Explorer; senao o clicado (selecionado) na janela do Explorer em foco.
+
+    Com aceitar_qualquer_janela=True aceita tambem a selecao de outra janela do Explorer aberta.
+    """
+    try:
+        import ctypes
+
+        fg = int(ctypes.windll.user32.GetForegroundWindow())
+    except Exception:
+        fg = 0
+    script = _PS_ARQUIVO_EXPLORADOR.replace("__FG__", str(fg))
+    try:
+        proc = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-STA", "-Command", script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            creationflags=0x08000000,
+        )
+        dados = json.loads((proc.stdout or "").strip() or "{}")
+    except Exception:
+        return ""
+    candidatos: list[str] = []
+    hover = dados.get("hover") or ""
+    if hover:
+        candidatos.append(hover)
+    for chave in ("prio", "outros") if aceitar_qualquer_janela else ("prio",):
+        valor = dados.get(chave) or []
+        if isinstance(valor, str):
+            valor = [valor]
+        candidatos.extend(str(v) for v in valor if v)
+    for c in candidatos:
+        if os.path.isfile(c):
+            return c
+    return ""
 
 
 def _localizar_arquivo_para_whatsapp(caminho_ou_nome: str, tipo: str = "arquivo") -> str:
@@ -908,7 +993,25 @@ def enviar_arquivo_whatsapp_automatico(
             f"({url_base}/qr) para você escanear uma única vez pelo celular."
         )
 
-    caminho = _localizar_arquivo_para_whatsapp(caminho_ou_nome, tipo=tipo)
+    caminho = ""
+    bruto = (caminho_ou_nome or "").strip().strip('"').strip("'")
+    if bruto and os.path.isfile(bruto):
+        caminho = bruto
+    elif not ptt:
+        norm = _normalizar_texto(bruto)
+        genericos = {"arquivo", "arquivos", "foto", "fotos", "imagem", "documento", "um arquivo", "uma foto", "uma imagem", "um documento"}
+        palavras_selecao = {"esse", "este", "aquele", "aquela", "isso", "mouse", "cursor"}
+        prefixos_selecao = ("seleciona", "clicad", "apontad")
+        tokens_norm = norm.split()
+        pede_selecao = any(t in palavras_selecao or t.startswith(prefixos_selecao) for t in tokens_norm)
+        vago = (not norm) or norm in genericos or pede_selecao
+        if vago:
+            # Sem nome de arquivo: usa o que esta sob o mouse / clicado no Explorer; se nada, abre o seletor.
+            caminho = _obter_arquivo_do_explorador(aceitar_qualquer_janela=pede_selecao)
+        else:
+            caminho = _localizar_arquivo_para_whatsapp(bruto, tipo=tipo)
+    else:
+        caminho = _localizar_arquivo_para_whatsapp(bruto, tipo=tipo)
     if not caminho:
         caminho = _selecionar_arquivo_dialogo_windows(tipo=tipo)
         if not caminho or not os.path.isfile(caminho):
