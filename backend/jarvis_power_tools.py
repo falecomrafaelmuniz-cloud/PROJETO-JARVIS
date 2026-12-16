@@ -1006,8 +1006,9 @@ def enviar_arquivo_whatsapp_automatico(
         pede_selecao = any(t in palavras_selecao or t.startswith(prefixos_selecao) for t in tokens_norm)
         vago = (not norm) or norm in genericos or pede_selecao
         if vago:
-            # Sem nome de arquivo: usa o que esta sob o mouse / clicado no Explorer; se nada, abre o seletor.
-            caminho = _obter_arquivo_do_explorador(aceitar_qualquer_janela=pede_selecao)
+            # Sem nome de arquivo: a PRIMEIRA coisa e abrir o seletor (Explorer) na tela.
+            # So le o arquivo apontado/clicado antes se o usuario disse "esse/selecionado/apontando".
+            caminho = _obter_arquivo_do_explorador(aceitar_qualquer_janela=True) if pede_selecao else ""
         else:
             caminho = _localizar_arquivo_para_whatsapp(bruto, tipo=tipo)
     else:
