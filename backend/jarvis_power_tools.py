@@ -610,7 +610,7 @@ def _ensure_whatsapp_bridge(instancia: str = "pessoal") -> tuple[bool, dict[str,
     node_modules = os.path.join(bridge_dir, "node_modules")
     faltando = not all(
         os.path.isdir(os.path.join(node_modules, *p.split("/")))
-        for p in ("@whiskeysockets/baileys", "qrcode", "pino", "ffmpeg-static")
+        for p in ("@whiskeysockets/baileys", "qrcode", "pino", "ffmpeg-static", "audio-decode")
     ) or _baileys_desatualizado(bridge_dir)
     if faltando:
         try:
