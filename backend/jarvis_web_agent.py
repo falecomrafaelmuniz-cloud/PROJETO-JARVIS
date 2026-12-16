@@ -434,13 +434,57 @@ def _buscar_login_google_para_url(url: str) -> tuple[str, str, str] | None:
     return None
 
 
+_RE_BOTAO_COOKIES = re.compile(
+    r"^\s*(accept all( cookies)?|allow all( cookies)?|accept|i agree|agree|got it|aceitar( todos)?( os cookies)?|"
+    r"permitir todos|concordo|entendi|ok)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _fechar_banner_cookies_sync(page: Any) -> bool:
+    """Aceita banners de cookies (OneTrust etc.) que cobrem a página e bloqueiam cliques."""
+    try:
+        for sel in ("#onetrust-accept-btn-handler", "#accept-recommended-btn-handler",
+                    "button#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll"):
+            btn = page.locator(f"{sel}:visible").first
+            if btn.count() > 0:
+                btn.click(timeout=3000)
+                time.sleep(0.8)
+                return True
+        btn = page.locator('button:visible, [role="button"]:visible').filter(has_text=_RE_BOTAO_COOKIES).first
+        if btn.count() > 0:
+            btn.click(timeout=3000)
+            time.sleep(0.8)
+            return True
+    except Exception as e:
+        logger.debug("Banner de cookies: %s", e)
+    return False
+
+
+def _clicar_robusto_sync(page: Any, alvo: Any) -> None:
+    """Clica; se algo cobrir o botão (banner/overlay), tenta fechar cookies e por fim força o clique."""
+    try:
+        alvo.click(timeout=4000)
+        return
+    except Exception:
+        pass
+    _fechar_banner_cookies_sync(page)
+    try:
+        alvo.click(timeout=3000)
+        return
+    except Exception:
+        pass
+    alvo.click(timeout=3000, force=True)
+
+
 def _clicar_entrar_sync(context: Any, page: Any, seletor: str) -> Any:
     """Clica em 'Sign in/Entrar' (se existir) e devolve a aba onde a tela de login apareceu."""
+    _fechar_banner_cookies_sync(page)
     entrar = page.locator(seletor).filter(has_text=_RE_BOTAO_ENTRAR).first
     if entrar.count() == 0:
         return None
     antes = set(id(p) for p in context.pages)
-    entrar.click(timeout=5000)
+    _clicar_robusto_sync(page, entrar)
     time.sleep(2.0)
     try:
         page.wait_for_load_state("domcontentloaded", timeout=8000)
@@ -594,7 +638,7 @@ def _auto_login_google_se_cadastrado_sync(context: Any, page: Any) -> bool:
             if botao.count() == 0:
                 return False
         paginas_antes = set(id(p) for p in context.pages)
-        botao.click(timeout=5000)
+        _clicar_robusto_sync(page, botao)
         time.sleep(2.5)
 
         # A tela do Google pode abrir em popup, nova aba ou na mesma aba
