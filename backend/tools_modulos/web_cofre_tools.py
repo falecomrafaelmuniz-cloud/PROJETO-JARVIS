@@ -91,7 +91,9 @@ class WebCofreToolsMixin:
         description=(
             "Salva com criptografia nativa no Gerenciador de Credenciais do Windows (keyring) o login e a senha "
             "de um site para que o Agente Web CDP faça login automático sem nunca expor a senha ao modelo de IA "
-            "nem gravá-la em arquivos de texto ou Git. NUNCA repita a senha em voz alta nem no texto de resposta."
+            "nem gravá-la em arquivos de texto ou Git. NUNCA repita a senha em voz alta nem no texto de resposta. "
+            "Ao abrir o site, o JARVIS entra sozinho, inclusive quando o login é em duas telas (CPF/e-mail e depois senha); "
+            "para em CAPTCHA, 2FA ou senha recusada."
         )
     )
     async def salvar_credencial_site_cofre(

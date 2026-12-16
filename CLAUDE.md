@@ -13,6 +13,10 @@ Sempre que qualquer melhoria, correção ou nova funcionalidade for implementada
    - Ao finalizar e validar a melhoria, execute `git add`, `git commit -m "<tipo>: <descrição clara>"` e `git push origin main` automaticamente.
    - Informe ao usuário o commit enviado e o número da nova versão (`v3.0.<contagem_de_commits>`).
 
+## Cofre de Sites e Login Automático
+- Tipos de login já mapeados (senha, botão Google, senhas do Chrome; Make, Clear, gov.br) e como cadastrar cada um: `docs/TIPOS_DE_LOGIN.md`. Ao descobrir um padrão novo, acrescente lá e no motor `_login_por_etapas_sync` em `backend/jarvis_web_agent.py`.
+- NUNCA passe senhas pelo chat/voz/modelo: cadastro pelo painel de sites ou pela ferramenta do cofre, que grava no Gerenciador de Credenciais do Windows.
+
 ## Regra de Entrada do JARVIS (Modo Clássico Maximizado)
 - Sempre que o JARVIS iniciar (tanto no Electron em `frontend/desktop/main.cjs` quanto na interface web em `frontend/components/app/session-view.tsx`), a regra obrigatória de entrada é abrir em **Modo Clássico** (`isOrbMode = false`) com a janela **maximizada pegando toda a tela**.
 - O usuário pode alternar manualmente para o Modo Orb ou restaurar a janela durante o uso, mas ao abrir novamente o sistema sempre retorna em Modo Clássico maximizado.

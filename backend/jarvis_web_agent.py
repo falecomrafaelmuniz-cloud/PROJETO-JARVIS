@@ -352,6 +352,7 @@ def _buscar_credencial_para_url(url: str) -> tuple[str, str, str] | None:
 
 _GOOGLE_LOGIN_COOLDOWN_S = 20.0
 _GOOGLE_LOGIN_ULTIMA_TENTATIVA: dict[str, float] = {}
+_GOOGLE_LOGIN_MOTIVO_PARADA: dict[str, str] = {}  # dominio -> captcha | segundo_fator (precisa do usuário)
 _RE_BOTAO_GOOGLE = re.compile(
     r"(entrar|continuar|acessar|login|fazer login|sign in|log in|continue|sign up|cadastrar).{0,30}google|^\s*google\s*$",
     re.IGNORECASE,
@@ -424,10 +425,12 @@ def _buscar_login_google_para_url(url: str) -> tuple[str, str, str] | None:
     if not host:
         return None
     for dom_salvo, meta in _carregar_indice_cofre().items():
-        metodo = meta.get("metodo")
-        if metodo not in ("google", "chrome"):
+        metodo = meta.get("metodo") or "senha"  # cadastros antigos (usuário + senha no cofre do Windows)
+        if metodo not in ("google", "chrome", "senha"):
             continue
         if host == dom_salvo or host.endswith("." + dom_salvo):
+            if metodo == "senha":
+                return dom_salvo, (meta.get("usuario") or "").strip(), "senha"
             conta = (meta.get("conta_google") or "").strip() if metodo == "google" else ""
             if metodo == "chrome" or conta:
                 return dom_salvo, conta, metodo
@@ -435,7 +438,7 @@ def _buscar_login_google_para_url(url: str) -> tuple[str, str, str] | None:
 
 
 _RE_BOTAO_COOKIES = re.compile(
-    r"^\s*(accept all( cookies)?|allow all( cookies)?|accept|i agree|agree|got it|aceitar( todos)?( os cookies)?|"
+    r"^\s*(accept all( cookies)?|allow all( cookies)?|accept|i agree|agree|got it|aceitar( todos)?( os)?( cookies)?|"
     r"permitir todos|concordo|entendi|ok)\s*$",
     re.IGNORECASE,
 )
@@ -546,6 +549,127 @@ def _login_senhas_chrome_sync(context: Any, page: Any, seletor: str) -> bool:
     return _tentar_submit_autofill_google_sync(page)
 
 
+# ---------------------------------------------------------------------------
+# Motor de login por etapas (senha do cofre do Windows): CPF/e-mail numa tela, senha em outra
+# Padrões já vistos: ver docs/TIPOS_DE_LOGIN.md
+# ---------------------------------------------------------------------------
+
+_RE_BOTAO_AVANCAR = re.compile(
+    r"^\s*(acessar|continuar|continue|pr[oó]ximo|avan[cç]ar|next|entrar|login|sign in|prosseguir|confirmar|enviar)\s*$",
+    re.IGNORECASE,
+)
+_RE_PAGINA_LOGIN = re.compile(r"login|entrar|acesso|acessar|sign.?in|auth|sso|signin", re.IGNORECASE)
+_RE_SEGUNDO_FATOR = re.compile(
+    r"c[oó]digo de verifica|verification code|duas etapas|two-factor|autentica[cç][aã]o em dois|"
+    r"c[oó]digo enviado|enter the code|digite o c[oó]digo|token de seguran",
+    re.IGNORECASE,
+)
+_SELETORES_CAMPO_USUARIO_FORTES = (
+    'input[autocomplete="username"]:visible',
+    'input[type="email"]:visible',
+    'input[type="tel"]:visible',
+    'input[name*="cpf" i]:visible',
+    'input[placeholder*="cpf" i]:visible',
+    'input[name*="user" i]:visible',
+    'input[name*="login" i]:visible',
+    'input[name*="email" i]:visible',
+    'input[placeholder*="e-mail" i]:visible',
+    'input[placeholder*="email" i]:visible',
+    'input[placeholder*="usuário" i]:visible',
+    'input[inputmode="numeric"]:visible',
+)
+
+
+def _clicar_avancar_sync(page: Any, campo: Any = None) -> None:
+    """Clica no botão de avançar/entrar da etapa atual; sem botão, aperta Enter no campo."""
+    for seletor in ('button[type="submit"]:visible', 'input[type="submit"]:visible'):
+        try:
+            btn = page.locator(seletor).first
+            if btn.count() > 0 and btn.is_enabled():
+                _clicar_robusto_sync(page, btn)
+                return
+        except Exception:
+            continue
+    try:
+        btn = page.locator('button:visible, [role="button"]:visible').filter(has_text=_RE_BOTAO_AVANCAR).first
+        if btn.count() > 0:
+            _clicar_robusto_sync(page, btn)
+            return
+    except Exception:
+        pass
+    if campo is not None:
+        campo.press("Enter")
+
+
+def _achar_campo_usuario_sync(page: Any) -> Any:
+    for sel in _SELETORES_CAMPO_USUARIO_FORTES:
+        try:
+            loc = page.locator(sel).first
+            if loc.count() > 0:
+                return loc
+        except Exception:
+            continue
+    # Campo de texto genérico só em página que parece de login (evita digitar o CPF em busca de site já logado)
+    try:
+        if _RE_PAGINA_LOGIN.search(f"{page.url} {page.title()}"):
+            loc = page.locator('input[type="text"]:visible').first
+            if loc.count() > 0:
+                return loc
+    except Exception:
+        pass
+    return None
+
+
+def _login_por_etapas_sync(context: Any, page: Any, usuario: str, senha: str) -> str:
+    """Faz login em 1 ou 2 telas. Retorna: ok | sem_login | captcha | segundo_fator | falhou."""
+    usuario_enviado = False
+    senha_enviada = False
+    for _ in range(7):
+        _fechar_banner_cookies_sync(page)
+        try:
+            estado = page.evaluate(_JS_EXTRAIR_ESTADO_PAGINA)
+        except Exception:
+            time.sleep(1.0)
+            continue
+        if estado.get("hasCaptcha"):
+            return "captcha"
+
+        campo_senha = page.locator('input[type="password"]:visible').first
+        if campo_senha.count() > 0:
+            if senha_enviada:
+                return "falhou"  # a tela de senha voltou: senha recusada, não insiste
+            if not usuario_enviado:  # senha e usuário na mesma tela
+                campo_user = _achar_campo_usuario_sync(page)
+                if campo_user is not None:
+                    campo_user.click(timeout=4000)
+                    campo_user.fill(usuario, timeout=5000)
+                    usuario_enviado = True
+            campo_senha.click(timeout=4000)
+            campo_senha.fill(senha, timeout=5000)
+            _clicar_avancar_sync(page, campo_senha)
+            senha_enviada = True
+            time.sleep(3.0)
+            continue
+
+        if senha_enviada:
+            texto = (estado.get("text") or "")[:1500]
+            return "segundo_fator" if _RE_SEGUNDO_FATOR.search(texto) else "ok"
+
+        if not usuario_enviado:
+            campo_user = _achar_campo_usuario_sync(page)
+            if campo_user is not None:
+                campo_user.click(timeout=4000)
+                campo_user.fill(usuario, timeout=5000)
+                time.sleep(0.4)
+                _clicar_avancar_sync(page, campo_user)
+                usuario_enviado = True
+                time.sleep(2.5)
+                continue
+            return "sem_login"  # nenhum campo de login: provavelmente já está logado
+        time.sleep(1.5)  # aguardando a tela da senha carregar
+    return "falhou"
+
+
 def _senha_google_do_cofre(conta: str) -> str:
     """Senha da conta Google, só se o usuário a cadastrou no cofre para accounts.google.com (opcional)."""
     try:
@@ -619,6 +743,22 @@ def _auto_login_google_se_cadastrado_sync(context: Any, page: Any) -> bool:
             pass
 
         seletor_clicavel = 'button, a, [role="button"], div[role="link"]'
+        if metodo == "senha":
+            cred = _buscar_credencial_para_url(page.url or "")
+            if not cred:
+                return False
+            _, usr_cofre, pwd_cofre = cred
+            resultado = _login_por_etapas_sync(context, page, usr_cofre, pwd_cofre)
+            if resultado == "sem_login":
+                # Página inicial (ex.: botão Sign in/Entrar): abre a tela de login e tenta de novo
+                nova = _clicar_entrar_sync(context, page, seletor_clicavel)
+                if nova is None:
+                    return False
+                resultado = _login_por_etapas_sync(context, nova, usr_cofre, pwd_cofre)
+            logger.info("Login com senha do cofre em %s: %s", dominio, resultado)
+            if resultado in ("captcha", "segundo_fator"):
+                _GOOGLE_LOGIN_MOTIVO_PARADA[dominio] = resultado
+            return resultado == "ok"
         if metodo == "chrome":
             ok_chrome = _login_senhas_chrome_sync(context, page, seletor_clicavel)
             logger.info("Login pelo Gerenciador de Senhas do Google em %s: %s", dominio, ok_chrome)
