@@ -28,6 +28,9 @@ async function isBridgeUp(baseUrl: string): Promise<boolean> {
 }
 
 let lastBridgeError = '';
+let installError = '';
+let installErrorAt = 0;
+const startFailures = new Map<string, { at: number; error: string }>();
 let installing: Promise<string> | null = null;
 
 // Instala as dependências da ponte (node_modules não vai ao GitHub). Retorna '' se OK, ou a mensagem de erro.
@@ -69,12 +72,22 @@ async function ensureBridge(rawInstance?: string | null): Promise<{ up: boolean;
   const nm = path.join(bridgeDir, 'node_modules');
   const depsOk = ['@whiskeysockets/baileys', 'qrcode', 'pino'].every((p) => fs.existsSync(path.join(nm, ...p.split('/'))));
   if (!depsOk) {
-    const err = await installBridgeDeps(bridgeDir);
-    if (err) {
-      lastBridgeError = err;
-      return { up: false, baseUrl: cfg.baseUrl, error: err };
+    // Instala em segundo plano (não trava a requisição); o painel mostra o andamento.
+    if (!installing) {
+      if (installError && Date.now() - installErrorAt < 60000) {
+        return { up: false, baseUrl: cfg.baseUrl, error: installError };
+      }
+      installError = '';
+      void installBridgeDeps(bridgeDir).then((err) => { installError = err; installErrorAt = Date.now(); });
     }
+    return {
+      up: false,
+      baseUrl: cfg.baseUrl,
+      error: installError || 'Instalando componentes do WhatsApp (só na primeira vez, pode levar 1 a 2 minutos)...',
+    };
   }
+  const recent = startFailures.get(cfg.instance);
+  if (recent && Date.now() - recent.at < 30000) return { up: false, baseUrl: cfg.baseUrl, error: recent.error };
 
   const logPath = path.join(bridgeDir, `bridge_${cfg.instance}.log`);
   try {
@@ -109,6 +122,7 @@ async function ensureBridge(rawInstance?: string | null): Promise<{ up: boolean;
   try { tail = fs.readFileSync(logPath, 'utf8').trim().slice(-300); } catch {}
   const error = `A ponte do WhatsApp não iniciou.${tail ? ' Log: ' + tail : ''} Verifique se o Node.js é v22.5 ou superior (node -v).`;
   lastBridgeError = error;
+  startFailures.set(cfg.instance, { at: Date.now(), error });
   return { up: false, baseUrl: cfg.baseUrl, error };
 }
 
