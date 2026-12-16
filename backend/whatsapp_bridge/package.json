@@ -5,7 +5,7 @@
   "type": "module",
   "main": "server.mjs",
   "dependencies": {
-    "@whiskeysockets/baileys": "^6.7.16",
+    "@whiskeysockets/baileys": "^7.2.3",
     "pino": "^9.6.0",
     "qrcode": "^1.5.4"
   }
