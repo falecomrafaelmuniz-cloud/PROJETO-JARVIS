@@ -116,7 +116,10 @@ export async function POST(req: Request) {
     const metodo: LoginMethod =
       payload.metodo === 'google' || payload.metodo === 'chrome' ? payload.metodo : 'senha';
 
-    if (metodo === 'senha' && (!usuario || !senha)) {
+    const editando = String(payload.editando || '').trim();
+
+    // Ao editar, senha vazia mantém a senha atual guardada no Cofre do Windows
+    if (metodo === 'senha' && (!usuario || (!senha && !editando))) {
       return NextResponse.json(
         { ok: false, error: 'Para entrar com senha, informe o usuário/CPF e a senha.' },
         { status: 400 }
@@ -124,6 +127,7 @@ export async function POST(req: Request) {
     }
 
     const args = ['save_credential', '--url', url, '--user', usuario, '--name', nome, '--metodo', metodo];
+    if (editando) args.push('--editando', editando);
     const res = await runCofrePython(args, metodo === 'senha' ? senha : undefined);
     if (!res.parsed?.ok) {
       return NextResponse.json(

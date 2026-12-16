@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Check,
+  Edit3,
   ExternalLink,
   Eye,
   EyeOff,
@@ -64,6 +65,7 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
   const [status, setStatus] = useState<{ text: string; error: boolean } | null>(null);
 
   const [formOpen, setFormOpen] = useState(false);
+  const [editando, setEditando] = useState<string | null>(null);
   const [nome, setNome] = useState('');
   const [url, setUrl] = useState('');
   const [metodo, setMetodo] = useState<LoginMethod>('senha');
@@ -97,8 +99,21 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
     if (isOpen) void load();
   }, [isOpen, load]);
 
+  const openEdit = (item: CofreItem) => {
+    const m: LoginMethod = item.metodo || 'senha';
+    setEditando(item.dominio);
+    setNome(item.apelido || '');
+    setUrl(item.url || item.dominio);
+    setMetodo(m);
+    setUsuario(m === 'senha' ? item.usuario || '' : '');
+    setSenha('');
+    setShowSenha(false);
+    setFormOpen(true);
+  };
+
   const resetForm = () => {
     setFormOpen(false);
+    setEditando(null);
     setNome('');
     setUrl('');
     setMetodo('senha');
@@ -122,7 +137,7 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
       flash('Informe o endereço do site.', true);
       return;
     }
-    if (metodo === 'senha' && (!usuario.trim() || !senha)) {
+    if (metodo === 'senha' && (!usuario.trim() || (!senha && !editando))) {
       flash('Para entrar com senha, informe o usuário/CPF e a senha.', true);
       return;
     }
@@ -135,6 +150,7 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
         metodo,
         usuario: usuario.trim(),
         senha: metodo === 'senha' ? senha : '',
+        editando: editando || undefined,
       });
       if (!ok) {
         flash(data?.error || 'Falha ao salvar.', true);
@@ -248,7 +264,9 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
           {formOpen && (
             <div className="space-y-2.5 rounded-xl border border-emerald-400/35 bg-zinc-950/90 p-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-emerald-200">Cadastrar site</span>
+                <span className="text-xs font-semibold text-emerald-200">
+                  {editando ? 'Editar site' : 'Cadastrar site'}
+                </span>
                 <button type="button" onClick={resetForm} className="text-white/50 hover:text-white cursor-pointer">
                   <X className="size-4" />
                 </button>
@@ -307,7 +325,7 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
                         type={showSenha ? 'text' : 'password'}
                         value={senha}
                         onChange={(e) => setSenha(e.target.value)}
-                        placeholder="Senha"
+                        placeholder={editando ? 'Nova senha (vazio mantém a atual)' : 'Senha'}
                         autoComplete="new-password"
                         className="w-full rounded-lg border border-white/15 bg-black/60 px-2.5 py-1.5 pr-8 text-xs text-white placeholder:text-white/40 focus:border-emerald-400/60 focus:outline-none"
                       />
@@ -400,6 +418,14 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
                     >
                       <ExternalLink className="size-3" />
                       Abrir e entrar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEdit(item)}
+                      title="Editar site"
+                      className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-white/15 bg-white/5 text-white/75 hover:text-white cursor-pointer"
+                    >
+                      <Edit3 className="size-3" />
                     </button>
                     <button
                       type="button"

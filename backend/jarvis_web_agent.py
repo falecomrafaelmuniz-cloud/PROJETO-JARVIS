@@ -286,6 +286,72 @@ def listar_credenciais_cofre() -> list[dict[str, str]]:
     return [dict(v) for v in _carregar_indice_cofre().values()]
 
 
+def editar_item_cofre(
+    dominio_antigo: str,
+    site_ou_dominio: str,
+    usuario: str,
+    senha: str,
+    apelido: str,
+    metodo: str,
+) -> dict[str, Any]:
+    """Edita um site do cofre mantendo a posição (número) na lista. Senha vazia = mantém a senha atual."""
+    indice = _carregar_indice_cofre()
+    chave_antiga = _normalizar_dominio(dominio_antigo)
+    if chave_antiga not in indice:
+        return {"ok": False, "mensagem": "Site a editar não encontrado no Cofre."}
+    novo_dom = _normalizar_dominio(site_ou_dominio)
+    if not novo_dom:
+        return {"ok": False, "mensagem": "Informe o endereço do site."}
+    if novo_dom != chave_antiga and novo_dom in indice:
+        return {"ok": False, "mensagem": f"Já existe um site '{novo_dom}' no Cofre."}
+
+    chaves = list(indice.keys())
+    pos = chaves.index(chave_antiga)
+    antigo = indice[chave_antiga]
+    metodo_antigo = antigo.get("metodo") or "senha"
+    usuario_antigo = (antigo.get("usuario") or "").strip()
+
+    senha_final = senha or ""
+    if metodo == "senha" and not senha_final and metodo_antigo == "senha":
+        try:
+            import keyring
+            senha_final = keyring.get_password(f"{_COFRE_SERVICE_PREFIX}{chave_antiga}", usuario_antigo) or ""
+        except Exception:
+            senha_final = ""
+    if metodo == "senha" and not senha_final:
+        return {"ok": False, "mensagem": "Informe a senha: este site ainda não tem senha guardada."}
+
+    if metodo == "senha":
+        res = salvar_credencial_cofre(site_ou_dominio, usuario, senha_final, apelido)
+    elif metodo == "google":
+        res = salvar_login_google_cofre(site_ou_dominio, usuario, apelido, True)
+    else:
+        res = salvar_login_google_cofre(site_ou_dominio, "", apelido, False)
+    if not res.get("ok"):
+        return res
+
+    # Apaga a senha antiga do Windows quando ela deixou de valer (mudou domínio, usuário ou método)
+    usuario_novo = (usuario or "").strip()
+    if metodo_antigo == "senha" and (novo_dom != chave_antiga or metodo != "senha" or usuario_novo != usuario_antigo):
+        try:
+            import keyring
+            keyring.delete_password(f"{_COFRE_SERVICE_PREFIX}{chave_antiga}", usuario_antigo)
+        except Exception:
+            pass
+
+    # Mantém o número do site na lista
+    indice = _carregar_indice_cofre()
+    indice.pop(chave_antiga, None) if novo_dom != chave_antiga else None
+    ordem = [k for k in chaves if k != chave_antiga]
+    ordem.insert(pos, novo_dom)
+    novo_indice = {k: indice[k] for k in ordem if k in indice}
+    for k, v in indice.items():
+        novo_indice.setdefault(k, v)
+    _salvar_indice_cofre(novo_indice)
+    res["mensagem"] = f"Site '{apelido or novo_dom}' atualizado no Cofre (continua no número {pos + 1})."
+    return res
+
+
 def buscar_item_cofre(numero_ou_nome: str) -> dict[str, str] | None:
     """Acha um site do cofre pelo número da lista (1, 2, 3...), apelido ou domínio. Nunca devolve senha."""
     itens = listar_credenciais_cofre()

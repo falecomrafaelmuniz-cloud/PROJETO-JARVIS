@@ -794,6 +794,7 @@ def _executar_cli() -> int:
     p_save.add_argument("--user", default="")
     p_save.add_argument("--name", default="")
     p_save.add_argument("--metodo", default="senha", choices=["senha", "google", "chrome"])
+    p_save.add_argument("--editando", default="", help="domínio do site que está sendo editado (mantém o número na lista)")
 
     p_del = sub.add_parser("delete_credential")
     p_del.add_argument("--url", required=True)
@@ -841,6 +842,19 @@ def _executar_cli() -> int:
         return 0
 
     import jarvis_web_agent
+
+    if args.cmd == "save_credential" and args.editando:
+        senha_edit = sys.stdin.read().rstrip("\r\n") if args.metodo == "senha" else ""
+        res = jarvis_web_agent.editar_item_cofre(
+            dominio_antigo=args.editando,
+            site_ou_dominio=args.url,
+            usuario=args.user,
+            senha=senha_edit,
+            apelido=args.name or args.url,
+            metodo=args.metodo,
+        )
+        print(json.dumps(res, ensure_ascii=False))
+        return 0 if res.get("ok") else 1
 
     if args.cmd == "save_credential" and args.metodo in ("google", "chrome"):
         # Sem senha: usa o botão do Google (conta opcional) ou as senhas salvas no Chrome
