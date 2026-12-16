@@ -1061,13 +1061,24 @@ function describeSendError(where, target, err) {
   try {
     data = err?.data ? JSON.stringify(err.data).slice(0, 400) : '';
   } catch {}
-  console.error(
-    `[${new Date().toISOString()}] SEND_FAIL ${where} jid=${target?.jid || '?'} connected=${state.connected} ` +
-      `msg=${msg} code=${code} data=${data}\n${String(err?.stack || '').split('\n').slice(0, 6).join('\n')}`
+  // Vai para o logger pino (bridge.log na pasta whatsapp_auth), que é o arquivo que a ponte realmente grava.
+  logger.error(
+    {
+      where,
+      jid: target?.jid || '?',
+      connected: state.connected,
+      selfJid: state.selfJid,
+      selfLid: state.selfLid,
+      msg,
+      code,
+      data,
+      stack: String(err?.stack || '').split('\n').slice(0, 8).join(' | '),
+    },
+    'SEND_FAIL'
   );
   if (/bad-request/i.test(msg)) {
     return `bad-request (o WhatsApp recusou o envio${code ? `, código ${code}` : ''}). ` +
-      'Detalhes gravados em bridge_pessoal.log — se persistir, desconecte e leia o QR Code de novo.';
+      'Detalhes gravados em whatsapp_auth\\bridge.log — se persistir, desconecte e leia o QR Code de novo.';
   }
   return msg;
 }
