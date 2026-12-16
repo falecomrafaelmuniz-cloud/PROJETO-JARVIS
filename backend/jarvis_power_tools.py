@@ -533,30 +533,53 @@ def _ensure_whatsapp_bridge(instancia: str = "pessoal") -> tuple[bool, dict[str,
         return False, {"error": "Ponte WhatsApp (backend/whatsapp_bridge/server.mjs) não encontrada."}
 
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    # A ponte usa node:sqlite, que exige Node >= 22.5.
+    try:
+        vr = subprocess.run(["node", "-v"], capture_output=True, text=True, timeout=10.0, creationflags=flags)
+        m = re.match(r"v(\d+)\.(\d+)", (vr.stdout or "").strip())
+        if m and (int(m.group(1)), int(m.group(2))) < (22, 5):
+            return False, {"error": f"Node.js {vr.stdout.strip()} é antigo demais para o WhatsApp (precisa v22.5 ou superior). Atualize o Node.js LTS em https://nodejs.org/"}
+    except FileNotFoundError:
+        return False, {"error": "Node.js não encontrado no PC. Instale o Node.js LTS em https://nodejs.org/"}
+    except Exception:
+        pass
+
+    # Instala dependências se faltarem (node_modules ausente ou sem Baileys/qrcode).
     node_modules = os.path.join(bridge_dir, "node_modules")
-    if not os.path.isdir(node_modules):
+    faltando = not all(
+        os.path.isdir(os.path.join(node_modules, *p.split("/")))
+        for p in ("@whiskeysockets/baileys", "qrcode", "pino")
+    )
+    if faltando:
         try:
-            subprocess.run(
+            r = subprocess.run(
                 ["npm", "install", "--omit=dev", "--no-audit", "--no-fund"],
                 cwd=bridge_dir,
                 capture_output=True,
-                timeout=90.0,
+                text=True,
+                timeout=300.0,
                 creationflags=flags,
+                shell=(os.name == "nt"),
             )
+            if r.returncode != 0:
+                detalhe = ((r.stderr or r.stdout or "").strip()[-300:]) or f"código {r.returncode}"
+                return False, {"error": f"Falha ao instalar dependências do WhatsApp Bridge: {detalhe}"}
         except Exception as err:
             return False, {"error": f"Falha ao instalar dependências do WhatsApp Bridge: {err}"}
 
+    log_path = os.path.join(bridge_dir, f"bridge_{inst_norm}.log")
     try:
         detached = getattr(subprocess, "DETACHED_PROCESS", 0)
         child_env = os.environ.copy()
         child_env["JARVIS_WA_PORT"] = str(port)
         child_env["JARVIS_WA_INSTANCE"] = inst_norm
+        log_f = open(log_path, "wb")
         subprocess.Popen(
             ["node", server_js],
             cwd=bridge_dir,
             env=child_env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=log_f,
+            stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,
             creationflags=flags | detached,
         )
@@ -564,12 +587,20 @@ def _ensure_whatsapp_bridge(instancia: str = "pessoal") -> tuple[bool, dict[str,
         return False, {"error": f"Não foi possível iniciar o servidor WhatsApp Bridge ({inst_norm}): {err}"}
 
     import time
-    for _ in range(16):
+    for _ in range(25):
         time.sleep(0.4)
         st = _wa_bridge_status(inst_norm)
         if st is not None:
             return True, st
-    return False, {"error": f"WhatsApp Bridge ({inst_norm}) demorou para responder na porta {port}."}
+    try:
+        with open(log_path, "r", encoding="utf-8", errors="replace") as fh:
+            cauda = fh.read().strip()[-300:]
+    except Exception:
+        cauda = ""
+    msg = f"WhatsApp Bridge ({inst_norm}) não respondeu na porta {port}."
+    if cauda:
+        msg += f" Log: {cauda}"
+    return False, {"error": msg}
 
 
 def _abrir_qr_whatsapp(instancia: str = "pessoal") -> None:
