@@ -578,7 +578,10 @@ def _ensure_whatsapp_bridge(instancia: str = "pessoal") -> tuple[bool, dict[str,
         # (ex.: após git pull), reinstala e reinicia. A sessão salva é mantida (sem novo QR Code).
         requerida = _baileys_versoes(bridge_dir)[0]
         rodando = _versao_tupla(str(st.get("baileys") or ""))
-        if not (requerida and (not rodando or rodando < requerida)):
+        baileys_antigo = bool(requerida) and (not rodando or rodando < requerida)
+        # Ponte antiga (sem conversão de nota de voz p/ ogg/opus) tem de ser reiniciada após git pull.
+        sem_conversao_voz = not st.get("voiceConvert")
+        if not (baileys_antigo or sem_conversao_voz):
             return True, st
         if not _encerrar_ponte_whatsapp_na_porta(port):
             return True, st  # não conseguiu reiniciar: segue com a ponte atual em vez de derrubar o fluxo
@@ -607,7 +610,7 @@ def _ensure_whatsapp_bridge(instancia: str = "pessoal") -> tuple[bool, dict[str,
     node_modules = os.path.join(bridge_dir, "node_modules")
     faltando = not all(
         os.path.isdir(os.path.join(node_modules, *p.split("/")))
-        for p in ("@whiskeysockets/baileys", "qrcode", "pino")
+        for p in ("@whiskeysockets/baileys", "qrcode", "pino", "ffmpeg-static")
     ) or _baileys_desatualizado(bridge_dir)
     if faltando:
         try:

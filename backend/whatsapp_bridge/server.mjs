@@ -1223,6 +1223,7 @@ const server = http.createServer(async (req, res) => {
       instance: INSTANCE,
       port: PORT,
       baileys: BAILEYS_VERSION,
+      voiceConvert: true,
       dbEnabled: Boolean(db),
       phone: state.selfJid ? state.selfJid.split('@')[0] : '',
       name: state.selfName,
