@@ -60,7 +60,8 @@ async function convertToVoiceNote(buf) {
 async function sendVoiceNoteLikePhone(jid, oggBuf) {
   const mm = await import('@whiskeysockets/baileys/lib/Utils/messages-media.js');
   const { generateWAMessageFromContent } = await import('@whiskeysockets/baileys');
-  const seconds = await mm.getAudioDuration(oggBuf);
+  // O celular manda a duração como inteiro (uint32); com decimais o campo pode ser truncado/rejeitado.
+  const seconds = Math.max(1, Math.ceil(Number(await mm.getAudioDuration(oggBuf)) || 1));
   let waveform;
   try { waveform = await mm.getAudioWaveform(oggBuf, logger); } catch {}
   const { mediaKey, encFilePath, fileEncSha256, fileSha256, fileLength } = await mm.encryptedStream(oggBuf, 'audio', { logger });
@@ -103,6 +104,19 @@ async function sendVoiceNoteLikePhone(jid, oggBuf) {
         ...(waveform ? { waveform } : {}),
       },
     };
+    // Espera o arquivo ficar realmente disponível no CDN antes de avisar o destinatário
+    // (o celular de quem recebe tenta baixar no mesmo segundo em que a mensagem chega).
+    const blobUrl = up.mediaUrl || `https://mmg.whatsapp.net${up.directPath}`;
+    let disponivel = false;
+    for (let i = 0; i < 10 && !disponivel; i++) {
+      try {
+        const r = await fetch(blobUrl, { headers: { Range: 'bytes=0-15' } });
+        disponivel = r.status === 200 || r.status === 206;
+      } catch {}
+      if (!disponivel) await new Promise((r) => setTimeout(r, 400));
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+    logger.warn({ disponivel, seconds, bytes: enc.length }, 'ptt: arquivo no CDN, enviando mensagem');
     const full = generateWAMessageFromContent(jid, content, { userJid: state.sock.user?.id });
     await state.sock.relayMessage(jid, full.message, { messageId: full.key.id });
     return full;
@@ -1624,7 +1638,11 @@ const server = http.createServer(async (req, res) => {
     const mimetype = String(body.mimetype || 'application/octet-stream');
     const fileName = String(body.fileName || 'arquivo');
     const caption = String(body.caption || '');
-    const ptt = Boolean(body.ptt || body.asVoice);
+    let ptt = Boolean(body.ptt || body.asVoice);
+    // Nota de voz (bolha de voz) enviada pela ponte NÃO baixa no celular de outras pessoas (só no chat "Você"),
+    // enquanto o mesmo áudio como áudio comum (ogg/opus) baixa e toca para todos. Por isso o padrão é áudio comum.
+    // Para experimentar a nota de voz de verdade, crie o arquivo "ptt_on.flag" em whatsapp_auth.
+    const pttOffTest = ptt && !fs.existsSync(path.join(AUTH_DIR, 'ptt_on.flag'));
     const quotedMessageId = String(body.quotedMessageId || '').trim();
     if (!to || !b64) {
       return sendJson(res, 400, { ok: false, error: 'MISSING_PARAMS' });
@@ -1657,7 +1675,7 @@ const server = http.createServer(async (req, res) => {
             audioMime = 'audio/ogg; codecs=opus';
           }
         }
-        payload = { audio: audioBuf, mimetype: audioMime, ptt };
+        payload = { audio: audioBuf, mimetype: audioMime, ptt: pttOffTest ? false : ptt };
       } else {
         payload = { document: buf, mimetype, fileName, caption };
       }
@@ -1669,10 +1687,10 @@ const server = http.createServer(async (req, res) => {
       // Nota de voz: o celular sobe o áudio em /mms/ptt (directPath t62.7117-24). O Baileys sobe tudo em
       // /mms/audio (t62.7114-24), que só abre no próprio chat "Você" e dá "não foi possível baixar" para os outros.
       const pathOriginal = MEDIA_PATH_MAP.audio;
-      if (ptt) MEDIA_PATH_MAP.audio = '/mms/ptt';
+      if (ptt && !pttOffTest) MEDIA_PATH_MAP.audio = '/mms/ptt';
       let sent;
       try {
-        if (ptt && !sendOpts.quoted && payload.audio) {
+        if (ptt && !pttOffTest && !sendOpts.quoted && payload.audio) {
           try {
             sent = await sendVoiceNoteLikePhone(target.jid, payload.audio);
           } catch (e) {
