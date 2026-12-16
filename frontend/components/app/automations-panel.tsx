@@ -2154,7 +2154,7 @@ export function AutomationsPanel({ isOpen, onClose, onOpenRequest }: Automations
                   </div>
                 )}
 
-                {runFeedback?.id === item.id && (
+                {runFeedback?.id === item.id && !resText.includes(runFeedback.msg) && (
                   <div
                     className={cn(
                       'mt-1.5 rounded-lg border px-2.5 py-1.5 text-[10px]',

@@ -224,6 +224,30 @@ def _post_ponte(caminho: str, payload: dict, timeout: float) -> tuple[bool, str]
         return False, f"ponte do WhatsApp indisponível ({exc})"
 
 
+def garantir_ponte_conectada(espera_conexao_s: float = 30.0) -> tuple[bool, str]:
+    """Sobe a ponte do WhatsApp se estiver parada (ela só inicia quando o painel é aberto)
+    e espera ela reconectar com a sessão salva. Retorna (pronta, motivo_se_falhou)."""
+    try:
+        import jarvis_power_tools as power_tools
+
+        ok, info = power_tools._ensure_whatsapp_bridge("pessoal")
+    except Exception as exc:
+        return False, f"não foi possível iniciar a ponte do WhatsApp ({exc})"
+    if not ok:
+        return False, str(info.get("error") or "ponte do WhatsApp não iniciou")
+
+    limite = time.monotonic() + espera_conexao_s
+    while True:
+        st = power_tools._wa_bridge_status("pessoal") or {}
+        if st.get("connected"):
+            return True, ""
+        if st.get("hasQr") and not st.get("connected"):
+            return False, "WhatsApp desconectado: abra o painel do WhatsApp e leia o QR Code"
+        if time.monotonic() >= limite:
+            return False, "WhatsApp ainda não conectou (tente de novo em instantes)"
+        time.sleep(1.0)
+
+
 def _aplicar_variaveis(texto: str, agora: datetime) -> str:
     out = texto or ""
     mapa = {
@@ -285,6 +309,12 @@ def executar_rotina_whatsapp(tarefa: dict) -> dict:
     if not texto and not anexos:
         motivo = "; ".join(falhas_anexo) or "mensagem vazia e sem anexos"
         return {"ok": False, "enviados": 0, "arquivos_salvos": [], "mensagem": f"Nada para enviar: {motivo}."}
+
+    pronta, motivo = garantir_ponte_conectada()
+    if not pronta:
+        msg = f"Falhou: {motivo}"
+        print(f"[JARVIS WHATSAPP AGENDADO] {nome_rotina}: {msg}")
+        return {"ok": False, "enviados": 0, "arquivos_salvos": [], "mensagem": msg}
 
     enviados: list[str] = []
     erros: list[str] = []
