@@ -15,6 +15,13 @@ $webDirectory = Join-Path $agentDirectory 'frontend'
 $webUrl = 'http://localhost:3000'
 $roamingDir = Join-Path $env:APPDATA 'JARVIS'
 
+function Stop-JarvisProcessTree {
+    # taskkill escreve em stderr quando nao consegue finalizar (ex.: processo ja encerrou);
+    # no PowerShell 5.1 com ErrorActionPreference=Stop isso virava erro fatal. Aqui e sempre best-effort.
+    param([int]$ProcessId)
+    cmd.exe /c "taskkill /F /T /PID $ProcessId >nul 2>&1"
+    $global:LASTEXITCODE = 0
+}
 function Get-JarvisWorkers {
     $allPy = @(Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" -ErrorAction SilentlyContinue |
         Where-Object {
@@ -142,10 +149,10 @@ try {
                 Get-Process -Name 'electron' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
                 Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" -ErrorAction SilentlyContinue |
                     Where-Object { $_.CommandLine -match 'agent\.py' } |
-                    ForEach-Object { & taskkill /F /T /PID $_.ProcessId 2>$null | Out-Null }
+                    ForEach-Object { Stop-JarvisProcessTree $_.ProcessId }
                 Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
                     Where-Object { $_.CommandLine -match 'next|pnpm' } |
-                    ForEach-Object { & taskkill /F /T /PID $_.ProcessId 2>$null | Out-Null }
+                    ForEach-Object { Stop-JarvisProcessTree $_.ProcessId }
                 Start-Sleep -Milliseconds 800
 
                 $dirty = (& git -C $agentDirectory status --porcelain --untracked-files=no 2>$null)
@@ -242,7 +249,7 @@ try {
     if ($workers.Count -gt 0) {
         Write-Host "Reiniciando Cérebro do Jarvis (Python) para carregar as últimas atualizações..." -ForegroundColor Yellow
         $workers | ForEach-Object {
-            & taskkill /F /T /PID $_.ProcessId 2>$null | Out-Null
+            Stop-JarvisProcessTree $_.ProcessId
         }
         Start-Sleep -Milliseconds 800
     }
@@ -278,7 +285,7 @@ try {
         Write-Host "Reiniciando servidor web para aplicar atualizações..." -ForegroundColor Yellow
         Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
             Where-Object { $_.CommandLine -match 'next|pnpm|start-server\.js' } |
-            ForEach-Object { & taskkill /F /T /PID $_.ProcessId 2>$null | Out-Null }
+            ForEach-Object { Stop-JarvisProcessTree $_.ProcessId }
         Start-Sleep -Seconds 1
     }
 
@@ -294,7 +301,7 @@ try {
 
         if ($staleNext.Count -gt 0 -or $conn3000.Count -gt 0) {
             Write-Host "Encerrando instâncias residuais do frontend..." -ForegroundColor Yellow
-            $staleNext | ForEach-Object { & taskkill /F /T /PID $_.ProcessId 2>$null | Out-Null }
+            $staleNext | ForEach-Object { Stop-JarvisProcessTree $_.ProcessId }
             foreach ($c in $conn3000) {
                 Stop-Process -Id $c.OwningProcess -Force -ErrorAction SilentlyContinue
             }
