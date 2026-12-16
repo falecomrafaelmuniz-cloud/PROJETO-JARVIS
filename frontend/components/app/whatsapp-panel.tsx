@@ -330,6 +330,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [bridgeError, setBridgeError] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -345,9 +346,14 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
       if (res.ok) {
         const data = (await res.json()) as WaStatus;
         setStatus(data);
+        setBridgeError('');
         return data;
       }
-    } catch {}
+      const err = (await res.json().catch(() => null)) as { detail?: string } | null;
+      setBridgeError(err?.detail || 'A ponte do WhatsApp não respondeu.');
+    } catch {
+      setBridgeError('Não foi possível falar com o servidor do Jarvis.');
+    }
     return null;
   }, [activeInstance]);
 
@@ -898,6 +904,11 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
                   alt="QR Code WhatsApp"
                   className="size-56 rounded-xl bg-white p-2.5 shadow-lg"
                 />
+              ) : bridgeError ? (
+                <div className="flex max-w-md flex-col items-center gap-2 rounded-xl border border-red-900/60 bg-red-950/30 p-4 text-xs text-red-300">
+                  <span className="font-semibold">Não foi possível iniciar o WhatsApp</span>
+                  <span className="break-words text-red-200/80">{bridgeError}</span>
+                </div>
               ) : (
                 <div className="flex size-56 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900/60 text-xs text-zinc-400">
                   Gerando QR Code...

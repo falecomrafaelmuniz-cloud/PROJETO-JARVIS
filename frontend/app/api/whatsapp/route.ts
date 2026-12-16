@@ -27,7 +27,36 @@ async function isBridgeUp(baseUrl: string): Promise<boolean> {
   }
 }
 
-async function ensureBridge(rawInstance?: string | null): Promise<{ up: boolean; baseUrl: string }> {
+let lastBridgeError = '';
+let installing: Promise<string> | null = null;
+
+// Instala as dependências da ponte (node_modules não vai ao GitHub). Retorna '' se OK, ou a mensagem de erro.
+function installBridgeDeps(bridgeDir: string): Promise<string> {
+  if (installing) return installing;
+  installing = new Promise<string>((resolve) => {
+    let out = '';
+    try {
+      const child = spawn('npm', ['install', '--omit=dev', '--no-audit', '--no-fund'], {
+        cwd: bridgeDir,
+        shell: process.platform === 'win32',
+        windowsHide: true,
+      });
+      child.stdout?.on('data', (d) => { out += String(d); });
+      child.stderr?.on('data', (d) => { out += String(d); });
+      const timer = setTimeout(() => { child.kill(); resolve('npm install demorou demais (mais de 5 min). Verifique a internet.'); }, 300000);
+      child.on('error', (e) => { clearTimeout(timer); resolve(`npm não encontrado ou falhou: ${e.message}`); });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        resolve(code === 0 ? '' : `npm install falhou (código ${code}): ${out.trim().slice(-300)}`);
+      });
+    } catch (e) {
+      resolve(`npm install falhou: ${(e as Error).message}`);
+    }
+  }).finally(() => { installing = null; });
+  return installing;
+}
+
+async function ensureBridge(rawInstance?: string | null): Promise<{ up: boolean; baseUrl: string; error?: string }> {
   const cfg = resolveBridgeConfig(rawInstance);
   if (await isBridgeUp(cfg.baseUrl)) return { up: true, baseUrl: cfg.baseUrl };
   const candidates = [
@@ -35,9 +64,21 @@ async function ensureBridge(rawInstance?: string | null): Promise<{ up: boolean;
     path.resolve(process.cwd(), 'backend', 'whatsapp_bridge'),
   ];
   const bridgeDir = candidates.find((d) => fs.existsSync(path.join(d, 'server.mjs')));
-  if (!bridgeDir) return { up: false, baseUrl: cfg.baseUrl };
+  if (!bridgeDir) return { up: false, baseUrl: cfg.baseUrl, error: 'Ponte WhatsApp (backend/whatsapp_bridge/server.mjs) não encontrada.' };
 
+  const nm = path.join(bridgeDir, 'node_modules');
+  const depsOk = ['@whiskeysockets/baileys', 'qrcode', 'pino'].every((p) => fs.existsSync(path.join(nm, ...p.split('/'))));
+  if (!depsOk) {
+    const err = await installBridgeDeps(bridgeDir);
+    if (err) {
+      lastBridgeError = err;
+      return { up: false, baseUrl: cfg.baseUrl, error: err };
+    }
+  }
+
+  const logPath = path.join(bridgeDir, `bridge_${cfg.instance}.log`);
   try {
+    const fd = fs.openSync(logPath, 'w');
     const child = spawn('node', ['server.mjs'], {
       cwd: bridgeDir,
       env: {
@@ -46,19 +87,29 @@ async function ensureBridge(rawInstance?: string | null): Promise<{ up: boolean;
         JARVIS_WA_INSTANCE: cfg.instance,
       },
       detached: true,
-      stdio: 'ignore',
+      stdio: ['ignore', fd, fd],
       windowsHide: true,
     });
+    child.on('error', () => {});
     child.unref();
-  } catch {
-    return { up: false, baseUrl: cfg.baseUrl };
+  } catch (e) {
+    const error = `Não foi possível iniciar o Node: ${(e as Error).message}`;
+    lastBridgeError = error;
+    return { up: false, baseUrl: cfg.baseUrl, error };
   }
 
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 20; i++) {
     await new Promise((r) => setTimeout(r, 350));
-    if (await isBridgeUp(cfg.baseUrl)) return { up: true, baseUrl: cfg.baseUrl };
+    if (await isBridgeUp(cfg.baseUrl)) {
+      lastBridgeError = '';
+      return { up: true, baseUrl: cfg.baseUrl };
+    }
   }
-  return { up: false, baseUrl: cfg.baseUrl };
+  let tail = '';
+  try { tail = fs.readFileSync(logPath, 'utf8').trim().slice(-300); } catch {}
+  const error = `A ponte do WhatsApp não iniciou.${tail ? ' Log: ' + tail : ''} Verifique se o Node.js é v22.5 ou superior (node -v).`;
+  lastBridgeError = error;
+  return { up: false, baseUrl: cfg.baseUrl, error };
 }
 
 export async function GET(req: NextRequest) {
@@ -67,9 +118,9 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const action = searchParams.get('action') || 'status';
   const instanceParam = searchParams.get('instance') || 'pessoal';
-  const { up, baseUrl } = await ensureBridge(instanceParam);
+  const { up, baseUrl, error: bridgeError } = await ensureBridge(instanceParam);
   if (!up) {
-    return NextResponse.json({ ok: false, error: 'BRIDGE_UNAVAILABLE' }, { status: 503 });
+    return NextResponse.json({ ok: false, error: 'BRIDGE_UNAVAILABLE', detail: bridgeError || '' }, { status: 503 });
   }
 
   const forward = new URL(`${baseUrl}/${action}`);
@@ -125,9 +176,9 @@ export async function POST(req: NextRequest) {
     const body = (await req.json()) as Record<string, unknown>;
     const action = String(body?.action || 'send');
     const instanceParam = String(body?.instance || new URL(req.url).searchParams.get('instance') || 'pessoal');
-    const { up, baseUrl } = await ensureBridge(instanceParam);
+    const { up, baseUrl, error: bridgeError } = await ensureBridge(instanceParam);
     if (!up) {
-      return NextResponse.json({ ok: false, error: 'BRIDGE_UNAVAILABLE' }, { status: 503 });
+      return NextResponse.json({ ok: false, error: 'BRIDGE_UNAVAILABLE', detail: bridgeError || '' }, { status: 503 });
     }
     const res = await fetch(`${baseUrl}/${action}`, {
       method: 'POST',
