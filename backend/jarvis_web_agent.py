@@ -368,6 +368,7 @@ def salvar_login_google_cofre(
     site_ou_dominio: str,
     conta_google: str,
     apelido: str = "",
+    botao_google: bool = False,
 ) -> dict[str, Any]:
     """Cadastra um site com login automático sem guardar senha.
 
@@ -381,7 +382,7 @@ def salvar_login_google_cofre(
     if conta and "@" not in conta:
         return {"ok": False, "mensagem": "O e-mail da conta Google parece inválido."}
     indice = _carregar_indice_cofre()
-    if not conta:
+    if not conta and not botao_google:
         indice[dominio] = {
             "dominio": dominio,
             "usuario": "(senha salva no Chrome)",
@@ -400,10 +401,10 @@ def salvar_login_google_cofre(
         }
     indice[dominio] = {
         "dominio": dominio,
-        "usuario": conta,
+        "usuario": conta or "(conta Google do Chrome)",
         "apelido": (apelido or dominio).strip(),
         "metodo": "google",
-        "conta_google": conta,
+        "conta_google": conta or "*",
         "atualizado_em": datetime.now().strftime("%Y-%m-%d %H:%M"),
     }
     _salvar_indice_cofre(indice)
@@ -411,7 +412,7 @@ def salvar_login_google_cofre(
         "ok": True,
         "dominio": dominio,
         "mensagem": (
-            f"Site '{indice[dominio]['apelido']}' ({dominio}) cadastrado com login pelo Google ({conta}). "
+            f"Site '{indice[dominio]['apelido']}' ({dominio}) cadastrado com login pelo Google ({conta or 'conta do Chrome'}). "
             "Quando o JARVIS abrir esse site, ele clica em Entrar com Google e escolhe essa conta sozinho."
         ),
     }
@@ -520,7 +521,10 @@ def _resolver_tela_google_sync(pg: Any, conta: str) -> bool:
         if pg.is_closed() or "accounts.google.com" not in (pg.url or ""):
             return True  # fluxo terminou (popup fechou ou voltou ao site)
         try:
-            tile = pg.locator(f'[data-identifier="{conta}" i], [data-email="{conta}" i]').first
+            if conta == "*":
+                tile = pg.locator("[data-identifier], [data-email]").first
+            else:
+                tile = pg.locator(f'[data-identifier="{conta}" i], [data-email="{conta}" i]').first
             if tile.count() > 0:
                 tile.click(timeout=4000)
                 time.sleep(2.0)
@@ -1199,7 +1203,7 @@ def _abrir_navegador_chrome_jarvis_sync(url: str = "") -> dict[str, Any]:
                     logger.debug("Aviso ao navegar no Chrome do JARVIS para %s: %s", alvo_url, nav_err)
                 _focar_janela_chrome_jarvis()
 
-            if precisa_navegar:
+            if precisa_navegar or eh_site_especifico:
                 _auto_login_google_se_cadastrado_sync(context, alvo_page)
 
             _limpar_abas_vazias_extras(context, manter_ao_menos_uma=True)

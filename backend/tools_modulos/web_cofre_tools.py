@@ -124,12 +124,14 @@ class WebCofreToolsMixin:
         site_ou_dominio: str,
         conta_google: str = "",
         apelido: str = "",
+        usar_botao_google: bool = False,
     ) -> str:
         res = await asyncio.to_thread(
             jarvis_web_agent.salvar_login_google_cofre,
             site_ou_dominio,
             conta_google,
             apelido,
+            usar_botao_google,
         )
         return res.get("mensagem", "Operação concluída no Cofre.")
 
