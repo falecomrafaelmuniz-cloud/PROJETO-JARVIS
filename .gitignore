@@ -59,3 +59,7 @@ solicitacoes_antigravity.json
 # JARVIS na nuvem: pacote de deploy montado e segredos locais
 cloud/pacote_agente/
 cloud/agente/.env
+
+# JARVIS hibrido (Oracle): arquivos gerados no servidor
+deploy/oracle/.env
+deploy/oracle/livekit.yaml

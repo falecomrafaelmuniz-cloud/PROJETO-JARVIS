@@ -1,0 +1,66 @@
+# JARVIS hibrido - servidor Oracle (ARM ou x86, Ubuntu).
+# Sobe 4 servicos: livekit (voz), agente (cerebro na nuvem), web (tela do celular) e caddy (HTTPS).
+# O PC continua rodando o JARVIS completo; este servidor so adiciona o JARVIS 24h para o celular.
+# Segredos ficam em deploy/oracle/.env (gerado pelo setup.sh, fora do Git).
+
+services:
+  livekit:
+    image: livekit/livekit-server:latest
+    restart: unless-stopped
+    command: ["--config", "/etc/livekit.yaml"]
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+    ports:
+      - "7881:7881/tcp"   # media via TCP (fallback)
+      - "7882:7882/udp"   # media via UDP
+
+  agente:
+    build:
+      context: ../../cloud/pacote_agente
+    restart: unless-stopped
+    depends_on:
+      - livekit
+    environment:
+      LIVEKIT_URL: ws://livekit:7880
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY}
+      JARVIS_GOOGLE_TOKEN_JSON: ${JARVIS_GOOGLE_TOKEN_JSON:-}
+      JARVIS_ESTILO_VOZ: ${JARVIS_ESTILO_VOZ:-descolado}
+
+  web:
+    build:
+      context: ../../frontend
+      dockerfile: ../deploy/oracle/web.Dockerfile
+      args:
+        JARVIS_MODO_NUVEM: "1"
+    restart: unless-stopped
+    depends_on:
+      - livekit
+    environment:
+      JARVIS_MODO_NUVEM: "1"
+      LIVEKIT_URL: ws://livekit:7880
+      LIVEKIT_PUBLIC_URL: wss://lk.${JARVIS_HOST}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+      JARVIS_MOBILE_PIN: ${JARVIS_MOBILE_PIN}
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - web
+      - livekit
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      JARVIS_HOST: ${JARVIS_HOST}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

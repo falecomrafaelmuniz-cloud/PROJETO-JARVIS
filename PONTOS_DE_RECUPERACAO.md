@@ -1,5 +1,13 @@
-# 🛡️ PONTOS DE RECUPERAÇÃO DO JARVIS
+﻿# 🛡️ PONTOS DE RECUPERAÇÃO DO JARVIS
 
+## 📌 Ponto de Recuperação Atual (16/12/2026 - Pré-JARVIS Híbrido / Oracle)
+
+- **Tag Git:** `restore-pre-hibrido-v3.0.374` · **Branch de backup:** `backup/pre-hibrido`
+- **Commit Base:** `356cc44` (`v3.0.374`)
+- **Como restaurar:** `git checkout restore-pre-hibrido-v3.0.374`
+- **O que está preservado:** JARVIS 100% local no PC, antes de qualquer arquivo de `deploy/oracle/`. O servidor é só um acréscimo: para desfazer, apague a instância na Oracle.
+
+---
 Este documento registra os marcos estáveis do projeto para que você possa restaurar o sistema imediatamente para uma versão rápida, funcional e sem erros caso queira retornar.
 
 ---
@@ -57,3 +65,4 @@ Para desfazer qualquer coisa e voltar 100% para a versão Python que você estav
 git checkout versao-estavel-python
 ```
 *(Ou simplesmente me diga no chat: "Antigravity, restaure para a versão estável do Python")*
+

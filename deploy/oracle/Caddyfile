@@ -1,0 +1,11 @@
+# HTTPS automatico (Let's Encrypt). JARVIS_HOST vem do .env, ex.: 129-151-10-20.sslip.io
+# Tela do celular:
+{$JARVIS_HOST} {
+	encode gzip
+	reverse_proxy web:3000
+}
+
+# Sinalizacao do LiveKit (wss://lk.<host>) - o Safari exige conexao segura para usar o microfone.
+lk.{$JARVIS_HOST} {
+	reverse_proxy livekit:7880
+}
