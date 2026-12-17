@@ -252,7 +252,9 @@ div[data-nextjs-dialog-overlay],
   height: calc(100vh - var(--jarvis-control-bar-height)) !important;
   max-height: none !important;
   transform: none !important;
-  translate: none !important;
+  --tw-translate-x: 0px !important;
+  --tw-translate-y: 0px !important;
+  translate: 0px 0px !important;
   margin: 0 !important;
   z-index: 48 !important;
   display: flex !important;
