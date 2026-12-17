@@ -1135,13 +1135,39 @@ class VisaoMouseTecladoToolsMixin:
         if apenas_copiar:
             return "Texto copiado com sucesso para a área de transferência."
 
+        # Cola so na janela em foco: se for o proprio JARVIS, o texto cairia nele e
+        # nao no app do usuario. Avisa em vez de dizer "sucesso" sem ter colado.
+        titulo_foco = await asyncio.to_thread(self._titulo_janela_em_foco)
+        if "assistente de voz" in titulo_foco.lower():
+            return (
+                "NÃO colei: a janela em foco é o próprio JARVIS, então o texto não iria para o app do usuário. "
+                "O texto ficou copiado na área de transferência. Peça para o usuário clicar no campo onde quer "
+                "escrever (ou use a ferramenta do navegador do JARVIS se o campo estiver no Chrome do JARVIS) "
+                "e diga a ele que não foi inserido."
+            )
+
         await asyncio.to_thread(self._executar_colar_no_cursor, pressionar_enter)
         preview = texto.strip().replace("\n", " ")
         if len(preview) > 50:
             preview = preview[:47] + "..."
+        onde = f" na janela '{titulo_foco[:60]}'" if titulo_foco else ""
         if pressionar_enter:
-            return f"Texto inserido e enviado com Enter: '{preview}'."
-        return f"Texto inserido no cursor: '{preview}'."
+            return f"Colei{onde} e enviei com Enter: '{preview}'. (Não é possível confirmar que o campo aceitou o texto.)"
+        return f"Colei{onde}: '{preview}'. (Não é possível confirmar que o campo aceitou o texto.)"
+
+    @staticmethod
+    def _titulo_janela_em_foco() -> str:
+        try:
+            user32 = ctypes.windll.user32
+            hwnd = user32.GetForegroundWindow()
+            if not hwnd:
+                return ""
+            tamanho = user32.GetWindowTextLengthW(hwnd)
+            buf = ctypes.create_unicode_buffer(tamanho + 1)
+            user32.GetWindowTextW(hwnd, buf, tamanho + 1)
+            return buf.value or ""
+        except Exception:
+            return ""
 
     @staticmethod
     def _enviar_atalho_teclado(*vks: int, repeticoes: int = 1) -> None:
