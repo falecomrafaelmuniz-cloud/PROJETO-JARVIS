@@ -1162,7 +1162,7 @@ export function ClinicaOdontoPanel({ isOpen = false, onClose }: ClinicaOdontoPan
 
       {!minimized && (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3" data-no-drag="true">
-          <div className="grid min-h-[380px] h-[min(540px,calc(100vh-220px))] flex-1 grid-cols-1 gap-3 md:grid-cols-[270px_1fr]">
+          <div className="wa-grid grid min-h-[380px] h-[min(540px,calc(100vh-220px))] flex-1 grid-cols-1 gap-3 md:grid-cols-[270px_1fr]">
             {/* Coluna Esquerda: Pacientes */}
             <div className="flex min-h-0 flex-col rounded-xl border border-zinc-800/90 bg-zinc-900/55 p-2.5">
               <div className="relative mb-2">

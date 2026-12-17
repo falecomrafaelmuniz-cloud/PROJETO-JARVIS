@@ -270,6 +270,10 @@ div[data-nextjs-dialog-overlay],
   flex: 1 1 0 !important;
   min-height: 0 !important;
 }
+/* Qualquer painel maximizado: listas rolaveis com altura maxima fixa passam a usar o espaco disponivel */
+[data-hud-panel].hud-panel-maximized .overflow-y-auto[class*='max-h-'] {
+  max-height: none !important;
+}
 [data-hud-panel].hud-panel-maximized > div:first-child {
   flex: 0 0 auto !important;
 }
