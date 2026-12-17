@@ -587,9 +587,18 @@ def _clicar_robusto_sync(page: Any, alvo: Any) -> None:
 def _clicar_entrar_sync(context: Any, page: Any, seletor: str) -> Any:
     """Clica em 'Sign in/Entrar' (se existir) e devolve a aba onde a tela de login apareceu."""
     _fechar_banner_cookies_sync(page)
-    entrar = page.locator(seletor).filter(has_text=_RE_BOTAO_ENTRAR).first
-    if entrar.count() == 0:
+    candidatos = page.locator(seletor).filter(has_text=_RE_BOTAO_ENTRAR)
+    if candidatos.count() == 0:
         return None
+    # Sites como a Enel têm vários "Login" (menu mobile escondido): usa o primeiro que está visível
+    entrar = candidatos.first
+    for i in range(min(candidatos.count(), 12)):
+        try:
+            if candidatos.nth(i).is_visible():
+                entrar = candidatos.nth(i)
+                break
+        except Exception:
+            continue
     antes = set(id(p) for p in context.pages)
     _clicar_robusto_sync(page, entrar)
     time.sleep(2.0)
