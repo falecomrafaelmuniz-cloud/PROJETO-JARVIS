@@ -1,4 +1,4 @@
-﻿"""
+"""
 Agente de Navegação Web Autônomo do JARVIS (Fase 1 + Fase 2).
 
 Conecta ao Chrome compartilhado do JARVIS por CDP em 127.0.0.1:9222, usando
@@ -734,6 +734,14 @@ def _achar_campo_usuario_sync(page: Any) -> Any:
     return None
 
 
+def _campo_editavel_sync(campo: Any) -> bool:
+    """False se o campo está desabilitado/somente leitura (ex.: Vivo trava o CPF após enviar a 1ª etapa)."""
+    try:
+        return bool(campo.is_enabled() and campo.is_editable())
+    except Exception:
+        return True
+
+
 def _login_por_etapas_sync(context: Any, page: Any, usuario: str, senha: str) -> str:
     """Faz login em 1 ou 2 telas. Retorna: ok | sem_login | captcha | segundo_fator | falhou."""
     usuario_enviado = False
@@ -755,6 +763,10 @@ def _login_por_etapas_sync(context: Any, page: Any, usuario: str, senha: str) ->
             if not usuario_enviado:  # senha e usuário na mesma tela
                 campo_user = _achar_campo_usuario_sync(page)
                 if campo_user is not None:
+                    if not _campo_editavel_sync(campo_user):
+                        usuario_enviado = True  # campo travado/já preenchido: etapa do usuário já foi enviada
+                        time.sleep(2.0)
+                        continue
                     campo_user.click(timeout=4000)
                     campo_user.fill(usuario, timeout=5000)
                     usuario_enviado = True
@@ -772,6 +784,10 @@ def _login_por_etapas_sync(context: Any, page: Any, usuario: str, senha: str) ->
         if not usuario_enviado:
             campo_user = _achar_campo_usuario_sync(page)
             if campo_user is not None:
+                if not _campo_editavel_sync(campo_user):
+                    usuario_enviado = True  # campo travado/já preenchido: a etapa do usuário já foi enviada
+                    time.sleep(2.0)
+                    continue
                 campo_user.click(timeout=4000)
                 campo_user.fill(usuario, timeout=5000)
                 time.sleep(0.4)
