@@ -12,6 +12,7 @@ import { Toaster } from '@/components/ui/sonner';
 import { useAgentErrors } from '@/hooks/useAgentErrors';
 import { useAutoReconnect } from '@/hooks/useAutoReconnect';
 import { useDebugMode } from '@/hooks/useDebug';
+import { useMicGuardian } from '@/hooks/useMicGuardian';
 import { getSandboxTokenSource } from '@/lib/utils';
 
 const IN_DEVELOPMENT = process.env.NODE_ENV !== 'production';
@@ -74,6 +75,9 @@ export function App({ appConfig }: AppProps) {
 
   // Hook de Auto-Reconexão
   useAutoReconnect(session);
+
+  // Reativa o microfone quando o sistema o derruba no meio da conversa
+  useMicGuardian(room);
 
   return (
     <AgentSessionProvider session={session}>
