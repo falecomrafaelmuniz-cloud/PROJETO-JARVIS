@@ -936,7 +936,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
       </div>
 
       {!minimized && (
-        <div className="p-3" data-no-drag="true">
+        <div className="wa-body flex flex-col p-3" data-no-drag="true">
           {precadastroPickMode?.active && (
             <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-3 py-2 text-xs text-emerald-100">
               <span>
@@ -978,7 +978,7 @@ export function WhatsAppPanel({ isOpen = false, onClose }: WhatsAppPanelProps) {
               )}
             </div>
           ) : (
-            <div className="grid h-[450px] grid-cols-1 gap-3 md:grid-cols-[290px_1fr]">
+            <div className="wa-grid grid h-[450px] shrink-0 grid-cols-1 gap-3 md:grid-cols-[290px_1fr]">
               {/* Coluna Esquerda: Conversas & Contatos */}
               <div className="flex min-h-0 flex-col rounded-xl border border-zinc-800/90 bg-zinc-900/55 p-2.5">
                 <div className="mb-2 grid grid-cols-2 gap-1 rounded-lg bg-zinc-950/80 p-1">

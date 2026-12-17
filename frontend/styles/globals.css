@@ -261,6 +261,15 @@ div[data-nextjs-dialog-overlay],
   flex-direction: column !important;
   overflow: hidden !important;
 }
+/* WhatsApp maximizado: a grade de conversas/chat preenche toda a área útil */
+[data-hud-panel].hud-panel-maximized .wa-body {
+  min-height: 0 !important;
+}
+[data-hud-panel].hud-panel-maximized .wa-grid {
+  height: auto !important;
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+}
 [data-hud-panel].hud-panel-maximized > div:first-child {
   flex: 0 0 auto !important;
 }
