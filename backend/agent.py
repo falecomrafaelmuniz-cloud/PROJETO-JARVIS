@@ -552,6 +552,7 @@ class Assistant(
         realtime_kwargs: dict = dict(
             model=live_model,
             voice=self._nome_voz,
+            language=os.environ.get("JARVIS_VOICE_LANGUAGE", "pt-BR").strip() or "pt-BR",
             temperature=temp_inicial,
             tool_response_scheduling=genai_types.FunctionResponseScheduling.INTERRUPT,
             realtime_input_config=genai_types.RealtimeInputConfig(
