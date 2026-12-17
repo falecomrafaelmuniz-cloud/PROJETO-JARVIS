@@ -19,7 +19,7 @@ class HudNavegacaoToolsMixin:
             "Abre, fecha ou alterna QUALQUER painel visual, superfície interna ou controle do HUD do JARVIS na tela. "
             "Use OBRIGATORIAMENTE sempre que o usuário pedir para abrir/fechar/alternar qualquer parte do sistema do JARVIS: "
             "'aprender' (painel de aulas contínuas narradas com imagens e mapa visual), "
-            "'whatsapp', 'clinica', 'especialistas' (Painel de Especialistas, Aprendizado e Sites), 'powerhub', 'videos', "
+            "'whatsapp', 'clinica', 'especialistas' (Painel de Especialistas, Aprendizado e Sites), 'cofre' (Cofre de Logins: sites, logins e senhas),'powerhub', 'videos', "
             "'antigravity', 'arquivos' (Central de Arquivos / Notebooks), 'lembretes', 'automacoes', 'email', 'sistema', "
             "'anotações' (captura rápida de ideias por voz), "
             "'atividades', 'trader' (ou 'wdo'/'dolar'), 'acoes' (Painel das Ações IBOV 15m por setor), 'briefing' (Briefing do Dia / Abertura B3 WIN-WDO), 'atalhos' (favoritos), 'relogio', 'neural', 'chat' (conversa/histórico), "
@@ -113,6 +113,11 @@ class HudNavegacaoToolsMixin:
             "clínica": ("clinica", "Clínica Odonto"),
             "clinic": ("clinica", "Clínica Odonto"),
             "odonto": ("clinica", "Clínica Odonto"),
+            "cofre de logins": ("cofre", "Cofre de Logins"),
+            "cofre": ("cofre", "Cofre de Logins"),
+            "logins": ("cofre", "Cofre de Logins"),
+            "login": ("cofre", "Cofre de Logins"),
+            "senhas": ("cofre", "Cofre de Logins"),
             "especialistas": ("specialists", "Painel de Especialistas"),
             "especialista": ("specialists", "Painel de Especialistas"),
             "agentes": ("specialists", "Painel de Especialistas"),
@@ -260,6 +265,10 @@ class HudNavegacaoToolsMixin:
                     nome_amigavel = nome
                     encontrou = True
                     break
+
+        if not encontrou:
+            # Nunca abre um painel qualquer em silêncio nem diz que abriu: avisa que não reconheceu
+            return f"Não reconheci o painel '{painel}'. Nada foi aberto na tela."
 
         acao_cmd = "close" if any(w in a_raw for w in ["fechar", "ocultar", "esconder", "close"]) else "open"
         if "alternar" in a_raw or "toggle" in a_raw:
