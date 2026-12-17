@@ -77,6 +77,67 @@ export function PanelHeaderControls({
     };
   }, [getPanelEl]);
 
+  // Refs para o listener de comandos (voz/backend) sempre enxergar o estado mais recente
+  const minimizedRef = useRef(minimized);
+  const toggleRef = useRef(onToggleMinimize);
+  const panelIdRef = useRef('');
+  useEffect(() => {
+    minimizedRef.current = minimized;
+    toggleRef.current = onToggleMinimize;
+  });
+
+  // Comandos externos (JARVIS por voz): minimize | maximize | unmaximize | restore, para um painel ou 'all'
+  useEffect(() => {
+    const onCommand = (ev: Event) => {
+      const detail = ((ev as CustomEvent).detail ?? {}) as { panel?: string; action?: string };
+      const panelEl = getPanelEl();
+      if (!panelEl) return;
+      const id = panelEl.dataset.hudPanel ?? '';
+      const target = String(detail.panel ?? '').toLowerCase().trim();
+      if (target !== 'all' && target !== id) return;
+      const action = String(detail.action ?? '').toLowerCase().trim();
+      const unmaximize = () => {
+        panelEl.classList.remove('hud-panel-maximized');
+        setMaximized(false);
+      };
+      if (action === 'minimize') {
+        unmaximize();
+        if (!minimizedRef.current) toggleRef.current();
+      } else if (action === 'maximize') {
+        if (target === 'all') return;
+        if (minimizedRef.current) toggleRef.current();
+        panelEl.classList.add('hud-panel-maximized');
+        setMaximized(true);
+      } else if (action === 'unmaximize') {
+        unmaximize();
+      } else if (action === 'restore') {
+        unmaximize();
+        if (minimizedRef.current) toggleRef.current();
+      }
+    };
+    window.addEventListener('jarvis:panel-command', onCommand);
+    return () => window.removeEventListener('jarvis:panel-command', onCommand);
+  }, [getPanelEl]);
+
+  // Reporta o estado (minimizado/maximizado) para o HUD, que repassa ao backend
+  useEffect(() => {
+    const id = getPanelEl()?.dataset.hudPanel ?? '';
+    if (!id) return;
+    panelIdRef.current = id;
+    window.dispatchEvent(
+      new CustomEvent('jarvis:panel-state', { detail: { panel: id, minimized, maximized } })
+    );
+  }, [minimized, maximized, getPanelEl]);
+
+  useEffect(() => {
+    return () => {
+      if (!panelIdRef.current) return;
+      window.dispatchEvent(
+        new CustomEvent('jarvis:panel-state', { detail: { panel: panelIdRef.current, gone: true } })
+      );
+    };
+  }, []);
+
   const handleMinimize = () => {
     const panelEl = getPanelEl();
     if (panelEl?.classList.contains('hud-panel-maximized')) {

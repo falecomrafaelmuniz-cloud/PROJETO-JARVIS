@@ -321,6 +321,13 @@ class TestJarvisIntegridade(unittest.TestCase):
             await inst.controlar_painel_hud("especialistas", "abrir")
             await inst.controlar_painel_hud("memorias", "abrir")
             await inst.controlar_painel_hud("voz", "abrir")
+            # Estado de painel (não da janela): maximizar/minimizar/restaurar um painel e todos
+            await inst.controlar_painel_hud("whatsapp", "maximizar")
+            await inst.controlar_painel_hud("minimizar o painel de especialistas", "abrir")
+            await inst.controlar_painel_hud("todos", "minimizar")
+            await inst.controlar_painel_hud("todos", "restaurar")
+            # Sem painel citado, continua sendo a janela
+            await inst.controlar_painel_hud("janela", "minimizar")
 
         with patch.object(inst, "_restaurar_jarvis_se_minimizado_sync", return_value=False):
             asyncio.run(_rodar())
@@ -330,10 +337,26 @@ class TestJarvisIntegridade(unittest.TestCase):
         window_actions = [p.get("action") for p, _ in publicados if p.get("type") == "jarvis_window_control"]
         self.assertEqual(
             window_actions,
-            ["maximize", "minimize", "restore", "move_monitor", "maximize", "minimize"],
+            ["maximize", "minimize", "restore", "move_monitor", "maximize", "minimize", "minimize"],
         )
-        hud_panels = [p.get("panel") for p, _ in publicados if p.get("type") == "jarvis_hud_control"]
-        self.assertEqual(hud_panels, ["chat", "specialists", "memories", "voice_settings"])
+        hud_panels = [
+            (p.get("panel"), p.get("action"))
+            for p, _ in publicados
+            if p.get("type") == "jarvis_hud_control"
+        ]
+        self.assertEqual(
+            hud_panels,
+            [
+                ("chat", "open"),
+                ("specialists", "open"),
+                ("memories", "open"),
+                ("voice_settings", "open"),
+                ("whatsapp", "maximize"),
+                ("specialists", "minimize"),
+                ("all", "minimize"),
+                ("all", "restore"),
+            ],
+        )
 
     def test_08_memoria_curto_prazo_persistente_e_contexto_boot(self) -> None:
         import json

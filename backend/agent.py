@@ -1076,6 +1076,11 @@ def _handle_room_data(
                     falar_confirmacao=True,
                 )
             )
+        elif payload.get("type") == "jarvis_hud_panel_state":
+            agent._hud_panel_state = {
+                chave: [str(x) for x in (payload.get(chave) or [])]
+                for chave in ("open", "known", "minimized", "maximized")
+            }
         elif payload.get("type") == "jarvis_power_config_updated":
             agent._power_config = power_tools.carregar_power_config()
         elif payload.get("type") == "jarvis_run_routine":

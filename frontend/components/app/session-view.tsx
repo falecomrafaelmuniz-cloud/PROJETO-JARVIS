@@ -764,6 +764,39 @@ export const SessionView = ({
             estudio: 'videos',
           };
 
+          // Minimizar / maximizar / restaurar painel(is) individualmente (sem mexer na janela do Electron)
+          if (['minimize', 'maximize', 'restore', 'unmaximize'].includes(action)) {
+            const isAll = ['all', 'todos', 'tudo'].includes(target);
+            let domId: string = panelMap[target] ?? target;
+            if (['notes', 'anotacoes', 'anotacao', 'anotações', 'anotação', 'bloco_de_notas'].includes(target)) domId = 'notes';
+            else if (['memories', 'memorias', 'memórias', 'memoria', 'memória'].includes(target)) domId = 'memories';
+            else if (['data_sources', 'fontes', 'integracoes', 'integrações', 'conexoes', 'conexões'].includes(target)) domId = 'data-sources';
+            else if (['voice_settings', 'voz', 'configuracoes', 'configurações', 'config_voz', 'ajustes'].includes(target)) domId = 'voice';
+            const send = () =>
+              window.dispatchEvent(
+                new CustomEvent('jarvis:panel-command', { detail: { panel: isAll ? 'all' : domId, action } })
+              );
+            const hudId = panelMap[target];
+            if (action === 'maximize') {
+              setIsOrbMode((prevOrb) => {
+                if (prevOrb) {
+                  try {
+                    localStorage.setItem('jarvis-orb-mode-v1', 'false');
+                    desktopOrb?.setOrbMode?.(false);
+                  } catch {}
+                }
+                return false;
+              });
+            }
+            if (!isAll && hudId && action === 'maximize' && !hudPanelsRef.current[hudId]) {
+              setPanelOpen(hudId, true);
+              setTimeout(send, 250);
+            } else {
+              send();
+            }
+            return;
+          }
+
           if (['notes', 'anotacoes', 'anotacao', 'anotações', 'anotação', 'bloco_de_notas'].includes(target)) {
             if (action === 'open' || action === 'toggle') exitOrbForPanel();
             setQuickNotesOpen((prev) => (action === 'open' ? true : action === 'close' ? false : !prev));
@@ -1101,6 +1134,52 @@ export const SessionView = ({
     },
     [persistHudPanels, room]
   );
+
+  // Espelha para o backend quais painéis estão abertos / minimizados / maximizados,
+  // para o JARVIS saber o estado real antes de agir e confirmar o resultado.
+  const panelStatesRef = useRef<Record<string, { minimized: boolean; maximized: boolean }>>({});
+  const panelStateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const publishPanelState = useCallback(() => {
+    if (panelStateTimerRef.current) clearTimeout(panelStateTimerRef.current);
+    panelStateTimerRef.current = setTimeout(() => {
+      if (!room?.localParticipant) return;
+      const states = panelStatesRef.current;
+      const open = (Object.keys(hudPanelsRef.current) as HudPanelId[]).filter((k) => hudPanelsRef.current[k]);
+      const payload = JSON.stringify({
+        type: 'jarvis_hud_panel_state',
+        open,
+        known: Object.keys(hudPanelsRef.current),
+        minimized: Object.keys(states).filter((k) => states[k].minimized),
+        maximized: Object.keys(states).filter((k) => states[k].maximized),
+      });
+      try {
+        void room.localParticipant
+          .publishData(new TextEncoder().encode(payload), { reliable: true, topic: 'jarvis.hud' })
+          .catch(() => {});
+      } catch {}
+    }, 150);
+  }, [room]);
+
+  useEffect(() => {
+    const onPanelState = (ev: Event) => {
+      const d = ((ev as CustomEvent).detail ?? {}) as {
+        panel?: string;
+        minimized?: boolean;
+        maximized?: boolean;
+        gone?: boolean;
+      };
+      if (!d.panel) return;
+      if (d.gone) delete panelStatesRef.current[d.panel];
+      else panelStatesRef.current[d.panel] = { minimized: !!d.minimized, maximized: !!d.maximized };
+      publishPanelState();
+    };
+    window.addEventListener('jarvis:panel-state', onPanelState);
+    return () => window.removeEventListener('jarvis:panel-state', onPanelState);
+  }, [publishPanelState]);
+
+  useEffect(() => {
+    publishPanelState();
+  }, [hudPanels, publishPanelState]);
 
   const toggleHudPanel = useCallback(
     (id: HudPanelId) => {

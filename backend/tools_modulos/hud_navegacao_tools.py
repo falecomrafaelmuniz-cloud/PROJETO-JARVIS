@@ -11,8 +11,274 @@ from jarvis_browser import jarvis_chrome
 logger_memoria = logging.getLogger("jarvis.memoria")
 
 
+_MAPA_PAINEIS = {
+    "aprender": ("learning", "Painel Aprender"),
+    "aprendizado": ("learning", "Painel Aprender"),
+    "aprendizagem": ("learning", "Painel Aprender"),
+    "aula": ("learning", "Painel Aprender"),
+    "learning": ("learning", "Painel Aprender"),
+    "anotacoes": ("notes", "Painel de Anotações"),
+    "anotações": ("notes", "Painel de Anotações"),
+    "anotação": ("notes", "Painel de Anotações"),
+    "anotacoes rapidas": ("notes", "Painel de Anotações"),
+    "anotação rápida": ("notes", "Painel de Anotações"),
+    "whatsapp": ("whatsapp", "WhatsApp Command Center"),
+    "whats": ("whatsapp", "WhatsApp Command Center"),
+    "zap": ("whatsapp", "WhatsApp Command Center"),
+    "clinica": ("clinica", "Clínica Odonto"),
+    "clínica": ("clinica", "Clínica Odonto"),
+    "clinic": ("clinica", "Clínica Odonto"),
+    "odonto": ("clinica", "Clínica Odonto"),
+    "cofre de logins": ("cofre", "Cofre de Logins"),
+    "cofre": ("cofre", "Cofre de Logins"),
+    "logins": ("cofre", "Cofre de Logins"),
+    "login": ("cofre", "Cofre de Logins"),
+    "senhas": ("cofre", "Cofre de Logins"),
+    "especialistas": ("specialists", "Painel de Especialistas"),
+    "especialista": ("specialists", "Painel de Especialistas"),
+    "agentes": ("specialists", "Painel de Especialistas"),
+    "equipe": ("specialists", "Painel de Especialistas"),
+    "specialists": ("specialists", "Painel de Especialistas"),
+    "powerhub": ("powerhub", "Power Hub"),
+    "power hub": ("powerhub", "Power Hub"),
+    "rotinas": ("powerhub", "Power Hub"),
+    "videos": ("videos", "Estúdio de Vídeos"),
+    "vídeos": ("videos", "Estúdio de Vídeos"),
+    "estudio": ("videos", "Estúdio de Vídeos"),
+    "estúdio": ("videos", "Estúdio de Vídeos"),
+    "antigravity": ("antigravity", "Antigravity Code"),
+    "central de arquivos": ("files", "Central de Arquivos"),
+    "arquivos": ("files", "Central de Arquivos"),
+    "arquivo": ("files", "Central de Arquivos"),
+    "central": ("files", "Central de Arquivos"),
+    "files": ("files", "Central de Arquivos"),
+    "notebooks": ("files", "Central de Arquivos"),
+    "notebook": ("files", "Central de Arquivos"),
+    "cadernos": ("files", "Central de Arquivos"),
+    "caderno": ("files", "Central de Arquivos"),
+    "lembretes": ("reminders", "Painel de Lembretes"),
+    "lembrete": ("reminders", "Painel de Lembretes"),
+    "reminders": ("reminders", "Painel de Lembretes"),
+    "automacoes": ("automations", "Painel de Automações"),
+    "automações": ("automations", "Painel de Automações"),
+    "automacao": ("automations", "Painel de Automações"),
+    "automação": ("automations", "Painel de Automações"),
+    "automations": ("automations", "Painel de Automações"),
+    "emails": ("email", "Compositor de E-mails"),
+    "email": ("email", "Compositor de E-mails"),
+    "e-mails": ("email", "Compositor de E-mails"),
+    "e-mail": ("email", "Compositor de E-mails"),
+    "sistema": ("system", "Painel do Sistema"),
+    "system": ("system", "Painel do Sistema"),
+    "dashboard": ("system", "Painel do Sistema"),
+    "atividades": ("activity", "Painel de Atividades"),
+    "atividade": ("activity", "Painel de Atividades"),
+    "activity": ("activity", "Painel de Atividades"),
+    "tarefas": ("activity", "Painel de Atividades"),
+    "trader": ("trader", "Painel Trader B3"),
+    "quant": ("trader", "Painel Trader B3"),
+    "b3": ("trader", "Painel Trader B3"),
+    "dolar": ("trader", "Painel Trader B3 · Mini Dólar"),
+    "dólar": ("trader", "Painel Trader B3 · Mini Dólar"),
+    "wdo": ("trader", "Painel Trader B3 · Mini Dólar"),
+    "cme": ("trader", "Painel Trader B3 · Mini Dólar"),
+    "acoes": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+    "ações": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+    "painel de acoes": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+    "painel de ações": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+    "painel das acoes": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+    "painel das ações": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+    "acoes ibov": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+    "ações ibov": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+    "acoes b3": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+    "ações b3": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+    "ibov": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+    "ibovespa": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+    "setores": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
+    "briefing": ("briefing", "Briefing do Dia • Abertura B3"),
+    "briefing do dia": ("briefing", "Briefing do Dia • Abertura B3"),
+    "breathing": ("briefing", "Briefing do Dia • Abertura B3"),
+    "breathing do dia": ("briefing", "Briefing do Dia • Abertura B3"),
+    "brifing": ("briefing", "Briefing do Dia • Abertura B3"),
+    "breefing": ("briefing", "Briefing do Dia • Abertura B3"),
+    "brife": ("briefing", "Briefing do Dia • Abertura B3"),
+    "resumo do dia": ("briefing", "Briefing do Dia • Abertura B3"),
+    "resumo do mercado": ("briefing", "Briefing do Dia • Abertura B3"),
+    "pre abertura": ("briefing", "Briefing do Dia • Abertura B3"),
+    "pré-abertura": ("briefing", "Briefing do Dia • Abertura B3"),
+    "abertura 9h": ("briefing", "Briefing do Dia • Abertura B3"),
+    "abertura": ("briefing", "Briefing do Dia • Abertura B3"),
+    "direcao do mercado": ("briefing", "Briefing do Dia • Abertura B3"),
+    "direção do mercado": ("briefing", "Briefing do Dia • Abertura B3"),
+    "relogio": ("clock", "Relógio HUD"),
+    "relógio": ("clock", "Relógio HUD"),
+    "clock": ("clock", "Relógio HUD"),
+    "neural": ("neural", "Rede Neural"),
+    "barra de atalhos": ("favorites", "Painel Atalhos"),
+    "meus atalhos": ("favorites", "Painel Atalhos"),
+    "atalhos": ("favorites", "Painel Atalhos"),
+    "atalho": ("favorites", "Painel Atalhos"),
+    "barra de favoritos": ("favorites", "Painel Atalhos"),
+    "sites favoritos": ("favorites", "Painel Atalhos"),
+    "favoritos": ("favorites", "Painel Atalhos"),
+    "favorito": ("favorites", "Painel Atalhos"),
+    "bookmarks": ("favorites", "Painel Atalhos"),
+    "favorites": ("favorites", "Painel Atalhos"),
+    "chat": ("chat", "Painel de Chat"),
+    "conversa": ("chat", "Painel de Chat"),
+    "mensagens": ("chat", "Painel de Chat"),
+    "historico": ("chat", "Painel de Chat"),
+    "histórico": ("chat", "Painel de Chat"),
+    "menu lateral": ("sidebar", "Menu Lateral"),
+    "sidebar": ("sidebar", "Menu Lateral"),
+    "menu": ("sidebar", "Menu Lateral"),
+    "navegacao": ("sidebar", "Menu Lateral"),
+    "navegação": ("sidebar", "Menu Lateral"),
+    "memorias": ("memories", "Painel de Memórias"),
+    "memórias": ("memories", "Painel de Memórias"),
+    "memoria": ("memories", "Painel de Memórias"),
+    "memória": ("memories", "Painel de Memórias"),
+    "memories": ("memories", "Painel de Memórias"),
+    "data_sources": ("data_sources", "Fontes e Integrações"),
+    "integracoes": ("data_sources", "Fontes e Integrações"),
+    "integrações": ("data_sources", "Fontes e Integrações"),
+    "conexoes": ("data_sources", "Fontes e Integrações"),
+    "conexões": ("data_sources", "Fontes e Integrações"),
+    "fontes": ("data_sources", "Fontes e Integrações"),
+    "configuracoes de voz": ("voice_settings", "Configurações de Voz"),
+    "configurações de voz": ("voice_settings", "Configurações de Voz"),
+    "config_voz": ("voice_settings", "Configurações de Voz"),
+    "voice_settings": ("voice_settings", "Configurações de Voz"),
+    "configuracoes": ("voice_settings", "Configurações de Voz"),
+    "configurações": ("voice_settings", "Configurações de Voz"),
+    "ajustes": ("voice_settings", "Configurações de Voz"),
+    "voz": ("voice_settings", "Configurações de Voz"),
+    "organizar": ("organize", "Organização do HUD"),
+    "layout": ("organize", "Organização do HUD"),
+    "arrumar": ("organize", "Organização do HUD"),
+    "resetar": ("reset", "Reset do Layout"),
+    "reset": ("reset", "Reset do Layout"),
+    "padrao": ("reset", "Reset do Layout"),
+    "padrão": ("reset", "Reset do Layout"),
+    "todos": ("all", "Todos os painéis"),
+    "tudo": ("all", "Todos os painéis"),
+}
+
+
+# Verbos de estado de painel (ordem importa: "desmaximizar" antes de "maximizar")
+_VERBOS_ESTADO_PAINEL = (
+    ("desmaximiz", "unmaximize"),
+    ("restaur", "restore"),
+    ("maximiz", "maximize"),
+    ("tela cheia", "maximize"),
+    ("fullscreen", "maximize"),
+    ("minimiz", "minimize"),
+)
+_PALAVRAS_ESTADO = ("estado", "status", "situacao", "situação", "listar", "quais")
+_SEM_CONTROLE_ESTADO = {"sidebar", "chat", "organize", "reset"}
+_NOMES_PAINEIS = {}
+for _pid, _nome in _MAPA_PAINEIS.values():
+    _NOMES_PAINEIS.setdefault(_pid, _nome)
+
+
+def _detectar_verbo_estado(*textos: str) -> str | None:
+    for texto in textos:
+        for radical, verbo in _VERBOS_ESTADO_PAINEL:
+            if radical in texto:
+                return verbo
+    return None
+
+
+def _resolver_painel(texto: str):
+    """Resolve o texto para (id_painel, nome) pelo mapa: igualdade exata primeiro, depois substring."""
+    if not texto:
+        return None
+    for chave, valor in _MAPA_PAINEIS.items():
+        if chave == texto:
+            return valor
+    for chave, valor in _MAPA_PAINEIS.items():
+        if chave in texto:
+            return valor
+    return None
+
+
 class HudNavegacaoToolsMixin:
     """Mixin: painéis do HUD, layout, zoom e navegação de abas da classe Assistant."""
+
+    def _resumo_estado_paineis(self) -> str:
+        estado = getattr(self, "_hud_panel_state", None) or {}
+        if not estado:
+            return "Ainda não recebi o estado dos painéis do HUD (a tela pode não estar conectada)."
+
+        def nomes(chave: str) -> str:
+            ids = estado.get(chave) or []
+            return ", ".join(_NOMES_PAINEIS.get(i, i) for i in ids) or "nenhum"
+
+        return (
+            f"Abertos: {nomes('open')}. Minimizados: {nomes('minimized')}. "
+            f"Maximizados: {nomes('maximized')}."
+        )
+
+    async def _comando_estado_painel(self, pid: str, nome: str, verbo: str) -> str:
+        """Minimiza/maximiza/restaura um painel (ou todos) no HUD e confirma pelo estado reportado de volta."""
+        if pid in _SEM_CONTROLE_ESTADO:
+            return f"{nome} não tem minimizar/maximizar. Use abrir ou fechar."
+        todos = pid == "all"
+        if todos and verbo in ("maximize", "unmaximize"):
+            return "Maximizar vários painéis ao mesmo tempo não funciona. Diga qual painel maximizar."
+
+        estado = getattr(self, "_hud_panel_state", None) or {}
+        conhecidos = set(estado.get("known") or [])
+        abertos = set(estado.get("open") or [])
+        if estado and not todos and verbo != "maximize" and pid in conhecidos and pid not in abertos:
+            return f"{nome} não está aberto na tela. Nada foi alterado."
+
+        payload = {"type": "jarvis_hud_control", "panel": pid, "action": verbo}
+        try:
+            if not (self.board_room and self.board_room.local_participant):
+                return "Não consegui falar com a tela do JARVIS (sem conexão)."
+            await self.board_room.local_participant.publish_data(
+                json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                reliable=True,
+                topic="jarvis.hud",
+            )
+        except Exception as e:
+            logger_memoria.error("evento=estado_painel_hud status=erro motivo=%s", e)
+            return f"Não consegui enviar o comando ao painel ({e})."
+
+        verbo_pt = {
+            "minimize": "minimizado",
+            "maximize": "maximizado",
+            "restore": "restaurado",
+            "unmaximize": "restaurado ao tamanho normal",
+        }[verbo]
+        alvo = "Todos os painéis abertos" if todos else nome
+
+        # Aguarda o HUD reportar o novo estado para confirmar de verdade
+        await asyncio.sleep(0.7)
+        novo = getattr(self, "_hud_panel_state", None) or {}
+        if not novo:
+            return f"Comando enviado ({alvo}: {verbo_pt}), mas o HUD não reportou estado para confirmar."
+        dom_id = {"voice_settings": "voice", "data_sources": "data-sources"}.get(pid, pid)
+        minimizados = set(novo.get("minimized") or [])
+        maximizados = set(novo.get("maximized") or [])
+        abertos_novo = set(novo.get("open") or [])
+        if todos:
+            if verbo == "minimize":
+                ok = bool(abertos_novo) and abertos_novo.issubset(minimizados | {"clock"})
+            else:
+                ok = not minimizados and not maximizados
+        elif verbo == "minimize":
+            ok = dom_id in minimizados
+        elif verbo == "maximize":
+            ok = dom_id in maximizados
+        elif verbo == "unmaximize":
+            ok = dom_id not in maximizados
+        else:
+            ok = dom_id not in minimizados and dom_id not in maximizados
+        if ok:
+            return f"{alvo} {verbo_pt} com sucesso."
+        return f"Enviei o comando ({alvo}: {verbo_pt}), mas o HUD não confirmou a mudança. Estado atual: {self._resumo_estado_paineis()}"
 
     @function_tool(
         description=(
@@ -25,13 +291,28 @@ class HudNavegacaoToolsMixin:
             "'atividades', 'trader' (ou 'wdo'/'dolar'), 'acoes' (Painel das Ações IBOV 15m por setor), 'briefing' (Briefing do Dia / Abertura B3 WIN-WDO), 'atalhos' (favoritos), 'relogio', 'neural', 'chat' (conversa/histórico), "
             "'menu' (sidebar lateral), 'memorias', 'fontes' (integrações), 'voz' (configurações de voz), 'organizar', 'resetar', "
             "'orb' (Modo Orb flutuante), 'expandir' (Modo Completo) ou 'todos'. "
-            "Se pedir para maximizar/minimizar/restaurar a janela, prefira `controlar_janela_jarvis` (mas também redireciona aqui). "
-            "`acao`: 'abrir' (padrão), 'fechar' ou 'alternar'."
+            "Também MINIMIZA, MAXIMIZA ou RESTAURA um painel específico (ou 'todos') dentro do HUD, e informa o estado atual. "
+            "Para a janela inteira do JARVIS (Electron), use `controlar_janela_jarvis`. "
+            "`acao`: 'abrir' (padrão), 'fechar', 'alternar', 'minimizar', 'maximizar', 'restaurar' (tamanho normal e desminimiza) "
+            "ou 'estado' (lista painéis abertos/minimizados/maximizados; `painel` pode ficar 'todos')."
         )
     )
     async def controlar_painel_hud(self, painel: str, acao: str = "abrir") -> str:
         p_raw = (painel or "").lower().strip()
         a_raw = (acao or "abrir").lower().strip()
+
+        # Consulta do estado atual dos painéis
+        if any(w in a_raw for w in _PALAVRAS_ESTADO) or any(w in p_raw for w in ("estado dos pain", "status dos pain")):
+            return self._resumo_estado_paineis()
+
+        # Minimizar / maximizar / restaurar um PAINEL (não a janela do Electron)
+        verbo_estado = _detectar_verbo_estado(a_raw, p_raw)
+        if verbo_estado:
+            resolvido = _resolver_painel(p_raw) or _resolver_painel(a_raw)
+            if resolvido:
+                return await self._comando_estado_painel(resolvido[0], resolvido[1], verbo_estado)
+            # Sem painel citado: é a janela do JARVIS
+            return await self.controlar_janela_jarvis(acao=a_raw if _detectar_verbo_estado(a_raw) else p_raw)
 
         # Redireciona comandos de janela para o controle nativo Electron de latência zero
         if any(
@@ -95,158 +376,7 @@ class HudNavegacaoToolsMixin:
                 logger_memoria.error("evento=abrir_caderno_hud erro=%s", e)
             return f"Caderno '{nb_nome}' aberto na tela com sucesso."
 
-        mapa = {
-            "aprender": ("learning", "Painel Aprender"),
-            "aprendizado": ("learning", "Painel Aprender"),
-            "aprendizagem": ("learning", "Painel Aprender"),
-            "aula": ("learning", "Painel Aprender"),
-            "learning": ("learning", "Painel Aprender"),
-            "anotacoes": ("notes", "Painel de Anotações"),
-            "anotações": ("notes", "Painel de Anotações"),
-            "anotação": ("notes", "Painel de Anotações"),
-            "anotacoes rapidas": ("notes", "Painel de Anotações"),
-            "anotação rápida": ("notes", "Painel de Anotações"),
-            "whatsapp": ("whatsapp", "WhatsApp Command Center"),
-            "whats": ("whatsapp", "WhatsApp Command Center"),
-            "zap": ("whatsapp", "WhatsApp Command Center"),
-            "clinica": ("clinica", "Clínica Odonto"),
-            "clínica": ("clinica", "Clínica Odonto"),
-            "clinic": ("clinica", "Clínica Odonto"),
-            "odonto": ("clinica", "Clínica Odonto"),
-            "cofre de logins": ("cofre", "Cofre de Logins"),
-            "cofre": ("cofre", "Cofre de Logins"),
-            "logins": ("cofre", "Cofre de Logins"),
-            "login": ("cofre", "Cofre de Logins"),
-            "senhas": ("cofre", "Cofre de Logins"),
-            "especialistas": ("specialists", "Painel de Especialistas"),
-            "especialista": ("specialists", "Painel de Especialistas"),
-            "agentes": ("specialists", "Painel de Especialistas"),
-            "equipe": ("specialists", "Painel de Especialistas"),
-            "specialists": ("specialists", "Painel de Especialistas"),
-            "powerhub": ("powerhub", "Power Hub"),
-            "power hub": ("powerhub", "Power Hub"),
-            "rotinas": ("powerhub", "Power Hub"),
-            "videos": ("videos", "Estúdio de Vídeos"),
-            "vídeos": ("videos", "Estúdio de Vídeos"),
-            "estudio": ("videos", "Estúdio de Vídeos"),
-            "estúdio": ("videos", "Estúdio de Vídeos"),
-            "antigravity": ("antigravity", "Antigravity Code"),
-            "central de arquivos": ("files", "Central de Arquivos"),
-            "arquivos": ("files", "Central de Arquivos"),
-            "arquivo": ("files", "Central de Arquivos"),
-            "central": ("files", "Central de Arquivos"),
-            "files": ("files", "Central de Arquivos"),
-            "notebooks": ("files", "Central de Arquivos"),
-            "notebook": ("files", "Central de Arquivos"),
-            "cadernos": ("files", "Central de Arquivos"),
-            "caderno": ("files", "Central de Arquivos"),
-            "lembretes": ("reminders", "Painel de Lembretes"),
-            "lembrete": ("reminders", "Painel de Lembretes"),
-            "reminders": ("reminders", "Painel de Lembretes"),
-            "automacoes": ("automations", "Painel de Automações"),
-            "automações": ("automations", "Painel de Automações"),
-            "automacao": ("automations", "Painel de Automações"),
-            "automação": ("automations", "Painel de Automações"),
-            "automations": ("automations", "Painel de Automações"),
-            "emails": ("email", "Compositor de E-mails"),
-            "email": ("email", "Compositor de E-mails"),
-            "e-mails": ("email", "Compositor de E-mails"),
-            "e-mail": ("email", "Compositor de E-mails"),
-            "sistema": ("system", "Painel do Sistema"),
-            "system": ("system", "Painel do Sistema"),
-            "dashboard": ("system", "Painel do Sistema"),
-            "atividades": ("activity", "Painel de Atividades"),
-            "atividade": ("activity", "Painel de Atividades"),
-            "activity": ("activity", "Painel de Atividades"),
-            "tarefas": ("activity", "Painel de Atividades"),
-            "trader": ("trader", "Painel Trader B3"),
-            "quant": ("trader", "Painel Trader B3"),
-            "b3": ("trader", "Painel Trader B3"),
-            "dolar": ("trader", "Painel Trader B3 · Mini Dólar"),
-            "dólar": ("trader", "Painel Trader B3 · Mini Dólar"),
-            "wdo": ("trader", "Painel Trader B3 · Mini Dólar"),
-            "cme": ("trader", "Painel Trader B3 · Mini Dólar"),
-            "acoes": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
-            "ações": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
-            "painel de acoes": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
-            "painel de ações": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
-            "painel das acoes": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
-            "painel das ações": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
-            "acoes ibov": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
-            "ações ibov": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
-            "acoes b3": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
-            "ações b3": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
-            "ibov": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
-            "ibovespa": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
-            "setores": ("acoes", "Painel das Ações IBOV (Setores 15m)"),
-            "briefing": ("briefing", "Briefing do Dia • Abertura B3"),
-            "briefing do dia": ("briefing", "Briefing do Dia • Abertura B3"),
-            "breathing": ("briefing", "Briefing do Dia • Abertura B3"),
-            "breathing do dia": ("briefing", "Briefing do Dia • Abertura B3"),
-            "brifing": ("briefing", "Briefing do Dia • Abertura B3"),
-            "breefing": ("briefing", "Briefing do Dia • Abertura B3"),
-            "brife": ("briefing", "Briefing do Dia • Abertura B3"),
-            "resumo do dia": ("briefing", "Briefing do Dia • Abertura B3"),
-            "resumo do mercado": ("briefing", "Briefing do Dia • Abertura B3"),
-            "pre abertura": ("briefing", "Briefing do Dia • Abertura B3"),
-            "pré-abertura": ("briefing", "Briefing do Dia • Abertura B3"),
-            "abertura 9h": ("briefing", "Briefing do Dia • Abertura B3"),
-            "abertura": ("briefing", "Briefing do Dia • Abertura B3"),
-            "direcao do mercado": ("briefing", "Briefing do Dia • Abertura B3"),
-            "direção do mercado": ("briefing", "Briefing do Dia • Abertura B3"),
-            "relogio": ("clock", "Relógio HUD"),
-            "relógio": ("clock", "Relógio HUD"),
-            "clock": ("clock", "Relógio HUD"),
-            "neural": ("neural", "Rede Neural"),
-            "barra de atalhos": ("favorites", "Painel Atalhos"),
-            "meus atalhos": ("favorites", "Painel Atalhos"),
-            "atalhos": ("favorites", "Painel Atalhos"),
-            "atalho": ("favorites", "Painel Atalhos"),
-            "barra de favoritos": ("favorites", "Painel Atalhos"),
-            "sites favoritos": ("favorites", "Painel Atalhos"),
-            "favoritos": ("favorites", "Painel Atalhos"),
-            "favorito": ("favorites", "Painel Atalhos"),
-            "bookmarks": ("favorites", "Painel Atalhos"),
-            "favorites": ("favorites", "Painel Atalhos"),
-            "chat": ("chat", "Painel de Chat"),
-            "conversa": ("chat", "Painel de Chat"),
-            "mensagens": ("chat", "Painel de Chat"),
-            "historico": ("chat", "Painel de Chat"),
-            "histórico": ("chat", "Painel de Chat"),
-            "menu lateral": ("sidebar", "Menu Lateral"),
-            "sidebar": ("sidebar", "Menu Lateral"),
-            "menu": ("sidebar", "Menu Lateral"),
-            "navegacao": ("sidebar", "Menu Lateral"),
-            "navegação": ("sidebar", "Menu Lateral"),
-            "memorias": ("memories", "Painel de Memórias"),
-            "memórias": ("memories", "Painel de Memórias"),
-            "memoria": ("memories", "Painel de Memórias"),
-            "memória": ("memories", "Painel de Memórias"),
-            "memories": ("memories", "Painel de Memórias"),
-            "data_sources": ("data_sources", "Fontes e Integrações"),
-            "integracoes": ("data_sources", "Fontes e Integrações"),
-            "integrações": ("data_sources", "Fontes e Integrações"),
-            "conexoes": ("data_sources", "Fontes e Integrações"),
-            "conexões": ("data_sources", "Fontes e Integrações"),
-            "fontes": ("data_sources", "Fontes e Integrações"),
-            "configuracoes de voz": ("voice_settings", "Configurações de Voz"),
-            "configurações de voz": ("voice_settings", "Configurações de Voz"),
-            "config_voz": ("voice_settings", "Configurações de Voz"),
-            "voice_settings": ("voice_settings", "Configurações de Voz"),
-            "configuracoes": ("voice_settings", "Configurações de Voz"),
-            "configurações": ("voice_settings", "Configurações de Voz"),
-            "ajustes": ("voice_settings", "Configurações de Voz"),
-            "voz": ("voice_settings", "Configurações de Voz"),
-            "organizar": ("organize", "Organização do HUD"),
-            "layout": ("organize", "Organização do HUD"),
-            "arrumar": ("organize", "Organização do HUD"),
-            "resetar": ("reset", "Reset do Layout"),
-            "reset": ("reset", "Reset do Layout"),
-            "padrao": ("reset", "Reset do Layout"),
-            "padrão": ("reset", "Reset do Layout"),
-            "todos": ("all", "Todos os painéis"),
-            "tudo": ("all", "Todos os painéis"),
-        }
+        mapa = _MAPA_PAINEIS
 
         target_id = "files"
         nome_amigavel = "Central de Arquivos"
