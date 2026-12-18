@@ -7,13 +7,13 @@ import {
   useSession,
   useSessionContext,
   useSessionMessages,
-  useTrackVolume,
   useVoiceAssistant,
 } from '@livekit/components-react';
 import { Loader, LockKeyhole, Mic, MicOff, PhoneOff, SendHorizontal } from 'lucide-react';
 import type { AppConfig } from '@/app-config';
 import { AgentChatTranscript } from '@/components/agents-ui/agent-chat-transcript';
 import { AgentSessionProvider } from '@/components/agents-ui/agent-session-provider';
+import { QuantumParticleOrb } from '@/components/app/quantum-particle-orb';
 import { StartAudioButton } from '@/components/agents-ui/start-audio-button';
 import { useAutoReconnect } from '@/hooks/useAutoReconnect';
 import { cn } from '@/lib/shadcn/utils';
@@ -205,27 +205,20 @@ function MobileSession({ appConfig, pin, onPinRejected }: MobileSessionProps) {
   );
 }
 
+// Mesmo orb de partículas do PC (canvas 2D, reage à voz do Jarvis e à sua), reduzido para caber no iPhone.
 function JarvisOrb({ state }: { state: string }) {
-  const { audioTrack } = useVoiceAssistant();
-  const volume = useTrackVolume(audioTrack);
   const active = state === 'speaking' || state === 'listening' || state === 'thinking';
-  const scale = 1 + Math.min(volume, 1) * 0.35;
 
   return (
-    <div className="relative flex size-56 items-center justify-center">
-      <div
-        className={cn(
-          'absolute inset-0 rounded-full bg-cyan-500/20 blur-2xl transition-opacity duration-500',
-          active ? 'opacity-100' : 'opacity-40'
-        )}
-      />
-      <div
-        className={cn(
-          'relative size-36 rounded-full border border-cyan-300/50 bg-gradient-to-br from-cyan-400/60 via-sky-600/40 to-indigo-700/50 shadow-[0_0_60px_rgba(34,211,238,0.45)] transition-transform duration-100',
-          state === 'thinking' && 'animate-pulse'
-        )}
-        style={{ transform: `scale(${scale})` }}
-      />
+    <div
+      className={cn(
+        'relative flex size-[300px] items-center justify-center transition-opacity duration-500',
+        active ? 'opacity-100' : 'opacity-70'
+      )}
+    >
+      <div className="flex origin-center scale-[0.68] items-center justify-center">
+        <QuantumParticleOrb color={0x22d3ee} />
+      </div>
     </div>
   );
 }
