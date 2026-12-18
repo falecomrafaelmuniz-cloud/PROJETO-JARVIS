@@ -27,6 +27,32 @@ interface AssetData {
   sparkline?: number[];
   currency: string;
   weight: number;
+  ageSec?: number;
+  live?: boolean;
+}
+
+function getFreshnessBadge(asset: AssetData): { label: string; cls: string; title: string } {
+  const age = asset.ageSec ?? 0;
+  if (asset.live || age < 60) {
+    return {
+      label: 'AO VIVO',
+      cls: 'bg-emerald-500/20 text-emerald-300',
+      title: 'Cotação em tempo real, sem atraso',
+    };
+  }
+  if (age >= 7200) {
+    return {
+      label: 'FECHADO',
+      cls: 'bg-slate-500/25 text-slate-300',
+      title: 'Sem negociação agora: o valor é do último pregão e NÃO entra no acelerador de viés',
+    };
+  }
+  const min = Math.max(1, Math.round(age / 60));
+  return {
+    label: `ATRASO ${min}m`,
+    cls: 'bg-red-500/20 text-red-300',
+    title: 'Atraso obrigatório da bolsa (B3/CME) em fontes gratuitas',
+  };
 }
 
 interface QuantResponse {
@@ -525,6 +551,20 @@ export function QuantPanel({ isOpen, onClose, onOpenAcoes }: QuantPanelProps) {
                           <span className="font-mono text-base font-extrabold tracking-wide text-white">
                             {asset.symbol.replace('.SA', '').replace('^', '').replace('=F', '')}
                           </span>
+                          {(() => {
+                            const fb = getFreshnessBadge(asset);
+                            return (
+                              <span
+                                title={fb.title}
+                                className={cn(
+                                  'mt-0.5 block w-fit rounded px-1.5 py-0.5 text-[10px] leading-none font-bold',
+                                  fb.cls
+                                )}
+                              >
+                                {fb.label}
+                              </span>
+                            );
+                          })()}
                           {flowBadge && (
                             <span
                               className={cn(

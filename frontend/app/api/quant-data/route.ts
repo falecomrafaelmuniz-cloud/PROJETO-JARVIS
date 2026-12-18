@@ -16,6 +16,8 @@ interface AssetData {
   sparkline: number[];
   currency: string;
   weight: number; // Peso no cálculo do acelerador de viés
+  ageSec: number; // Idade do último preço (segundos). 0 = streaming em tempo real
+  live: boolean; // true = fonte em tempo real (sem atraso de bolsa)
 }
 
 const SYMBOL_CONFIG: Record<
@@ -182,6 +184,57 @@ interface YahooSymbolStats {
   change15mAgo: number;
   rangePosition: number;
   sparkline: number[];
+  ageSec: number;
+}
+
+// Ativos que o TradingView entrega em streaming REAL (sem atraso de bolsa).
+// B3 e CME (ES/NQ/Brent/ações) têm atraso obrigatório de 10-15 min em qualquer fonte gratuita.
+const LIVE_TV_SYMBOLS: Record<string, string> = {
+  'DX-Y.NYB': 'TVC:DXY',
+  'BRL=X': 'FX_IDC:USDBRL',
+  '^TNX': 'TVC:US10Y',
+};
+
+interface LiveQuote {
+  price: number;
+  changePercent: number;
+}
+
+async function fetchLiveQuotes(): Promise<Record<string, LiveQuote>> {
+  const out: Record<string, LiveQuote> = {};
+  try {
+    const res = await fetch('https://scanner.tradingview.com/global/scan', {
+      method: 'POST',
+      headers: { ...YAHOO_HEADERS, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        symbols: { tickers: Object.values(LIVE_TV_SYMBOLS), query: { types: [] } },
+        columns: ['close', 'change', 'update_mode'],
+      }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) return out;
+    const json = await res.json();
+    const byTv: Record<string, LiveQuote> = {};
+    for (const row of json?.data ?? []) {
+      const [close, change, mode] = row.d ?? [];
+      // Só aceita se realmente estiver em streaming (não "delayed_*")
+      if (
+        typeof close === 'number' &&
+        typeof change === 'number' &&
+        typeof mode === 'string' &&
+        !mode.startsWith('delayed')
+      ) {
+        byTv[row.s] = { price: close, changePercent: Number(change.toFixed(2)) };
+      }
+    }
+    for (const [yahoo, tv] of Object.entries(LIVE_TV_SYMBOLS)) {
+      if (byTv[tv]) out[yahoo] = byTv[tv];
+    }
+  } catch {
+    // sem overlay: cai no Yahoo
+  }
+  return out;
 }
 
 async function fetchYahooSymbol(symbol: string): Promise<YahooSymbolStats> {
@@ -273,6 +326,12 @@ async function fetchYahooSymbol(symbol: string): Promise<YahooSymbolStats> {
     }
     const sparkline = sampleSeries(pctSeries, 24);
 
+    const lastBarTs: number =
+      typeof meta?.regularMarketTime === 'number'
+        ? meta.regularMarketTime
+        : Number(Array.isArray(result?.timestamp) ? result.timestamp.slice(-1)[0] : 0) || 0;
+    const ageSec = lastBarTs > 0 ? Math.max(0, Math.round(Date.now() / 1000 - lastBarTs)) : 999999;
+
     return {
       price: currentPrice,
       changePercent,
@@ -282,6 +341,7 @@ async function fetchYahooSymbol(symbol: string): Promise<YahooSymbolStats> {
       change15mAgo,
       rangePosition,
       sparkline,
+      ageSec,
     };
   } catch {
     return {
@@ -293,6 +353,7 @@ async function fetchYahooSymbol(symbol: string): Promise<YahooSymbolStats> {
       change15mAgo: 0,
       rangePosition: 50,
       sparkline: [],
+      ageSec: 999999,
     };
   }
 }
@@ -313,12 +374,15 @@ function computeBiasScore(pairs: Array<{ change: number; weight: number }>): num
 
 export async function GET() {
   const now = Date.now();
-  if (cachedResult && now - cachedResult.timestamp < 15_000) {
+  if (cachedResult && now - cachedResult.timestamp < 5_000) {
     return NextResponse.json(cachedResult);
   }
 
   const symbols = Object.keys(SYMBOL_CONFIG);
-  const results = await Promise.allSettled(symbols.map((sym) => fetchYahooSymbol(sym)));
+  const [results, liveQuotes] = await Promise.all([
+    Promise.allSettled(symbols.map((sym) => fetchYahooSymbol(sym))),
+    fetchLiveQuotes(),
+  ]);
 
   const assets: AssetData[] = [];
   const currentPairs: Array<{ change: number; weight: number }> = [];
@@ -339,11 +403,42 @@ export async function GET() {
             change15mAgo: 0,
             rangePosition: 50,
             sparkline: [],
+            ageSec: 999999,
           };
 
-    const safeChange = Number.isFinite(val.changePercent) ? val.changePercent : 0;
-    const safePrice = Number.isFinite(val.price) ? val.price : 0;
-    const safe15mAgo = Number.isFinite(val.change15mAgo) ? val.change15mAgo : safeChange;
+    let safeChange = Number.isFinite(val.changePercent) ? val.changePercent : 0;
+    let safePrice = Number.isFinite(val.price) ? val.price : 0;
+    let safe15mAgo = Number.isFinite(val.change15mAgo) ? val.change15mAgo : safeChange;
+    let momentum15m = val.momentum15m;
+    let dayHighPercent = val.dayHighPercent;
+    let dayLowPercent = val.dayLowPercent;
+    let rangePosition = val.rangePosition;
+    let sparkline = val.sparkline;
+    let ageSec = val.ageSec;
+    let live = false;
+
+    // Sobrepõe com cotação em streaming real (sem atraso) quando disponível
+    const lq = liveQuotes[symbol];
+    if (lq) {
+      const yahooConsistent = val.price > 0 && Math.abs(val.changePercent - lq.changePercent) < 0.3;
+      safePrice = lq.price;
+      safeChange = lq.changePercent;
+      momentum15m = yahooConsistent ? Number((lq.changePercent - val.change15mAgo).toFixed(2)) : 0;
+      safe15mAgo = yahooConsistent ? val.change15mAgo : lq.changePercent;
+      dayHighPercent = Math.max(dayHighPercent, lq.changePercent);
+      dayLowPercent = Math.min(dayLowPercent, lq.changePercent);
+      const span = dayHighPercent - dayLowPercent;
+      rangePosition =
+        span > 0
+          ? Math.max(0, Math.min(100, Math.round(((lq.changePercent - dayLowPercent) / span) * 100)))
+          : 50;
+      sparkline =
+        yahooConsistent && sparkline.length > 0
+          ? [...sparkline.slice(0, -1), lq.changePercent]
+          : sparkline;
+      ageSec = 0;
+      live = true;
+    }
 
     assets.push({
       symbol,
@@ -354,15 +449,19 @@ export async function GET() {
       weight: cfg.weight,
       price: safePrice,
       changePercent: safeChange,
-      dayHighPercent: val.dayHighPercent,
-      dayLowPercent: val.dayLowPercent,
-      momentum15m: val.momentum15m,
-      rangePosition: val.rangePosition,
-      sparkline: val.sparkline,
+      dayHighPercent,
+      dayLowPercent,
+      momentum15m,
+      rangePosition,
+      sparkline,
+      ageSec,
+      live,
     });
 
-    currentPairs.push({ change: safeChange, weight: cfg.weight });
-    pairs15mAgo.push({ change: safe15mAgo, weight: cfg.weight });
+    // Dado com mais de 2h (mercado fechado/pré-abertura) é de OUTRA sessão: não entra no viés
+    const fresh = ageSec < 7200;
+    currentPairs.push({ change: fresh ? safeChange : 0, weight: cfg.weight });
+    pairs15mAgo.push({ change: fresh ? safe15mAgo : 0, weight: cfg.weight });
   });
 
   const biasScore = computeBiasScore(currentPairs);
@@ -382,7 +481,7 @@ export async function GET() {
   const vale = assets.find((a) => a.symbol === 'VALE3.SA');
 
   const drivers: string[] = [];
-  if (ewz && ewz.changePercent !== 0)
+  if (ewz && ewz.changePercent !== 0 && ewz.ageSec < 7200)
     drivers.push(`EWZ ${ewz.changePercent > 0 ? '+' : ''}${ewz.changePercent}%`);
   if (sp && sp.changePercent !== 0)
     drivers.push(`S&P ${sp.changePercent > 0 ? '+' : ''}${sp.changePercent}%`);
