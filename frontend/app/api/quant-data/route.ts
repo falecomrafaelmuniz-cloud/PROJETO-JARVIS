@@ -1,4 +1,7 @@
 import { NextResponse } from 'next/server';
+import { spawn } from 'child_process';
+import fs from 'fs';
+import path from 'path';
 
 export const revalidate = 15; // Cache de 15 segundos no Next.js
 
@@ -116,6 +119,7 @@ interface CachedQuantPayload {
   biasDelta15m: number;
   biasState: string;
   summary: string;
+  laatus: string; // ok | iniciando | captcha | segundo_fator | falhou | sem_credencial ...
 }
 
 let cachedResult: CachedQuantPayload | null = null;
@@ -198,6 +202,82 @@ const LIVE_TV_SYMBOLS: Record<string, string> = {
 interface LiveQuote {
   price: number;
   changePercent: number;
+  ageSec: number;
+}
+
+// ---------------------------------------------------------------------------
+// Feed do Panorama Laatus (login do Cofre). Processo Python mantém a sessão e grava o arquivo.
+// ---------------------------------------------------------------------------
+const LAATUS_MAP: Record<string, string> = {
+  'S&P500_F': 'ES=F',
+  NASDAQ_F: 'NQ=F',
+  DXY: 'DX-Y.NYB',
+  'USD/BRL': 'BRL=X',
+  'US 10Y': '^TNX',
+  Brent: 'BZ=F',
+  IBOV: '^BVSP',
+};
+
+let lastLaatusSpawn = 0;
+let laatusStatus = 'iniciando';
+
+function ensureLaatusFeed(backendDir: string, rootDir: string) {
+  const now = Date.now();
+  if (process.env.LAATUS_FEED === '0') return; // desligar: LAATUS_FEED=0
+  if (now - lastLaatusSpawn < 60_000) return;
+  lastLaatusSpawn = now;
+  try {
+    const venvPy = path.join(rootDir, '.venv', 'Scripts', 'python.exe');
+    const py = fs.existsSync(venvPy) ? venvPy : 'python';
+    const child = spawn(py, [path.join(backendDir, 'laatus_feed.py')], {
+      cwd: backendDir,
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.unref();
+  } catch {
+    // sem feed Laatus: segue com TradingView/Yahoo
+  }
+}
+
+function readLaatusQuotes(): Record<string, LiveQuote> {
+  const out: Record<string, LiveQuote> = {};
+  const rootDir = path.resolve(process.cwd(), '..');
+  const dataDir = path.join(rootDir, 'memoria_jarvis');
+  try {
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(path.join(dataDir, 'laatus_quotes.want'), String(Date.now()));
+  } catch {}
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(dataDir, 'laatus_quotes.json'), 'utf-8'));
+    const drift = Date.now() / 1000 - Number(raw.updated ?? 0);
+    if (raw.error) {
+      laatusStatus = String(raw.error);
+      return out;
+    }
+    if (drift > 20) {
+      laatusStatus = 'iniciando';
+      ensureLaatusFeed(path.join(rootDir, 'backend'), rootDir);
+      return out;
+    }
+    laatusStatus = 'ok';
+    for (const [name, sym] of Object.entries(LAATUS_MAP)) {
+      const q = raw.quotes?.[name];
+      if (q && typeof q.pct === 'number') {
+        out[sym] = {
+          price: typeof q.last === 'number' ? q.last : 0,
+          changePercent: Number(q.pct.toFixed(2)),
+          ageSec: Math.round((q.ageSec ?? 999999) + drift),
+        };
+      }
+    }
+  } catch {
+    laatusStatus = 'iniciando';
+    ensureLaatusFeed(path.join(rootDir, 'backend'), rootDir);
+  }
+  return out;
 }
 
 async function fetchLiveQuotes(): Promise<Record<string, LiveQuote>> {
@@ -225,7 +305,7 @@ async function fetchLiveQuotes(): Promise<Record<string, LiveQuote>> {
         typeof mode === 'string' &&
         !mode.startsWith('delayed')
       ) {
-        byTv[row.s] = { price: close, changePercent: Number(change.toFixed(2)) };
+        byTv[row.s] = { price: close, changePercent: Number(change.toFixed(2)), ageSec: 0 };
       }
     }
     for (const [yahoo, tv] of Object.entries(LIVE_TV_SYMBOLS)) {
@@ -379,10 +459,16 @@ export async function GET() {
   }
 
   const symbols = Object.keys(SYMBOL_CONFIG);
-  const [results, liveQuotes] = await Promise.all([
+  const [results, tvQuotes] = await Promise.all([
     Promise.allSettled(symbols.map((sym) => fetchYahooSymbol(sym))),
     fetchLiveQuotes(),
   ]);
+  // Laatus (login do usuário) tem prioridade quando fresco; TradingView streaming como reserva
+  const liveQuotes: Record<string, LiveQuote> = { ...tvQuotes };
+  for (const [sym, lq] of Object.entries(readLaatusQuotes())) {
+    const tv = liveQuotes[sym];
+    if (!tv || lq.ageSec <= 120) liveQuotes[sym] = lq;
+  }
 
   const assets: AssetData[] = [];
   const currentPairs: Array<{ change: number; weight: number }> = [];
@@ -419,8 +505,8 @@ export async function GET() {
 
     // Sobrepõe com cotação em streaming real (sem atraso) quando disponível
     const lq = liveQuotes[symbol];
-    if (lq) {
-      const yahooConsistent = val.price > 0 && Math.abs(val.changePercent - lq.changePercent) < 0.3;
+    if (lq && lq.ageSec < val.ageSec - 30) {
+      const yahooConsistent = val.price > 0 && Math.abs(val.changePercent - lq.changePercent) < 0.5;
       safePrice = lq.price;
       safeChange = lq.changePercent;
       momentum15m = yahooConsistent ? Number((lq.changePercent - val.change15mAgo).toFixed(2)) : 0;
@@ -436,8 +522,8 @@ export async function GET() {
         yahooConsistent && sparkline.length > 0
           ? [...sparkline.slice(0, -1), lq.changePercent]
           : sparkline;
-      ageSec = 0;
-      live = true;
+      ageSec = lq.ageSec;
+      live = lq.ageSec < 120;
     }
 
     assets.push({
@@ -502,6 +588,7 @@ export async function GET() {
     biasDelta15m,
     biasState,
     summary,
+    laatus: laatusStatus,
   };
 
   return NextResponse.json(cachedResult);
