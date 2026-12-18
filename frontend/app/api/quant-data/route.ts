@@ -21,6 +21,7 @@ interface AssetData {
   weight: number; // Peso no cálculo do acelerador de viés
   ageSec: number; // Idade do último preço (segundos). 0 = streaming em tempo real
   live: boolean; // true = fonte em tempo real (sem atraso de bolsa)
+  source: string; // Laatus | TradingView | Yahoo
 }
 
 const SYMBOL_CONFIG: Record<
@@ -203,6 +204,7 @@ interface LiveQuote {
   price: number;
   changePercent: number;
   ageSec: number;
+  source: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -270,6 +272,7 @@ function readLaatusQuotes(): Record<string, LiveQuote> {
           price: typeof q.last === 'number' ? q.last : 0,
           changePercent: Number(q.pct.toFixed(2)),
           ageSec: Math.round((q.ageSec ?? 999999) + drift),
+          source: 'Laatus',
         };
       }
     }
@@ -305,7 +308,7 @@ async function fetchLiveQuotes(): Promise<Record<string, LiveQuote>> {
         typeof mode === 'string' &&
         !mode.startsWith('delayed')
       ) {
-        byTv[row.s] = { price: close, changePercent: Number(change.toFixed(2)), ageSec: 0 };
+        byTv[row.s] = { price: close, changePercent: Number(change.toFixed(2)), ageSec: 0, source: 'TradingView' };
       }
     }
     for (const [yahoo, tv] of Object.entries(LIVE_TV_SYMBOLS)) {
@@ -502,6 +505,7 @@ export async function GET() {
     let sparkline = val.sparkline;
     let ageSec = val.ageSec;
     let live = false;
+    let source = 'Yahoo';
 
     // Sobrepõe com cotação em streaming real (sem atraso) quando disponível
     const lq = liveQuotes[symbol];
@@ -524,6 +528,7 @@ export async function GET() {
           : sparkline;
       ageSec = lq.ageSec;
       live = lq.ageSec < 120;
+      source = lq.source;
     }
 
     assets.push({
@@ -542,6 +547,7 @@ export async function GET() {
       sparkline,
       ageSec,
       live,
+      source,
     });
 
     // Dado com mais de 2h (mercado fechado/pré-abertura) é de OUTRA sessão: não entra no viés

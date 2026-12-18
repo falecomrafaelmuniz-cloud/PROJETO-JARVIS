@@ -29,6 +29,15 @@ interface AssetData {
   weight: number;
   ageSec?: number;
   live?: boolean;
+  source?: string;
+}
+
+function getSourceLine(asset: AssetData): string {
+  const src = asset.source ?? 'Yahoo';
+  const age = asset.ageSec ?? 0;
+  if (asset.live || age < 60) return `Fonte: ${src} · ao vivo`;
+  if (age >= 7200) return `Fonte: ${src} · último pregão`;
+  return `Fonte: ${src} · atraso ~${Math.max(1, Math.round(age / 60))} min`;
 }
 
 function getFreshnessBadge(asset: AssetData): { label: string; cls: string; title: string } {
@@ -649,6 +658,16 @@ export function QuantPanel({ isOpen, onClose, onOpenAcoes }: QuantPanelProps) {
                             ? 'Peso B3'
                             : 'Direta'}
                         </span>
+                      </div>
+                      <div
+                        className={cn(
+                          'font-mono text-[9px] leading-none',
+                          getFreshnessBadge(asset).label === 'AO VIVO'
+                            ? 'text-emerald-400/70'
+                            : 'text-white/40'
+                        )}
+                      >
+                        {getSourceLine(asset)}
                       </div>
                     </div>
                   );
