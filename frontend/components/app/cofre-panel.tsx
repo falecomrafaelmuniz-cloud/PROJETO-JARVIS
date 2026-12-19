@@ -57,7 +57,11 @@ const METHOD_INFO: Record<LoginMethod, { label: string; hint: string; badge: str
 
 export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
   const [minimized, toggleMinimized] = usePanelMinimized('jarvis-panel-min-cofre-v1', false);
-  const { style: dragStyle, isDragging, dragHandlers } = useDraggableFloating('jarvis-pos-cofre-v1');
+  const {
+    style: dragStyle,
+    isDragging,
+    dragHandlers,
+  } = useDraggableFloating('jarvis-pos-cofre-v1');
 
   const [items, setItems] = useState<CofreItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -167,7 +171,11 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
   };
 
   const handleDelete = async (item: CofreItem) => {
-    if (!window.confirm(`Remover "${item.apelido || item.dominio}" do Cofre? A senha guardada também será apagada.`)) {
+    if (
+      !window.confirm(
+        `Remover "${item.apelido || item.dominio}" do Cofre? A senha guardada também será apagada.`
+      )
+    ) {
       return;
     }
     try {
@@ -201,7 +209,7 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
       style={dragStyle}
       {...dragHandlers}
       className={cn(
-        'fixed top-14 left-1/2 -translate-x-1/2 z-[150] flex flex-col select-none',
+        'fixed top-14 left-1/2 z-[150] flex -translate-x-1/2 flex-col select-none',
         'w-[560px] max-w-[95vw] rounded-2xl border border-emerald-500/30 bg-black/88 shadow-[0_0_32px_rgba(16,185,129,0.2)] backdrop-blur-2xl',
         minimized ? 'max-h-[54px]' : 'max-h-[82vh]',
         isDragging ? 'ring-1 ring-emerald-300/60' : ''
@@ -213,7 +221,7 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
             <KeyRound className="size-4" />
           </div>
           <div className="min-w-0">
-            <h3 className="truncate text-xs font-bold tracking-wider uppercase text-emerald-100">
+            <h3 className="truncate text-xs font-bold tracking-wider text-emerald-100 uppercase">
               Cofre de Logins
             </h3>
             <p className="truncate text-[10px] text-emerald-300/70">
@@ -227,16 +235,23 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
             type="button"
             onClick={() => void load()}
             title="Recarregar"
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-emerald-300/20 bg-emerald-400/10 text-emerald-200/80 hover:bg-emerald-400/20 transition cursor-pointer"
+            className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-emerald-300/20 bg-emerald-400/10 text-emerald-200/80 transition hover:bg-emerald-400/20"
           >
             <RefreshCw className={cn('size-3', loading && 'animate-spin')} />
           </button>
-          <PanelHeaderControls minimized={minimized} onToggleMinimize={toggleMinimized} onClose={onClose} />
+          <PanelHeaderControls
+            minimized={minimized}
+            onToggleMinimize={toggleMinimized}
+            onClose={onClose}
+          />
         </div>
       </div>
 
       {!minimized && (
-        <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3" data-no-drag="true">
+        <div
+          className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3"
+          data-no-drag="true"
+        >
           {status && (
             <div
               className={cn(
@@ -254,7 +269,7 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
             <button
               type="button"
               onClick={() => setFormOpen(true)}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-emerald-400/45 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-100 hover:bg-emerald-500/20 transition cursor-pointer"
+              className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-emerald-400/45 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-500/20"
             >
               <Plus className="size-3.5" />
               Cadastrar site
@@ -267,12 +282,16 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
                 <span className="text-xs font-semibold text-emerald-200">
                   {editando ? 'Editar site' : 'Cadastrar site'}
                 </span>
-                <button type="button" onClick={resetForm} className="text-white/50 hover:text-white cursor-pointer">
+                <button
+                  type="button"
+                  onClick={resetForm}
+                  className="cursor-pointer text-white/50 hover:text-white"
+                >
                   <X className="size-4" />
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <input
                   type="text"
                   value={nome}
@@ -302,11 +321,13 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
                     </option>
                   ))}
                 </select>
-                <span className="block text-[10px] text-emerald-300/80">{METHOD_INFO[metodo].hint}</span>
+                <span className="block text-[10px] text-emerald-300/80">
+                  {METHOD_INFO[metodo].hint}
+                </span>
               </label>
 
               {metodo !== 'chrome' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <input
                     type="text"
                     value={usuario}
@@ -332,7 +353,7 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
                       <button
                         type="button"
                         onClick={() => setShowSenha((v) => !v)}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-white/50 hover:text-white cursor-pointer"
+                        className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-white/50 hover:text-white"
                       >
                         {showSenha ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
                       </button>
@@ -350,7 +371,7 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
                   <button
                     type="button"
                     onClick={resetForm}
-                    className="rounded-lg border border-white/15 px-3 py-1.5 text-[11px] text-white/70 hover:text-white cursor-pointer"
+                    className="cursor-pointer rounded-lg border border-white/15 px-3 py-1.5 text-[11px] text-white/70 hover:text-white"
                   >
                     Cancelar
                   </button>
@@ -358,9 +379,13 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
                     type="button"
                     disabled={saving}
                     onClick={() => void handleSave()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/25 px-3 py-1.5 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/35 disabled:opacity-50 cursor-pointer"
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/25 px-3 py-1.5 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/35 disabled:opacity-50"
                   >
-                    {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+                    {saving ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <Check className="size-3.5" />
+                    )}
                     {saving ? 'Salvando...' : 'Salvar'}
                   </button>
                 </div>
@@ -370,10 +395,11 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
 
           {items.length === 0 && !formOpen ? (
             <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-white/15 bg-white/[0.02] px-4 py-8 text-center">
-              <Globe className="size-8 text-emerald-400/50 mb-2" />
+              <Globe className="mb-2 size-8 text-emerald-400/50" />
               <p className="text-xs font-medium text-white/80">Nenhum site cadastrado neste PC.</p>
               <p className="mt-1 max-w-sm text-[11px] text-white/50">
-                Cadastre os sites em que você faz login. Cada um ganha um número: peça &quot;abre o número 2&quot; ou &quot;abre o [site]&quot; que o JARVIS entra sozinho.
+                Cadastre os sites em que você faz login. Cada um ganha um número: peça &quot;abre o
+                número 2&quot; ou &quot;abre o [site]&quot; que o JARVIS entra sozinho.
               </p>
             </div>
           ) : (
@@ -391,19 +417,22 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
                     {index + 1}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h5 className="text-xs font-bold text-white">{item.apelido || item.dominio}</h5>
-                      <span
-                        className={cn(
-                          'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9px] font-semibold',
-                          METHOD_INFO[m].badge
-                        )}
-                      >
-                        <Lock className="size-2.5" />
-                        {METHOD_INFO[m].label}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 truncate text-[11px] text-emerald-300/80">{item.dominio}</p>
+                    <h5 className="truncate text-xs font-bold text-white">
+                      {item.apelido || item.dominio}
+                    </h5>
+                    {/* Selo do método sempre na linha de baixo do nome, igual em todos os cartões */}
+                    <span
+                      className={cn(
+                        'mt-0.5 flex w-fit items-center gap-1 rounded-full border px-1.5 text-[8px] leading-[14px] font-medium whitespace-nowrap',
+                        METHOD_INFO[m].badge
+                      )}
+                    >
+                      <Lock className="size-2" />
+                      {METHOD_INFO[m].label}
+                    </span>
+                    <p className="mt-0.5 truncate text-[11px] text-emerald-300/80">
+                      {item.dominio}
+                    </p>
                     {m === 'senha' && item.usuario && (
                       <p className="mt-0.5 text-[10px] text-white/55">
                         Login: <span className="text-white/80">{item.usuario}</span>
@@ -414,7 +443,7 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
                     <button
                       type="button"
                       onClick={() => void handleOpen(item)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1 text-[10px] font-semibold text-emerald-100 hover:bg-emerald-500/30 transition cursor-pointer"
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1 text-[10px] font-semibold text-emerald-100 transition hover:bg-emerald-500/30"
                     >
                       <ExternalLink className="size-3" />
                       Abrir e entrar
@@ -423,7 +452,7 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
                       type="button"
                       onClick={() => openEdit(item)}
                       title="Editar site"
-                      className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-white/15 bg-white/5 text-white/75 hover:text-white cursor-pointer"
+                      className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-white/15 bg-white/5 text-white/75 hover:text-white"
                     >
                       <Edit3 className="size-3" />
                     </button>
@@ -431,7 +460,7 @@ export function CofrePanel({ isOpen = false, onClose }: CofrePanelProps) {
                       type="button"
                       onClick={() => void handleDelete(item)}
                       title="Remover do Cofre"
-                      className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-rose-500/25 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                      className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-rose-500/25 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
                     >
                       <Trash2 className="size-3" />
                     </button>
