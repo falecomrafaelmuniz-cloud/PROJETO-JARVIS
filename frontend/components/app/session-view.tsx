@@ -47,6 +47,7 @@ import { BriefingPanel } from '@/components/app/briefing-panel';
 import { AcoesPanel } from '@/components/app/acoes-panel';
 import { SpecialistsPanel } from '@/components/app/specialists-panel';
 import { CofrePanel } from '@/components/app/cofre-panel';
+import { CursosPanel } from '@/components/app/cursos/cursos-panel';
 import { QuickNotesPanel } from '@/components/app/quick-notes-panel';
 import { LearningPanel } from '@/components/app/learning-panel';
 import { VoiceSettingsModal } from '@/components/app/voice-selector';
@@ -757,6 +758,10 @@ export const SessionView = ({
             cofre: 'cofre',
             senhas: 'cofre',
             logins: 'cofre',
+            cursos: 'cursos',
+            curso: 'cursos',
+            ingles: 'cursos',
+            idiomas: 'cursos',
             powerhub: 'powerhub',
             power_hub: 'powerhub',
             rotinas: 'powerhub',
@@ -978,6 +983,7 @@ export const SessionView = ({
             clinica: 'clinica', clinic: 'clinica', odonto: 'clinica',
             specialists: 'specialists', especialistas: 'specialists', especialista: 'specialists', agentes: 'specialists', equipe: 'specialists',
             cofre: 'cofre', senhas: 'cofre', logins: 'cofre',
+            cursos: 'cursos', curso: 'cursos', ingles: 'cursos', idiomas: 'cursos',
             videos: 'videos', estudio: 'videos',
           };
 
@@ -1093,6 +1099,7 @@ export const SessionView = ({
           ...(typeof parsed.clinica === 'boolean' ? { clinica: parsed.clinica } : {}),
           ...(typeof parsed.specialists === 'boolean' ? { specialists: parsed.specialists } : {}),
           ...(typeof parsed.cofre === 'boolean' ? { cofre: parsed.cofre } : {}),
+          ...(typeof parsed.cursos === 'boolean' ? { cursos: parsed.cursos } : {}),
           ...(typeof parsed.antigravity === 'boolean' ? { antigravity: parsed.antigravity } : {}),
         }));
       }
@@ -1277,6 +1284,7 @@ export const SessionView = ({
             clinica: false,
             specialists: false,
             cofre: false,
+            cursos: false,
           });
           setDataSourcesOpen(false);
           break;
@@ -1324,6 +1332,9 @@ export const SessionView = ({
           break;
         case 'specialists':
           toggleHudPanel('specialists');
+          break;
+        case 'cursos':
+          toggleHudPanel('cursos');
           break;
         case 'cofre':
           toggleHudPanel('cofre');
@@ -1705,6 +1716,10 @@ export const SessionView = ({
       <CofrePanel
         isOpen={!isOrbMode && hudPanels.cofre}
         onClose={() => toggleHudPanel('cofre')}
+      />
+      <CursosPanel
+        isOpen={!isOrbMode && hudPanels.cursos}
+        onClose={() => toggleHudPanel('cursos')}
       />
       <LearningPanel
         isOpen={!isOrbMode && learningOpen}

@@ -16,6 +16,7 @@ import {
   FileText,
   Film,
   FolderOpen,
+  GraduationCap,
   LayoutGrid,
   Mail,
   MessageCircle,
@@ -206,6 +207,13 @@ export function JarvisSidebar({
               subtitle="Aulas com voz, imagens e mapa visual"
               active={learningOpen}
               onClick={() => onSelectAction('learning')}
+            />
+            <SidebarItem
+              icon={GraduationCap}
+              label="Curso de Idiomas"
+              subtitle="Inglês em aulas curtas com historinha"
+              active={Boolean(panels?.cursos)}
+              onClick={() => onSelectAction('cursos')}
             />
             <SidebarItem
               icon={StickyNote}

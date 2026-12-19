@@ -1,0 +1,126 @@
+{
+  "titulo": "Bia in Maple Town",
+  "personagens": {
+    "narrador": "Narrador",
+    "bia": "Bia",
+    "tom": "Tom",
+    "mae": "Mrs. Green",
+    "lucy": "Lucy"
+  },
+  "aulas": [
+    {
+      "id": "a01",
+      "titulo": "Hello!",
+      "tema": "Cumprimentar e se apresentar",
+      "vocabulario": [["hello / hi", "olá / oi"], ["I am", "eu sou"], ["nice to meet you", "prazer em conhecer você"], ["welcome", "bem-vindo(a)"], ["airport", "aeroporto"]],
+      "quadros": [
+        { "quem": "narrador", "en": "Bia is at the airport.", "pt": "Bia está no aeroporto.", "cena": { "fundo": "aeroporto", "p": [{ "q": "bia", "x": 190 }], "i": [{ "t": "mala", "x": 240 }] } },
+        { "quem": "bia", "en": "Hello! I am Bia.", "pt": "Olá! Eu sou a Bia.", "cena": { "fundo": "aeroporto", "p": [{ "q": "bia", "x": 150, "g": "acena" }], "i": [{ "t": "mala", "x": 210 }] } },
+        { "quem": "tom", "en": "Hi, Bia! I am Tom.", "pt": "Oi, Bia! Eu sou o Tom.", "cena": { "fundo": "aeroporto", "p": [{ "q": "bia", "x": 130 }, { "q": "tom", "x": 275, "g": "acena" }], "i": [{ "t": "mala", "x": 70 }] } },
+        { "quem": "bia", "en": "Nice to meet you, Tom.", "pt": "Prazer em conhecer você, Tom.", "cena": { "fundo": "aeroporto", "p": [{ "q": "bia", "x": 150 }, { "q": "tom", "x": 250 }], "i": [{ "t": "mala", "x": 70 }] } },
+        { "quem": "tom", "en": "Nice to meet you too.", "pt": "O prazer é meu.", "cena": { "fundo": "aeroporto", "p": [{ "q": "bia", "x": 150 }, { "q": "tom", "x": 250 }], "i": [{ "t": "mala", "x": 70 }] } },
+        { "quem": "tom", "en": "Welcome to Maple Town!", "pt": "Bem-vinda a Maple Town!", "cena": { "fundo": "aeroporto", "p": [{ "q": "bia", "x": 120 }, { "q": "tom", "x": 280, "g": "acena" }], "i": [{ "t": "placa", "x": 200, "texto": "WELCOME" }] } }
+      ]
+    },
+    {
+      "id": "a02",
+      "titulo": "What is his name?",
+      "tema": "Perguntar e dizer nomes",
+      "vocabulario": [["dog", "cachorro"], ["name", "nome"], ["his", "dele"], ["hat", "chapéu"], ["come here", "venha aqui"]],
+      "quadros": [
+        { "quem": "bia", "en": "Oh! Look, a dog!", "pt": "Oh! Olha, um cachorro!", "cena": { "fundo": "parque", "p": [{ "q": "bia", "x": 120, "m": "surpreso", "chapeu": true }], "i": [{ "t": "cachorro", "x": 270 }] } },
+        { "quem": "bia", "en": "What is his name?", "pt": "Qual é o nome dele?", "cena": { "fundo": "parque", "p": [{ "q": "bia", "x": 110, "chapeu": true }, { "q": "tom", "x": 310 }], "i": [{ "t": "cachorro", "x": 215 }] } },
+        { "quem": "tom", "en": "His name is Biscuit.", "pt": "O nome dele é Biscuit.", "cena": { "fundo": "parque", "p": [{ "q": "bia", "x": 110, "chapeu": true }, { "q": "tom", "x": 310 }], "i": [{ "t": "cachorro", "x": 215 }] } },
+        { "quem": "bia", "en": "Hello, Biscuit!", "pt": "Olá, Biscuit!", "cena": { "fundo": "parque", "p": [{ "q": "bia", "x": 140, "g": "acena", "chapeu": true }], "i": [{ "t": "cachorro", "x": 250 }] } },
+        { "quem": "narrador", "en": "Biscuit takes her hat.", "pt": "Biscuit pega o chapéu dela.", "cena": { "fundo": "parque", "p": [{ "q": "bia", "x": 100, "m": "surpreso" }], "i": [{ "t": "cachorro", "x": 280, "chapeu": true }] } },
+        { "quem": "tom", "en": "Biscuit, no! Come here!", "pt": "Biscuit, não! Venha aqui!", "cena": { "fundo": "parque", "p": [{ "q": "bia", "x": 80, "m": "surpreso" }, { "q": "tom", "x": 180, "m": "surpreso", "g": "acena" }], "i": [{ "t": "cachorro", "x": 325, "chapeu": true }] } }
+      ]
+    },
+    {
+      "id": "a03",
+      "titulo": "Where are you from?",
+      "tema": "Falar de onde você é",
+      "vocabulario": [["where", "onde"], ["from", "de (origem)"], ["far", "longe"], ["here", "aqui"], ["street", "rua"]],
+      "quadros": [
+        { "quem": "tom", "en": "Where are you from, Bia?", "pt": "De onde você é, Bia?", "cena": { "fundo": "rua", "p": [{ "q": "bia", "x": 130 }, { "q": "tom", "x": 260 }] } },
+        { "quem": "bia", "en": "I am from Brazil.", "pt": "Eu sou do Brasil.", "cena": { "fundo": "rua", "p": [{ "q": "bia", "x": 130 }, { "q": "tom", "x": 280 }], "i": [{ "t": "bandeira", "x": 60 }] } },
+        { "quem": "tom", "en": "Brazil! That is far.", "pt": "Brasil! É longe.", "cena": { "fundo": "rua", "p": [{ "q": "bia", "x": 130 }, { "q": "tom", "x": 270, "m": "surpreso" }], "i": [{ "t": "globo", "x": 200 }] } },
+        { "quem": "bia", "en": "Yes, it is. Are you from here?", "pt": "É, sim. Você é daqui?", "cena": { "fundo": "rua", "p": [{ "q": "bia", "x": 130 }, { "q": "tom", "x": 260 }] } },
+        { "quem": "tom", "en": "Yes, I am. I live on this street.", "pt": "Sou, sim. Eu moro nesta rua.", "cena": { "fundo": "rua", "p": [{ "q": "bia", "x": 100 }, { "q": "tom", "x": 210, "g": "acena" }], "i": [{ "t": "placa", "x": 320, "texto": "OAK ST." }] } },
+        { "quem": "tom", "en": "Look! This is my house.", "pt": "Olha! Esta é a minha casa.", "cena": { "fundo": "rua", "p": [{ "q": "bia", "x": 80, "m": "surpreso" }, { "q": "tom", "x": 170, "g": "acena" }], "i": [{ "t": "casa", "x": 305 }] } }
+      ]
+    },
+    {
+      "id": "a04",
+      "titulo": "This is my family",
+      "tema": "Apresentar a família",
+      "vocabulario": [["mom / mother", "mãe"], ["sister", "irmã"], ["little", "pequeno(a) / caçula"], ["come in", "entre"], ["family", "família"]],
+      "quadros": [
+        { "quem": "tom", "en": "Mom, this is Bia.", "pt": "Mãe, esta é a Bia.", "cena": { "fundo": "sala", "p": [{ "q": "bia", "x": 90 }, { "q": "tom", "x": 190 }, { "q": "mae", "x": 310 }] } },
+        { "quem": "mae", "en": "Hello, Bia. Come in, please.", "pt": "Olá, Bia. Entre, por favor.", "cena": { "fundo": "sala", "p": [{ "q": "bia", "x": 120 }, { "q": "mae", "x": 280, "g": "acena" }] } },
+        { "quem": "tom", "en": "This is my mother.", "pt": "Esta é a minha mãe.", "cena": { "fundo": "sala", "p": [{ "q": "tom", "x": 140, "g": "acena" }, { "q": "mae", "x": 260 }] } },
+        { "quem": "tom", "en": "And this is my little sister, Lucy.", "pt": "E esta é a minha irmã caçula, Lucy.", "cena": { "fundo": "sala", "p": [{ "q": "tom", "x": 130, "g": "acena" }, { "q": "lucy", "x": 260 }] } },
+        { "quem": "lucy", "en": "Hi! Do you like cats?", "pt": "Oi! Você gosta de gatos?", "cena": { "fundo": "sala", "p": [{ "q": "bia", "x": 100 }, { "q": "lucy", "x": 230 }], "i": [{ "t": "gato", "x": 310 }] } },
+        { "quem": "bia", "en": "Yes, I do. You have a nice family.", "pt": "Gosto, sim. Vocês têm uma família legal.", "cena": { "fundo": "sala", "p": [{ "q": "bia", "x": 65 }, { "q": "tom", "x": 150 }, { "q": "mae", "x": 250 }, { "q": "lucy", "x": 335 }] } }
+      ]
+    },
+    {
+      "id": "a05",
+      "titulo": "My bedroom",
+      "tema": "O quarto: there is / is there",
+      "vocabulario": [["bedroom", "quarto"], ["bed", "cama"], ["desk", "escrivaninha"], ["window", "janela"], ["next to", "ao lado de"]],
+      "quadros": [
+        { "quem": "mae", "en": "This is your bedroom.", "pt": "Este é o seu quarto.", "cena": { "fundo": "quarto", "p": [{ "q": "bia", "x": 190 }, { "q": "mae", "x": 270, "g": "acena" }], "i": [{ "t": "cama", "x": 80 }] } },
+        { "quem": "bia", "en": "Wow! It is very nice.", "pt": "Uau! É muito legal.", "cena": { "fundo": "quarto", "p": [{ "q": "bia", "x": 200, "m": "surpreso" }], "i": [{ "t": "cama", "x": 80 }, { "t": "janela", "x": 180 }, { "t": "mesa", "x": 330 }] } },
+        { "quem": "mae", "en": "There is a bed and a desk.", "pt": "Há uma cama e uma escrivaninha.", "cena": { "fundo": "quarto", "p": [{ "q": "mae", "x": 205, "g": "acena" }], "i": [{ "t": "cama", "x": 80 }, { "t": "mesa", "x": 320 }] } },
+        { "quem": "bia", "en": "Is there a window?", "pt": "Há uma janela?", "cena": { "fundo": "quarto", "p": [{ "q": "bia", "x": 190 }, { "q": "mae", "x": 300 }], "i": [{ "t": "cama", "x": 80 }] } },
+        { "quem": "mae", "en": "Yes, there is. It is next to the bed.", "pt": "Há, sim. Fica ao lado da cama.", "cena": { "fundo": "quarto", "p": [{ "q": "mae", "x": 300, "g": "acena" }], "i": [{ "t": "cama", "x": 90 }, { "t": "janela", "x": 195 }] } },
+        { "quem": "bia", "en": "Oh no! The dog is on my bed!", "pt": "Ah, não! O cachorro está na minha cama!", "cena": { "fundo": "quarto", "p": [{ "q": "bia", "x": 260, "m": "surpreso" }], "i": [{ "t": "cama", "x": 110 }, { "t": "cachorro", "x": 115, "y": 176, "chapeu": false }] } }
+      ]
+    },
+    {
+      "id": "a06",
+      "titulo": "I am hungry",
+      "tema": "Comida e bebida",
+      "vocabulario": [["hungry", "com fome"], ["soup", "sopa"], ["sandwich", "sanduíche"], ["orange juice", "suco de laranja"], ["to drink", "para beber"]],
+      "quadros": [
+        { "quem": "mae", "en": "Are you hungry, Bia?", "pt": "Você está com fome, Bia?", "cena": { "fundo": "cozinha", "p": [{ "q": "bia", "x": 100 }, { "q": "mae", "x": 290 }] } },
+        { "quem": "bia", "en": "Yes, I am very hungry.", "pt": "Sim, estou com muita fome.", "cena": { "fundo": "cozinha", "p": [{ "q": "bia", "x": 120, "m": "triste" }, { "q": "mae", "x": 290 }] } },
+        { "quem": "mae", "en": "Do you want soup or a sandwich?", "pt": "Você quer sopa ou um sanduíche?", "cena": { "fundo": "cozinha", "p": [{ "q": "bia", "x": 60 }, { "q": "mae", "x": 340 }], "i": [{ "t": "sopa", "x": 155 }, { "t": "sanduiche", "x": 245 }] } },
+        { "quem": "bia", "en": "A sandwich, please.", "pt": "Um sanduíche, por favor.", "cena": { "fundo": "cozinha", "p": [{ "q": "bia", "x": 90, "g": "acena" }, { "q": "mae", "x": 320 }], "i": [{ "t": "sanduiche", "x": 200 }] } },
+        { "quem": "mae", "en": "And to drink?", "pt": "E para beber?", "cena": { "fundo": "cozinha", "p": [{ "q": "bia", "x": 80 }, { "q": "mae", "x": 310 }], "i": [{ "t": "sanduiche", "x": 180 }] } },
+        { "quem": "bia", "en": "Orange juice, thank you.", "pt": "Suco de laranja, obrigada.", "cena": { "fundo": "cozinha", "p": [{ "q": "bia", "x": 90 }, { "q": "mae", "x": 320 }], "i": [{ "t": "sanduiche", "x": 180 }, { "t": "suco", "x": 235 }] } },
+        { "quem": "narrador", "en": "And Biscuit eats the sandwich!", "pt": "E o Biscuit come o sanduíche!", "cena": { "fundo": "cozinha", "p": [{ "q": "bia", "x": 80, "m": "surpreso" }, { "q": "mae", "x": 325, "m": "surpreso" }], "i": [{ "t": "cachorro", "x": 210 }, { "t": "sanduiche", "x": 165 }] } }
+      ]
+    },
+    {
+      "id": "a07",
+      "titulo": "What time is it?",
+      "tema": "As horas",
+      "vocabulario": [["wake up", "acorde"], ["seven o'clock", "sete horas"], ["class", "aula"], ["wrong", "errado"], ["let's run", "vamos correr"]],
+      "quadros": [
+        { "quem": "tom", "en": "Wake up, Bia!", "pt": "Acorde, Bia!", "cena": { "fundo": "quarto", "p": [{ "q": "tom", "x": 290, "g": "acena" }, { "q": "bia", "x": 170, "m": "triste" }], "i": [{ "t": "cama", "x": 80 }] } },
+        { "quem": "bia", "en": "What time is it?", "pt": "Que horas são?", "cena": { "fundo": "quarto", "p": [{ "q": "bia", "x": 130, "m": "triste" }, { "q": "tom", "x": 310 }], "i": [{ "t": "relogio", "x": 220, "texto": "?" }] } },
+        { "quem": "tom", "en": "It is seven o'clock.", "pt": "São sete horas.", "cena": { "fundo": "quarto", "p": [{ "q": "bia", "x": 100 }, { "q": "tom", "x": 310 }], "i": [{ "t": "relogio", "x": 205, "texto": "7" }] } },
+        { "quem": "tom", "en": "Our class is at eight.", "pt": "Nossa aula é às oito.", "cena": { "fundo": "quarto", "p": [{ "q": "bia", "x": 100 }, { "q": "tom", "x": 290 }], "i": [{ "t": "relogio", "x": 195, "texto": "8" }] } },
+        { "quem": "bia", "en": "Good. I have one hour.", "pt": "Ótimo. Eu tenho uma hora.", "cena": { "fundo": "quarto", "p": [{ "q": "bia", "x": 150 }, { "q": "tom", "x": 290 }] } },
+        { "quem": "tom", "en": "No! That clock is wrong. It is eight now!", "pt": "Não! Aquele relógio está errado. São oito agora!", "cena": { "fundo": "quarto", "p": [{ "q": "bia", "x": 110, "m": "surpreso" }, { "q": "tom", "x": 300, "m": "surpreso", "g": "acena" }], "i": [{ "t": "relogio", "x": 205, "texto": "8" }] } },
+        { "quem": "bia", "en": "Oh no! Let's run!", "pt": "Ah, não! Vamos correr!", "cena": { "fundo": "rua", "p": [{ "q": "bia", "x": 150, "m": "surpreso", "g": "acena" }, { "q": "tom", "x": 265, "m": "surpreso" }] } }
+      ]
+    },
+    {
+      "id": "a08",
+      "titulo": "What color is it?",
+      "tema": "Cores e objetos",
+      "vocabulario": [["color", "cor"], ["bag", "mochila"], ["red", "vermelho"], ["yellow", "amarelo"], ["blue", "azul"]],
+      "quadros": [
+        { "quem": "lucy", "en": "What color is your bag?", "pt": "De que cor é a sua mochila?", "cena": { "fundo": "escola", "p": [{ "q": "bia", "x": 110 }, { "q": "lucy", "x": 290 }] } },
+        { "quem": "bia", "en": "My bag is red.", "pt": "A minha mochila é vermelha.", "cena": { "fundo": "escola", "p": [{ "q": "bia", "x": 110, "g": "acena" }, { "q": "lucy", "x": 290 }], "i": [{ "t": "mochila", "x": 185, "cor": "#e5484d" }] } },
+        { "quem": "lucy", "en": "My bag is yellow.", "pt": "A minha mochila é amarela.", "cena": { "fundo": "escola", "p": [{ "q": "bia", "x": 90 }, { "q": "lucy", "x": 280, "g": "acena" }], "i": [{ "t": "mochila", "x": 160, "cor": "#e5484d" }, { "t": "mochila", "x": 225, "cor": "#f5c518" }] } },
+        { "quem": "bia", "en": "Where is my blue hat?", "pt": "Onde está o meu chapéu azul?", "cena": { "fundo": "escola", "p": [{ "q": "bia", "x": 160, "m": "triste" }, { "q": "lucy", "x": 280 }] } },
+        { "quem": "tom", "en": "Look! Biscuit has your hat.", "pt": "Olha! O Biscuit está com o seu chapéu.", "cena": { "fundo": "parque", "p": [{ "q": "bia", "x": 90, "m": "surpreso" }, { "q": "tom", "x": 185, "g": "acena" }], "i": [{ "t": "cachorro", "x": 305, "chapeu": true }] } },
+        { "quem": "bia", "en": "Good boy, Biscuit. Thank you!", "pt": "Bom garoto, Biscuit. Obrigada!", "cena": { "fundo": "parque", "p": [{ "q": "bia", "x": 150, "chapeu": true, "g": "acena" }], "i": [{ "t": "cachorro", "x": 250 }] } }
+      ]
+    }
+  ]
+}

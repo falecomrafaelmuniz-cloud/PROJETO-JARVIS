@@ -17,7 +17,8 @@ export type HudPanelId =
   | 'whatsapp'
   | 'clinica'
   | 'specialists'
-  | 'cofre';
+  | 'cofre'
+  | 'cursos';
 
 export interface PanelTransform {
   x: number;
@@ -45,6 +46,7 @@ export const HUD_PANEL_STORAGE_KEYS: Record<HudPanelId, string> = {
   clinica: 'jarvis-pos-clinica-v1',
   specialists: 'jarvis-pos-specialists-v1',
   cofre: 'jarvis-pos-cofre-v1',
+  cursos: 'jarvis-pos-cursos-v1',
 };
 
 export type LayoutMode = 'side_by_side' | 'grid' | 'unstack' | 'reset' | 'padrao' | 'auto';

@@ -12,6 +12,15 @@ logger_memoria = logging.getLogger("jarvis.memoria")
 
 
 _MAPA_PAINEIS = {
+    # Curso de Idiomas vem antes de "aula" para "aula de inglês" não cair no painel Aprender
+    "aula de ingles": ("cursos", "Curso de Idiomas"),
+    "aula de inglês": ("cursos", "Curso de Idiomas"),
+    "curso de": ("cursos", "Curso de Idiomas"),
+    "cursos": ("cursos", "Curso de Idiomas"),
+    "curso": ("cursos", "Curso de Idiomas"),
+    "ingles": ("cursos", "Curso de Idiomas"),
+    "inglês": ("cursos", "Curso de Idiomas"),
+    "idiomas": ("cursos", "Curso de Idiomas"),
     "aprender": ("learning", "Painel Aprender"),
     "aprendizado": ("learning", "Painel Aprender"),
     "aprendizagem": ("learning", "Painel Aprender"),
@@ -286,6 +295,7 @@ class HudNavegacaoToolsMixin:
             "Use OBRIGATORIAMENTE sempre que o usuário pedir para abrir/fechar/alternar qualquer parte do sistema do JARVIS: "
             "'aprender' (painel de aulas contínuas narradas com imagens e mapa visual), "
             "'whatsapp', 'clinica', 'especialistas' (Painel de Especialistas, Aprendizado e Sites), 'cofre' (Cofre de Logins: sites, logins e senhas),'powerhub', 'videos', "
+            "'cursos' (Curso de Idiomas: aulas de inglês com historinha e desenhos), "
             "'antigravity', 'arquivos' (Central de Arquivos / Notebooks), 'lembretes', 'automacoes', 'email', 'sistema', "
             "'anotações' (captura rápida de ideias por voz), "
             "'atividades', 'trader' (ou 'wdo'/'dolar'), 'acoes' (Painel das Ações IBOV 15m por setor), 'briefing' (Briefing do Dia / Abertura B3 WIN-WDO), 'atalhos' (favoritos), 'relogio', 'neural', 'chat' (conversa/histórico), "

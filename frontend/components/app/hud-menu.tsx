@@ -24,6 +24,7 @@ import {
   TrendingUp,
   Users,
   Zap,
+  GraduationCap,
   KeyRound,
 } from 'lucide-react';
 import { VoiceSystemDropdown } from '@/components/app/voice-selector';
@@ -54,7 +55,8 @@ export type HudPanelId =
   | 'whatsapp'
   | 'clinica'
   | 'specialists'
-  | 'cofre';
+  | 'cofre'
+  | 'cursos';
 
 export type HudPanelsState = Record<HudPanelId, boolean>;
 
@@ -78,6 +80,7 @@ export const DEFAULT_HUD_PANELS: HudPanelsState = {
   clinica: false,
   specialists: false,
   cofre: false,
+  cursos: false,
 };
 
 interface HudMenuProps {
@@ -126,6 +129,7 @@ const MENU_ITEMS: MenuItemDef[] = [
   { id: 'clinica', label: 'Clínica Odonto', icon: Stethoscope },
   { id: 'specialists', label: 'Especialistas', icon: Users },
   { id: 'cofre', label: 'Cofre de Logins', icon: KeyRound },
+  { id: 'cursos', label: 'Curso de Idiomas', icon: GraduationCap },
 ];
 
 export function HudMenu({
